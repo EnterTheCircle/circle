@@ -20,8 +20,11 @@ import {
 import { lookupLinkedInMatches } from './linkedin.js';
 import {
   DEMO_OTP,
+  TEMP_OTP_BYPASS_CODE,
+  TEMP_OTP_BYPASS_ENABLED,
   checkTwilioVerify,
   hashOtpCode,
+  isTempOtpBypassCode,
   phoneDigits,
   sendOtp,
   sendSmsOtp,
@@ -722,10 +725,29 @@ async function handleOtpSend(req, res) {
       }
     }
 
-    const sent = await sendOtp({ phoneE164, purpose });
+    let sent;
+    try {
+      sent = await sendOtp({ phoneE164, purpose });
+    } catch (err) {
+      // TEMPORARY — carrier block while A2P/TF pending: still open OTP challenge with 123456.
+      if (TEMP_OTP_BYPASS_ENABLED) {
+        console.warn(`[otp] TEMP bypass on send error: ${err.message}`);
+        sent = {
+          mode: 'temp_bypass',
+          code: TEMP_OTP_BYPASS_CODE,
+          demoCode: TEMP_OTP_BYPASS_CODE,
+          message:
+            'SMS delivery is blocked pending Twilio carrier verification. Temporary code: 123456.',
+        };
+      } else {
+        throw err;
+      }
+    }
     const expires = new Date(Date.now() + 10 * 60 * 1000);
-    // Messages + sandbox: hash our generated code. Verify mode: Twilio holds the code.
-    const plainCode = sent.code || (sent.mode === 'sandbox' ? DEMO_OTP : null);
+    // Messages + sandbox + temp bypass: hash our generated code. Verify mode: Twilio holds the code.
+    const plainCode =
+      sent.code ||
+      (sent.mode === 'sandbox' || sent.mode === 'temp_bypass' ? DEMO_OTP : null);
     const codeHash = plainCode ? hashOtpCode(plainCode, phoneE164) : null;
 
     await query(
@@ -750,7 +772,8 @@ async function handleOtpSend(req, res) {
       ok: true,
       message: sent.message,
       deliveredTo: email ? ['phone', 'email'] : ['phone'],
-      demoCode: sent.mode === 'sandbox' ? DEMO_OTP : undefined,
+      demoCode:
+        sent.mode === 'sandbox' || sent.mode === 'temp_bypass' ? DEMO_OTP : undefined,
       provider: sent.mode,
     });
   } catch (err) {
@@ -783,7 +806,10 @@ async function handleOtpVerify(req, res) {
     await query(`UPDATE phone_otps SET attempts = attempts + 1 WHERE phone = $1`, [phoneE164]);
 
     let approved = false;
-    if (row.provider === 'twilio_verify') {
+    // TEMPORARY — accept 123456 for signup + login/recovery while A2P/TF pending.
+    if (isTempOtpBypassCode(code)) {
+      approved = true;
+    } else if (row.provider === 'twilio_verify') {
       approved = Boolean(await checkTwilioVerify({ phoneE164, code }));
     } else if (row.code_hash) {
       approved = hashOtpCode(code, phoneE164) === row.code_hash;

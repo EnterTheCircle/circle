@@ -18,6 +18,13 @@ import crypto from 'crypto';
 
 export const DEMO_OTP = '123456';
 
+/**
+ * TEMPORARY — remove once Twilio A2P 10DLC or toll-free verification is approved.
+ * Accepts / issues code 123456 so signup + sign-in OTP can proceed while carriers block SMS.
+ */
+export const TEMP_OTP_BYPASS_CODE = '123456';
+export const TEMP_OTP_BYPASS_ENABLED = true; // TEMPORARY: set false / delete after A2P or TF verified
+
 const DELIVERY_WAIT_MS = 4500;
 const DELIVERY_POLL_MS = 900;
 
@@ -208,18 +215,39 @@ export async function sendOtp({ phoneE164, purpose = 'login' }) {
     fields.From = from;
   }
 
-  const created = await twilioForm(
-    `https://api.twilio.com/2010-04-01/Accounts/${process.env.TWILIO_ACCOUNT_SID}/Messages.json`,
-    fields
-  );
-  await awaitMessageDelivery(created.sid);
+  try {
+    const created = await twilioForm(
+      `https://api.twilio.com/2010-04-01/Accounts/${process.env.TWILIO_ACCOUNT_SID}/Messages.json`,
+      fields
+    );
+    await awaitMessageDelivery(created.sid);
+    return {
+      mode: 'twilio_sms',
+      code,
+      message: 'Code sent by SMS.',
+      sid: created.sid,
+    };
+  } catch (err) {
+    // TEMPORARY — A2P / toll-free pending: fall back so signup + sign-in can use 123456.
+    if (TEMP_OTP_BYPASS_ENABLED) {
+      console.warn(
+        `[otp] TEMP bypass after SMS failure (${err.code || err.message}); use ${TEMP_OTP_BYPASS_CODE}`
+      );
+      return {
+        mode: 'temp_bypass',
+        code: TEMP_OTP_BYPASS_CODE,
+        demoCode: TEMP_OTP_BYPASS_CODE,
+        message:
+          'SMS delivery is blocked pending Twilio carrier verification. Temporary code: 123456.',
+      };
+    }
+    throw err;
+  }
+}
 
-  return {
-    mode: 'twilio_sms',
-    code,
-    message: 'Code sent by SMS.',
-    sid: created.sid,
-  };
+/** TEMPORARY — true when entered code is the bypass OTP (remove with TEMP_OTP_BYPASS_*). */
+export function isTempOtpBypassCode(code) {
+  return TEMP_OTP_BYPASS_ENABLED && phoneDigits(code) === TEMP_OTP_BYPASS_CODE;
 }
 
 /** @deprecated Use sendOtp — kept as alias for existing imports. */
@@ -250,6 +278,8 @@ export function smsProviderStatus() {
     verify: hasVerify,
     messagingService: hasMessaging,
     messagingFrom: hasFrom || hasMessaging,
+    // TEMPORARY — expose bypass flag for ops; remove after A2P / TF approved
+    tempOtpBypass: TEMP_OTP_BYPASS_ENABLED,
     mode: !hasTwilio
       ? 'sandbox'
       : hasVerify
