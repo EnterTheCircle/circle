@@ -23,6 +23,7 @@ import {
   checkTwilioVerify,
   hashOtpCode,
   phoneDigits,
+  sendOtp,
   sendSmsOtp,
   smsProviderStatus,
   toE164,
@@ -721,7 +722,7 @@ async function handleOtpSend(req, res) {
       }
     }
 
-    const sent = await sendSmsOtp({ phoneE164, purpose });
+    const sent = await sendOtp({ phoneE164, purpose });
     const expires = new Date(Date.now() + 10 * 60 * 1000);
     // Messages + sandbox: hash our generated code. Verify mode: Twilio holds the code.
     const plainCode = sent.code || (sent.mode === 'sandbox' ? DEMO_OTP : null);
@@ -828,7 +829,12 @@ async function handleOtpVerify(req, res) {
 
 app.post('/auth/otp/send', handleOtpSend);
 app.post('/auth/otp/verify', handleOtpVerify);
+/** Password-reset / recovery OTP — same reusable sendOtp path as signup. */
 app.post('/auth/forgot-otp', async (req, res) => {
+  req.body.purpose = 'recovery';
+  return handleOtpSend(req, res);
+});
+app.post('/auth/password-reset/otp', async (req, res) => {
   req.body.purpose = 'recovery';
   return handleOtpSend(req, res);
 });

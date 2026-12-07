@@ -1,37 +1,37 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { MarketCard, MarketingShell } from '@/components/web/MarketingShell';
+import { BRAND } from '@/lib/brand';
 
 export default function AboutPage() {
   return (
     <MarketingShell kicker="Product" title="About Circle">
       <Text style={styles.lede}>
-        Circle is a relationship graph for warm access — not another feed. You see who you know,
-        who sits through them, and you ask for introductions the way the real world already works.
+        {BRAND.tagline} Circle makes invisible connections visible — mutuals, shared interests,
+        communities, and real-world interactions — so discovering and building relationships feels
+        natural.
       </Text>
 
       <MarketCard
         title="The problem"
-        body="Cold DMs and follower counts pretend to be access. Real doors open when someone you trust vouchsafes you."
+        body="People have extensive networks but limited visibility into them. They don’t know who their friends know, where opportunities exist, or how to connect with people who share their interests."
       />
       <MarketCard
         title="What we built"
-        body="An orbit of your 1st circle and the people through it. Discover by role. Ask a mutual. Message in the apps people already use."
+        body="Discover people through mutual connections. See how you’re connected. Ask for a trusted introduction. Grow your circle through real-world interactions — without a content feed, likes, or follower counts."
         accent="#22D3EE"
       />
       <MarketCard
         title="Privacy by design"
-        body="Ghost mode lets friends-of-friends see Confidential instead of your name and profession — until a warm intro lands."
+        body="Ghost mode lets friends-of-friends see Confidential instead of your name and profession — until a warm intro lands. You stay in control of your connections."
       />
       <MarketCard
         title="Open source"
-        body="The client is public on GitHub so anyone can inspect the product. No production backend yet — the demo proves the experience."
+        body="The client is public on GitHub so anyone can inspect how Circle works."
       />
 
       <View style={styles.quote}>
-        <Text style={styles.quoteTxt}>
-          “Followers are vanity. Paths are power.”
-        </Text>
+        <Text style={styles.quoteTxt}>“{BRAND.tagline} {BRAND.close}”</Text>
       </View>
     </MarketingShell>
   );

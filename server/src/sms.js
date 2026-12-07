@@ -1,24 +1,25 @@
 /**
- * SMS OTP via Twilio Programmable Messaging (trial-friendly).
+ * Reusable SMS OTP for Circle auth flows (signup verify, password reset, login).
  *
- * Default: generate a 6-digit code server-side, SMS it with Messages API,
- * store a hash in phone_otps, verify by matching the hash.
- *
- * Optional upgrade (paid): set TWILIO_VERIFY_SERVICE_SID to use Twilio Verify
- * instead (Twilio generates + checks codes).
- *
- * No credentials: sandbox mode — fixed DEMO_OTP "123456".
+ * Prefer (in order):
+ *   1) TWILIO_VERIFY_SERVICE_SID  — Twilio Verify (Twilio holds the code)
+ *   2) TWILIO_MESSAGING_SERVICE_SID — Messages via Messaging Service / A2P pool
+ *   3) TWILIO_FROM_NUMBER / TWILIO_PHONE_NUMBER — direct From (needs A2P or verified TF)
  *
  * Env (Render / server only — never EXPO_PUBLIC_*):
  *   TWILIO_ACCOUNT_SID
  *   TWILIO_AUTH_TOKEN
- *   TWILIO_PHONE_NUMBER or TWILIO_FROM_NUMBER  (E.164 From — required for Messages)
- *   TWILIO_VERIFY_SERVICE_SID    (optional; paid accounts only)
+ *   TWILIO_MESSAGING_SERVICE_SID   (MG…)
+ *   TWILIO_VERIFY_SERVICE_SID      (VA…, optional)
+ *   TWILIO_FROM_NUMBER or TWILIO_PHONE_NUMBER
  */
 
 import crypto from 'crypto';
 
 export const DEMO_OTP = '123456';
+
+const DELIVERY_WAIT_MS = 4500;
+const DELIVERY_POLL_MS = 900;
 
 function twilioConfigured() {
   return Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN);
@@ -26,6 +27,10 @@ function twilioConfigured() {
 
 function verifyServiceSid() {
   return (process.env.TWILIO_VERIFY_SERVICE_SID || '').trim();
+}
+
+function messagingServiceSid() {
+  return (process.env.TWILIO_MESSAGING_SERVICE_SID || '').trim();
 }
 
 function fromNumber() {
@@ -70,11 +75,44 @@ async function twilioForm(url, fields) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = data.message || data.error_message || `Twilio error (${res.status})`;
-    const err = new Error(msg);
+    const err = new Error(friendlyTwilioError(data, msg));
+    err.twilio = data;
+    err.code = data.code || res.status;
+    throw err;
+  }
+  return data;
+}
+
+async function twilioGet(url) {
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: { Authorization: basicAuthHeader() },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = data.message || data.error_message || `Twilio error (${res.status})`;
+    const err = new Error(friendlyTwilioError(data, msg));
     err.twilio = data;
     throw err;
   }
   return data;
+}
+
+function friendlyTwilioError(data, fallback) {
+  const code = Number(data?.code || data?.error_code || 0);
+  if (code === 30034) {
+    return 'SMS blocked: US long-code is not on an approved A2P 10DLC campaign yet.';
+  }
+  if (code === 30032) {
+    return 'SMS blocked: toll-free number is not verified for messaging yet.';
+  }
+  if (code === 21608 || code === 21211) {
+    return 'That phone number cannot receive SMS. Check the number and try again.';
+  }
+  if (code === 20003) {
+    return 'Twilio rejected the request (auth or compliance). Check account credentials.';
+  }
+  return fallback || 'Could not send SMS.';
 }
 
 export function hashOtpCode(code, phoneE164) {
@@ -85,12 +123,53 @@ export function generateOtpCode() {
   return String(crypto.randomInt(100000, 999999));
 }
 
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
 /**
- * Send OTP.
- * Returns { mode: 'twilio_sms'|'twilio_verify'|'sandbox', code?, demoCode?, message }.
- * For twilio_sms / sandbox, `code` (or demoCode) must be hashed into phone_otps by the caller.
+ * Poll Message SID until delivered/undelivered/failed or timeout.
+ * Prevents false "code sent" when carriers block (30034 / 30032).
  */
-export async function sendSmsOtp({ phoneE164, purpose }) {
+async function awaitMessageDelivery(messageSid) {
+  if (!messageSid) return { ok: true, status: 'unknown' };
+  const account = process.env.TWILIO_ACCOUNT_SID;
+  const url = `https://api.twilio.com/2010-04-01/Accounts/${account}/Messages/${messageSid}.json`;
+  const deadline = Date.now() + DELIVERY_WAIT_MS;
+  let last = null;
+  while (Date.now() < deadline) {
+    last = await twilioGet(url);
+    const status = String(last.status || '');
+    if (['delivered', 'sent', 'receiving', 'received'].includes(status)) {
+      return { ok: true, status, sid: messageSid };
+    }
+    if (['undelivered', 'failed', 'canceled'].includes(status)) {
+      const err = new Error(
+        friendlyTwilioError(
+          { code: last.error_code, message: last.error_message },
+          `SMS ${status}${last.error_code ? ` (${last.error_code})` : ''}.`
+        )
+      );
+      err.twilio = last;
+      err.code = last.error_code || status;
+      throw err;
+    }
+    await sleep(DELIVERY_POLL_MS);
+  }
+  // Still queued/accepted — treat as optimistic success (carrier lag).
+  return { ok: true, status: last?.status || 'accepted', sid: messageSid };
+}
+
+/**
+ * Core reusable sender — used by signup, password-reset, login, recovery.
+ * @param {{ phoneE164: string, purpose?: string }} opts
+ * @returns {Promise<{ mode: string, code?: string, demoCode?: string, message: string, sid?: string }>}
+ */
+export async function sendOtp({ phoneE164, purpose = 'login' }) {
+  if (!phoneE164 || phoneDigits(phoneE164).length < 10) {
+    throw new Error('Enter a valid phone number.');
+  }
+
   if (!twilioConfigured()) {
     return {
       mode: 'sandbox',
@@ -100,38 +179,52 @@ export async function sendSmsOtp({ phoneE164, purpose }) {
     };
   }
 
-  // Paid upgrade path — Twilio Verify (not available on typical trials).
-  const service = verifyServiceSid();
-  if (service) {
-    await twilioForm(
-      `https://verify.twilio.com/v2/Services/${service}/Verifications`,
-      { To: phoneE164, Channel: 'sms' }
-    );
+  const verifySid = verifyServiceSid();
+  if (verifySid) {
+    await twilioForm(`https://verify.twilio.com/v2/Services/${verifySid}/Verifications`, {
+      To: phoneE164,
+      Channel: 'sms',
+    });
     return {
       mode: 'twilio_verify',
       message: 'Code sent by SMS.',
     };
   }
 
-  if (!fromNumber()) {
-    throw new Error(
-      'Set TWILIO_FROM_NUMBER or TWILIO_PHONE_NUMBER to your Twilio From number (E.164).'
-    );
-  }
-
   const code = generateOtpCode();
   const body = `Your Circle code is ${code}. It expires in 10 minutes.`;
+  const fields = { To: phoneE164, Body: body };
 
-  const fields = { To: phoneE164, From: fromNumber(), Body: body };
-  await twilioForm(
+  const msgSid = messagingServiceSid();
+  if (msgSid) {
+    fields.MessagingServiceSid = msgSid;
+  } else {
+    const from = fromNumber();
+    if (!from) {
+      throw new Error(
+        'Set TWILIO_MESSAGING_SERVICE_SID or TWILIO_FROM_NUMBER for SMS delivery.'
+      );
+    }
+    fields.From = from;
+  }
+
+  const created = await twilioForm(
     `https://api.twilio.com/2010-04-01/Accounts/${process.env.TWILIO_ACCOUNT_SID}/Messages.json`,
     fields
   );
+  await awaitMessageDelivery(created.sid);
+
   return {
     mode: 'twilio_sms',
     code,
     message: 'Code sent by SMS.',
+    sid: created.sid,
   };
+}
+
+/** @deprecated Use sendOtp — kept as alias for existing imports. */
+export async function sendSmsOtp(opts) {
+  return sendOtp(opts);
 }
 
 /**
@@ -151,15 +244,17 @@ export function smsProviderStatus() {
   const hasTwilio = twilioConfigured();
   const hasFrom = Boolean(fromNumber());
   const hasVerify = Boolean(verifyServiceSid());
+  const hasMessaging = Boolean(messagingServiceSid());
   return {
     twilio: hasTwilio,
     verify: hasVerify,
-    messagingFrom: hasFrom,
+    messagingService: hasMessaging,
+    messagingFrom: hasFrom || hasMessaging,
     mode: !hasTwilio
       ? 'sandbox'
       : hasVerify
         ? 'twilio_verify'
-        : hasFrom
+        : hasMessaging || hasFrom
           ? 'twilio_sms'
           : 'misconfigured',
   };

@@ -313,62 +313,51 @@ export default function LandingPage() {
     router.replace('/');
   };
 
-  /** Prototype sample matches when API/OpenAI unavailable for anonymous signup. */
-  const sampleLinkedInCandidates = (): LinkedInCandidate[] => {
-    const fn = firstName.trim() || 'Alex';
-    const ln = lastName.trim() || 'Member';
-    const role = profession.trim() || 'Professional';
-    const slug = `${fn}${ln}`.toLowerCase().replace(/[^a-z0-9]/g, '');
-    return [
-      {
-        id: 'sample-1',
-        name: `${fn} ${ln}`,
-        profession: role,
-        company: 'Sample Co',
-        location: city.trim() || 'New York, NY',
-        interests: ['Product', 'Networks'],
-        languages: ['English'],
-        headline: `${role} · Sample Co`,
-        photoUrl: '',
-        linkedinUrl: `https://www.linkedin.com/in/${slug || 'sample'}`,
-        rationale: 'Prototype sample — not a live LinkedIn scrape.',
-      },
-      {
-        id: 'sample-2',
-        name: `${fn} ${ln}`,
-        profession: role,
-        company: 'Circle Labs',
-        location: city.trim() || 'San Francisco, CA',
-        interests: ['Design', 'Community'],
-        languages: ['English'],
-        headline: `${role} at Circle Labs`,
-        photoUrl: '',
-        linkedinUrl: `https://www.linkedin.com/in/${slug || 'sample'}-alt`,
-        rationale: 'Prototype sample — pick to auto-fill, then edit.',
-      },
-    ];
-  };
-
-  const applyLinkedInCandidate = (card: LinkedInCandidate) => {
+  const applyLinkedInCandidate = async (card: LinkedInCandidate) => {
     setPickedId(card.id);
-    const parts = card.name.trim().split(/\s+/).filter(Boolean);
-    if (parts[0]) setFirstName(parts[0]);
-    if (parts.length > 1) setLastName(parts.slice(1).join(' '));
-    setProfession(card.profession || card.headline || profession);
-    setCompany(card.company || '');
-    if (card.location) setCity(card.location);
-    setInterests(card.interests || []);
-    setLanguages(card.languages?.length ? card.languages : ['English']);
-    if (card.photoUrl) setPhoto(card.photoUrl);
-    const handle = handleFromLinkedInUrl(card.linkedinUrl || '');
-    if (handle) {
-      setLinkedinHandle(handle);
-      setChannel('linkedin');
-      setCredential(linkedInProfileUrl(handle));
-    }
-    setSignupStep('account');
+    setLookupBusy(true);
     setAuthError('');
-    showToast('Profile matched — finish account details');
+    try {
+      // Prefer richer public-knowledge fill from the chosen LinkedIn URL (OpenAI again — not a LinkedIn API).
+      let enriched = card;
+      if (apiEnabled && card.linkedinUrl) {
+        const res = await api.linkedInLookup({
+          firstName: (card.name.split(/\s+/)[0] || firstName).trim(),
+          lastName: (card.name.split(/\s+/).slice(1).join(' ') || lastName).trim(),
+          profession: card.profession || profession.trim(),
+          company: card.company,
+          location: card.location,
+        });
+        if (res.ok && (res.candidates || []).length) {
+          const same =
+            res.candidates.find(
+              (c) =>
+                handleFromLinkedInUrl(c.linkedinUrl || '') ===
+                handleFromLinkedInUrl(card.linkedinUrl || '')
+            ) || res.candidates[0];
+          if (same) enriched = same as LinkedInCandidate;
+        }
+      }
+      const parts = enriched.name.trim().split(/\s+/).filter(Boolean);
+      if (parts[0]) setFirstName(parts[0]);
+      if (parts.length > 1) setLastName(parts.slice(1).join(' '));
+      setProfession(enriched.profession || enriched.headline || profession);
+      setCompany(enriched.company || '');
+      if (enriched.location) setCity(enriched.location);
+      setInterests(enriched.interests || []);
+      setLanguages(enriched.languages?.length ? enriched.languages : ['English']);
+      if (enriched.photoUrl) setPhoto(enriched.photoUrl);
+      const handle = handleFromLinkedInUrl(enriched.linkedinUrl || card.linkedinUrl || '');
+      if (handle) {
+        setLinkedinHandle(handle);
+        setChannel('linkedin');
+        setCredential(linkedInProfileUrl(handle));
+      }
+      setSignupStep('account');
+      showToast('Profile matched — finish account details');
+    } finally {
+      setLookupBusy(false);
+    }
   };
 
   const runLinkedInLookup = async () => {
@@ -378,7 +367,11 @@ export default function LandingPage() {
       return;
     }
     if (!profession.trim()) {
-      setAuthError('Add your profession to improve matches.');
+      setAuthError('Add a profession.');
+      return;
+    }
+    if (!apiEnabled) {
+      setAuthError('Circle API is not configured — cannot look up LinkedIn matches.');
       return;
     }
     setAuthError('');
@@ -387,32 +380,25 @@ export default function LandingPage() {
     setCandidates([]);
     setPickedId(null);
     try {
-      if (apiEnabled) {
-        const res = await api.linkedInLookup({
-          firstName: firstName.trim(),
-          lastName: lastName.trim(),
-          profession: profession.trim(),
-          location: city.trim() || undefined,
-        });
-        if (res.ok && (res.candidates || []).length) {
-          setCandidates(res.candidates as LinkedInCandidate[]);
-          setLookupNote(
-            res.warning ||
-              'Suggested matches from public knowledge — confirm before saving.'
-          );
-          return;
-        }
-        if (res.ok) {
-          setLookupNote('No live matches — showing prototype samples.');
-        } else {
-          setLookupNote(
-            `${res.error || 'Lookup unavailable'} — showing prototype samples.`
-          );
-        }
-      } else {
-        setLookupNote('API offline — showing prototype samples (not live LinkedIn).');
+      // Live path only: Circle API → OpenAI prompt (no LinkedIn API, no mock samples).
+      const res = await api.linkedInLookup({
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        profession: profession.trim(),
+        location: city.trim() || undefined,
+      });
+      if (!res.ok) {
+        setAuthError(res.error || 'LinkedIn lookup failed.');
+        setLookupNote('');
+        return;
       }
-      setCandidates(sampleLinkedInCandidates());
+      const list = (res.candidates || []) as LinkedInCandidate[];
+      if (!list.length) {
+        setAuthError('No matches found.');
+        return;
+      }
+      setCandidates(list);
+      setLookupNote('');
     } finally {
       setLookupBusy(false);
     }
@@ -641,14 +627,10 @@ export default function LandingPage() {
             <Logo markOnly size={40} />
             <Text style={styles.authBrand}>CIRCLE</Text>
             <Text style={styles.authTitle}>
-              {otpIntent === 'signup' ? 'Verify your phone' : 'Enter your code'}
+              {otpIntent === 'signup' ? 'Verify phone' : 'Enter code'}
             </Text>
             <Text style={styles.authSub}>
-              Enter the {OTP_LENGTH}-digit code sent to{' '}
-              {maskPhone(otpIntent === 'signup' ? phone : email || phone)}.
-              {otpIntent !== 'signup'
-                ? ' This signs you in — no new password needed.'
-                : ' You can’t enter Circle until this number is verified.'}
+              Code sent to {maskPhone(otpIntent === 'signup' ? phone : email || phone)}.
             </Text>
 
             <TextInput
@@ -888,12 +870,8 @@ export default function LandingPage() {
             <View style={styles.linkedinFirst}>
               <View style={styles.linkedinFirstHeader}>
                 <Ionicons name="logo-linkedin" size={26} color={Colors.accent} />
-                <Text style={styles.linkedinFirstTitle}>Find me on LinkedIn</Text>
+                <Text style={styles.linkedinFirstTitle}>LinkedIn</Text>
               </View>
-              <Text style={styles.linkedinFirstBody}>
-                Enter your name and profession. We’ll suggest matching profiles — pick yours to
-                auto-fill. Live search uses the Circle API; otherwise prototype samples appear.
-              </Text>
               <View style={styles.nameRow}>
                 <TextInput
                   value={firstName}
@@ -930,19 +908,9 @@ export default function LandingPage() {
                   pressed && !lookupBusy && styles.ctaPressed,
                 ]}
               >
-                <Text style={styles.ctaTxt}>
-                  {lookupBusy ? 'Searching…' : 'Find me on LinkedIn'}
-                </Text>
+                <Text style={styles.ctaTxt}>{lookupBusy ? 'Searching…' : 'Find me'}</Text>
               </Pressable>
               {lookupNote ? <Text style={styles.fieldHint}>{lookupNote}</Text> : null}
-
-              {candidates.length === 1 ? (
-                <Text style={styles.matchPrompt}>Is this you?</Text>
-              ) : candidates.length > 1 ? (
-                <Text style={styles.matchPrompt}>
-                  {candidates.length} possible matches — is this you?
-                </Text>
-              ) : null}
 
               {candidates.map((card) => {
                 const selected = pickedId === card.id;
@@ -975,18 +943,16 @@ export default function LandingPage() {
                             {card.location}
                           </Text>
                         ) : null}
-                        {card.rationale ? (
-                          <Text style={styles.matchWhy} numberOfLines={2}>
-                            {card.rationale}
-                          </Text>
-                        ) : null}
                       </View>
                     </View>
                     <Pressable
                       style={styles.matchYes}
-                      onPress={() => applyLinkedInCandidate(card)}
+                      onPress={() => void applyLinkedInCandidate(card)}
+                      disabled={lookupBusy}
                     >
-                      <Text style={styles.matchYesTxt}>This is me</Text>
+                      <Text style={styles.matchYesTxt}>
+                        {lookupBusy && pickedId === card.id ? '…' : 'This is me'}
+                      </Text>
                     </Pressable>
                   </View>
                 );
@@ -999,19 +965,15 @@ export default function LandingPage() {
                 }}
                 style={styles.linkBtn}
               >
-                <Text style={styles.linkTxt}>Skip LinkedIn — continue to account</Text>
+                <Text style={styles.linkTxt}>Skip</Text>
               </Pressable>
             </View>
           ) : null}
 
           {authMode === 'signup' && signupStep === 'account' ? (
             <>
-              {pickedId ? (
-                <Text style={styles.fieldHint}>
-                  Matched{linkedinHandle ? ` · ${linkedInProfileUrl(linkedinHandle)}` : ''}
-                  {profession ? ` · ${profession}` : ''}
-                  {company ? ` @ ${company}` : ''}
-                </Text>
+              {pickedId && linkedinHandle ? (
+                <Text style={styles.fieldHint}>in/{linkedinHandle}</Text>
               ) : null}
               <TextInput
                 value={phone}
@@ -1043,7 +1005,7 @@ export default function LandingPage() {
                 textContentType="emailAddress"
                 style={styles.input}
               />
-              <Text style={styles.fieldLabel}>How should people reach you?</Text>
+              <Text style={styles.fieldLabel}>Reach me on</Text>
               <View style={styles.channelRow}>
                 {(
                   [
@@ -1065,11 +1027,8 @@ export default function LandingPage() {
                   </Pressable>
                 ))}
               </View>
-              {channel === 'whatsapp' || channel === 'imessage' ? (
-                <Text style={styles.fieldHint}>Uses the phone number above.</Text>
-              ) : channel === 'linkedin' && linkedinHandle ? (
-                <Text style={styles.fieldHint}>Uses your LinkedIn profile link.</Text>
-              ) : (
+              {channel === 'whatsapp' || channel === 'imessage' ? null : channel ===
+                  'linkedin' && linkedinHandle ? null : (
                 <TextInput
                   value={credential}
                   onChangeText={setCredential}
@@ -1087,7 +1046,7 @@ export default function LandingPage() {
                 }}
                 style={styles.linkBtn}
               >
-                <Text style={styles.linkTxt}>Back to LinkedIn match</Text>
+                <Text style={styles.linkTxt}>Back</Text>
               </Pressable>
             </>
           ) : null}
@@ -1146,7 +1105,7 @@ export default function LandingPage() {
                 }}
                 style={styles.linkBtn}
               >
-                <Text style={styles.linkTxt}>Can’t sign in? Get a code</Text>
+                <Text style={styles.linkTxt}>Get a code</Text>
               </Pressable>
               <Pressable
                 onPress={() => {
@@ -1156,7 +1115,7 @@ export default function LandingPage() {
                 }}
                 style={styles.linkBtn}
               >
-                <Text style={styles.linkTxt}>One-time sign-on (OTP)</Text>
+                <Text style={styles.linkTxt}>One-time code</Text>
               </Pressable>
             </>
           ) : null}
@@ -1170,7 +1129,7 @@ export default function LandingPage() {
               }}
               style={styles.linkBtn}
             >
-              <Text style={styles.linkTxt}>Back to phone + password</Text>
+              <Text style={styles.linkTxt}>Back</Text>
             </Pressable>
           ) : null}
         </View>

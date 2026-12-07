@@ -250,12 +250,8 @@ export default function SetupProfileScreen() {
       <View style={styles.heroBlock}>
         <View style={styles.heroHeader}>
           <Ionicons name="logo-linkedin" size={22} color={Colors.accent} />
-          <Text style={styles.heroTitle}>Find me on LinkedIn</Text>
+          <Text style={styles.heroTitle}>LinkedIn</Text>
         </View>
-        <Text style={styles.heroBody}>
-          Paste your LinkedIn URL or username first. Names below are only needed if you search by
-          name — nothing saves until you confirm.
-        </Text>
 
         <LinkedInManualFallback
           key={`manual-top-${showManualLinkedIn}`}
@@ -290,28 +286,16 @@ export default function SetupProfileScreen() {
           label="Company or profession"
           value={workHint}
           onChangeText={setWorkHint}
-          placeholder="Optional — helps match the right profile"
+          placeholder="Profession"
         />
 
         <PrimaryButton
-          title={lookupBusy ? 'Looking up…' : 'Search LinkedIn by name'}
+          title={lookupBusy ? 'Searching…' : 'Find me'}
           onPress={() => void runLinkedInLookup()}
           disabled={lookupBusy || !namesReady}
           style={{ marginTop: 4 }}
         />
-        {!namesReady ? (
-          <Text style={styles.hint}>Add first and last name to search by name.</Text>
-        ) : null}
         {lookupNote ? <Text style={styles.hint}>{lookupNote}</Text> : null}
-
-        {/* 4) Match cards */}
-        {candidates.length > 1 ? (
-          <Text style={styles.matchCount}>
-            {candidates.length} possible matches — pick yours
-          </Text>
-        ) : candidates.length === 1 ? (
-          <Text style={styles.matchCount}>Is this you?</Text>
-        ) : null}
 
         {candidates.map((card) => {
           const selected = pickedId === card.id;

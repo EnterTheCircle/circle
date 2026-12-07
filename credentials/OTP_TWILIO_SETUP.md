@@ -43,10 +43,19 @@ Server code always sends a custom Circle body (`Your Circle code is ######…`).
 ```bash
 TWILIO_ACCOUNT_SID=ACxxxxxxxx
 TWILIO_AUTH_TOKEN=xxxxxxxx
-TWILIO_FROM_NUMBER=+17372583478
-# TWILIO_PHONE_NUMBER is an accepted alias for the same From
+TWILIO_MESSAGING_SERVICE_SID=MGxxxxxxxx   # preferred — Circle OTP Messaging Service
+TWILIO_FROM_NUMBER=+18668633807           # toll-free fallback (must be TF-verified)
+# TWILIO_PHONE_NUMBER is an accepted alias for From
+# Optional: TWILIO_VERIFY_SERVICE_SID=VAxxxxxxxx
 # Do NOT set TWILIO_TRIAL_TEMPLATES=1 after upgrade
 ```
+
+**Paid ≠ deliverable.** A `Full` (paid) account removes trial recipient allowlists, but U.S. carriers still require either:
+
+1. **A2P 10DLC** — Brand + Campaign approved, local 10DLC number in the Messaging Service sender pool, or
+2. **Toll-Free verification** — verified TF number (or Messaging Service using it).
+
+Until one of those is approved, Twilio accepts the API create (`200`) then marks the SMS **undelivered** (`30034` unregistered 10DLC / `30032` unverified toll-free). The server now polls delivery and returns that error to the client instead of a false “code sent.”
 
 Local reference (gitignored): `server/.env.local` — copy values into Render; never commit them.
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   LayoutChangeEvent,
   Pressable,
@@ -10,13 +10,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Glyph } from '@/components/Glyph';
-import { First10kMedal } from '@/components/First10kMedal';
-import {
-  DegreeFilter,
-  NetworkGlobe,
-  WEB_ZOOM_FOR_DEGREE,
-  filterToMaxDegree,
-} from '@/components/NetworkGlobe';
+import { NetworkGlobe, RING_ZOOM, stepRingZoom } from '@/components/NetworkGlobe';
 import { Avatar, PrimaryButton } from '@/components/ui';
 import {
   activeCircle,
@@ -27,21 +21,12 @@ import {
   getPerson,
   initialsFromName,
   isGhostToSecond,
+  personSkills,
+  personSocialInterests,
 } from '@/constants/mockData';
 import { Colors, Radii } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
-
-const FILTERS: { key: DegreeFilter; label: string }[] = [
-  { key: 1, label: 'Yours' },
-  { key: 2, label: 'Through' },
-  { key: 3, label: '3rd' },
-  { key: 'all', label: 'All' },
-];
-
-function clampZoom(z: number) {
-  return Math.max(0.72, Math.min(1.7, z));
-}
 
 export default function CircleWeb() {
   const router = useRouter();
@@ -60,14 +45,14 @@ export default function CircleWeb() {
     networkSecond,
     refreshNetwork,
   } = useApp();
-  const [filter, setFilter] = useState<DegreeFilter>('all');
-  const [zoom, setZoom] = useState(WEB_ZOOM_FOR_DEGREE[3]);
+  const [zoom, setZoom] = useState(RING_ZOOM.reach);
   const [focusId, setFocusId] = useState('me');
   const [preview, setPreview] = useState<Person | null>(null);
   const [globeSize, setGlobeSize] = useState(() => Math.min(Math.max(viewportW - 32, 240), 720));
+  const globeSizeRef = useRef(globeSize);
+  globeSizeRef.current = globeSize;
   const [helpOpen, setHelpOpen] = useState(false);
 
-  const maxDegree = filterToMaxDegree(filter);
   const handleZoomChange = useCallback((next: number) => setZoom(next), []);
 
   const mePerson = useMemo<Person>(() => {
@@ -77,7 +62,8 @@ export default function CircleWeb() {
       id: 'me',
       name,
       firstName,
-      profession: profile.profession || 'Member',
+      profession:
+        [profile.profession, profile.company].filter((s) => s?.trim()).join(' · ') || 'Member',
       location: profile.location || '',
       interests: profile.interests || [],
       bio: profile.bio || '',
@@ -88,14 +74,8 @@ export default function CircleWeb() {
     };
   }, [profile]);
 
-  const applyFilter = (f: DegreeFilter) => {
-    setFilter(f);
-    setZoom(f === 'all' ? WEB_ZOOM_FOR_DEGREE[3] : WEB_ZOOM_FOR_DEGREE[f]);
-  };
-
   const resetView = () => {
-    setZoom(WEB_ZOOM_FOR_DEGREE[3]);
-    setFilter('all');
+    setZoom(RING_ZOOM.reach);
     setFocusId('me');
     setPreview(null);
   };
@@ -105,18 +85,20 @@ export default function CircleWeb() {
     // Fit the available stage — no 360px floor (that locked phones at 720).
     const next = Math.floor(Math.min(width, Math.max(height - (narrow ? 72 : 56), 200)));
     const clamped = Math.max(220, Math.min(next, 720));
-    if (Math.abs(clamped - globeSize) > 8) setGlobeSize(clamped);
+    // Use ref + wide threshold so layout oscillation can't max-update-depth.
+    if (Math.abs(clamped - globeSizeRef.current) > 24) {
+      globeSizeRef.current = clamped;
+      setGlobeSize(clamped);
+    }
   };
 
   const people = useMemo(() => {
-    const max = filterToMaxDegree(filter);
     const first = activeCircle();
     const through = isAppFounder ? [] : reachThroughCircle();
     return [...first, ...through]
       .map(enrichPerson)
-      .filter((p) => p.degree <= max)
       .sort((a, b) => a.degree - b.degree || a.name.localeCompare(b.name));
-  }, [filter, demoMode, isAppFounder, networkFirst, networkSecond]);
+  }, [demoMode, isAppFounder, networkFirst, networkSecond]);
 
   const focus = focusId === 'me' ? mePerson : getPerson(focusId);
 
@@ -152,7 +134,7 @@ export default function CircleWeb() {
             <View style={[styles.tip, narrow && styles.tipNarrow]}>
               <Text style={styles.tipTitle}>How to read this</Text>
               <Text style={styles.tipBody}>
-                Direct is people in your circle. In reach is everyone you can meet through them. The center is you. Inner ring is yours, the next ring is second circle.
+                The center is you. The inner ring is people in your circle. The next ring is everyone you can meet through them. Use + and − to zoom.
               </Text>
               <Pressable
                 onPress={() => {
@@ -181,14 +163,13 @@ export default function CircleWeb() {
           <View style={[styles.globeStage, narrow && styles.globeStageNarrow]}>
             <NetworkGlobe
               size={globeSize}
-              maxDegree={maxDegree}
+              maxDegree={2}
               zoom={zoom}
               onZoomChange={handleZoomChange}
               focusId={focusId}
               highlightId={preview?.id}
               hideChrome
               mePerson={mePerson}
-              showFirst10k={profile.first10k}
               onInvite={() => router.push('/connect')}
               onFocusPerson={(p) => {
                 setPreview(null);
@@ -206,25 +187,11 @@ export default function CircleWeb() {
                 <Text style={styles.toolTxt}>You</Text>
               </Pressable>
             ) : null}
-            <View style={styles.segment}>
-              {FILTERS.map((f) => {
-                const active = filter === f.key;
-                return (
-                  <Pressable
-                    key={String(f.key)}
-                    onPress={() => applyFilter(f.key)}
-                    style={[styles.segmentItem, active && styles.segmentItemActive]}
-                  >
-                    <Text style={[styles.segmentText, active && styles.segmentTextActive]}>{f.label}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
             <View style={styles.zoomRow}>
-              <Pressable style={styles.iconBtn} onPress={() => setZoom((z) => clampZoom(z - 0.1))}>
+              <Pressable style={styles.iconBtn} onPress={() => setZoom(stepRingZoom(zoom, 'out'))}>
                 <Glyph name="minus" size={16} color={Colors.text} />
               </Pressable>
-              <Pressable style={styles.iconBtn} onPress={() => setZoom((z) => clampZoom(z + 0.1))}>
+              <Pressable style={styles.iconBtn} onPress={() => setZoom(stepRingZoom(zoom, 'in'))}>
                 <Glyph name="plus" size={16} color={Colors.text} />
               </Pressable>
               <Pressable style={styles.toolBtn} onPress={resetView}>
@@ -248,7 +215,7 @@ export default function CircleWeb() {
                   <Text style={styles.previewName}>Confidential</Text>
                   <Text style={styles.previewMeta}>Details hidden · ghost mode</Text>
                   <Text style={styles.previewDeg}>
-                    Through your circle · via {preview.via || 'mutual'}
+                    In reach · via {preview.via || 'mutual'}
                   </Text>
                   <Text style={styles.previewBio}>
                     This person is ghosted to 2nd circle. Ask {preview.via?.split(' ')[0] || 'your mutual'}{' '}
@@ -269,6 +236,11 @@ export default function CircleWeb() {
                     color={isConfidential(preview) ? '#64748B' : preview.color}
                     size={72}
                   />
+                  {!isConfidential(preview) && preview.showProfession !== false ? (
+                    <Text style={styles.previewRole}>
+                      {preview.id === 'me' ? mePerson.profession : preview.profession}
+                    </Text>
+                  ) : null}
                   <View style={styles.nameRow}>
                     <Text style={styles.previewName}>
                       {preview.id === 'me'
@@ -277,22 +249,39 @@ export default function CircleWeb() {
                           ? preview.profession
                           : preview.name}
                     </Text>
-                    {preview.id === 'me' && profile.first10k ? <First10kMedal size={18} /> : null}
                   </View>
                   <Text style={styles.previewMeta}>
                     {isConfidential(preview)
                       ? 'Confidential · through the Founder'
-                      : `${preview.profession}${preview.location ? ` · ${preview.location}` : ''}`}
+                      : preview.location || 'Location hidden'}
                   </Text>
                   <Text style={styles.previewDeg}>
                     {preview.id === 'me'
                       ? 'You'
                       : preview.degree === 1
-                        ? 'Your connections'
+                        ? 'Direct · browse their professionals'
                         : preview.degree === 2
-                          ? `Through your circle · via ${preview.via || 'mutual'}`
+                          ? `In reach · via ${preview.via || 'mutual'}`
                           : 'Further out'}
                   </Text>
+                  {!isConfidential(preview) && personSkills(preview).length > 0 ? (
+                    <View style={styles.previewTags}>
+                      {personSkills(preview).map((s) => (
+                        <View key={s} style={styles.skillChip}>
+                          <Text style={styles.skillChipTxt}>{s}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                  {!isConfidential(preview) && personSocialInterests(preview).length > 0 ? (
+                    <View style={[styles.previewTags, styles.previewTagsDim]}>
+                      {personSocialInterests(preview).map((s) => (
+                        <View key={s} style={styles.socialChip}>
+                          <Text style={styles.socialChipTxt}>{s}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
                   <Text style={styles.previewBio}>{preview.bio}</Text>
                 </>
               )}
@@ -327,7 +316,7 @@ export default function CircleWeb() {
                       />
                     ) : preview.degree === 1 && !isGhostToSecond(preview) ? (
                       <PrimaryButton
-                        title="Ask · help · introduce"
+                        title="Browse their Direct · ask for intro"
                         variant="ghost"
                         onPress={() => router.push(`/person/${preview.id}`)}
                       />
@@ -343,7 +332,7 @@ export default function CircleWeb() {
               showsVerticalScrollIndicator={false}
             >
               <View style={{ marginBottom: 14 }}>
-                <Text style={styles.sectionLabel}>Your connections</Text>
+                <Text style={styles.sectionLabel}>Direct · roles</Text>
                 {people.filter((p) => p.degree === 1).map((p) => {
                   const active = focusId === p.id;
                   const hidden = isConfidential(p);
@@ -363,11 +352,13 @@ export default function CircleWeb() {
                         size={40}
                       />
                       <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={styles.rowName} numberOfLines={1}>
-                          {hidden ? p.profession : p.name}
+                        <Text style={styles.rowRole} numberOfLines={1}>
+                          {p.profession}
                         </Text>
                         <Text style={styles.rowMeta} numberOfLines={1}>
-                          {hidden ? `Confidential${p.location ? ` · ${p.location}` : ''}` : p.profession}
+                          {hidden
+                            ? `Confidential${p.location ? ` · ${p.location}` : ''}`
+                            : `${p.name}${p.location ? ` · ${p.location}` : ''}`}
                         </Text>
                       </View>
                     </Pressable>
@@ -375,7 +366,7 @@ export default function CircleWeb() {
                 })}
                 {people.some((p) => p.degree === 2) ? (
                   <Text style={[styles.sectionLabel, { marginTop: 12 }]}>
-                    {demoMode ? 'Through your circle' : 'Through the Founder'}
+                    {demoMode ? 'In reach · roles' : '2nd circle'}
                   </Text>
                 ) : null}
                 {people.filter((p) => p.degree === 2).map((p) => {
@@ -397,13 +388,13 @@ export default function CircleWeb() {
                         size={40}
                       />
                       <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={styles.rowName} numberOfLines={1}>
-                          {hidden ? p.profession : p.name}
+                        <Text style={styles.rowRole} numberOfLines={1}>
+                          {p.profession}
                         </Text>
                         <Text style={styles.rowMeta} numberOfLines={1}>
                           {hidden
                             ? `Confidential${p.location ? ` · ${p.location}` : ''}`
-                            : `${p.profession}${p.location ? ` · ${p.location}` : ''} · via ${p.via || 'mutual'}`}
+                            : `${p.name}${p.location ? ` · ${p.location}` : ''} · via ${p.via || 'mutual'}`}
                         </Text>
                       </View>
                     </Pressable>
@@ -554,9 +545,9 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
     padding: 3,
   },
-  segmentItem: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: Radii.full },
+  segmentItem: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: Radii.full },
   segmentItemActive: { backgroundColor: Colors.accentSoft },
-  segmentText: { color: Colors.textMuted, fontWeight: '700', fontSize: 13 },
+  segmentText: { color: Colors.textMuted, fontWeight: '700', fontSize: 12 },
   segmentTextActive: { color: Colors.accent },
   zoomRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   iconBtn: {
@@ -641,12 +632,47 @@ const styles = StyleSheet.create({
   },
   rowActive: { borderColor: Colors.accent, backgroundColor: Colors.accentSoft },
   rowName: { color: Colors.text, fontWeight: '600', fontSize: 13 },
+  rowRole: { color: Colors.accent, fontWeight: '700', fontSize: 13 },
   rowMeta: { color: Colors.textMuted, fontSize: 11, marginTop: 2 },
   preview: { alignItems: 'center', paddingTop: 4 },
   backRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 2, marginBottom: 14 },
   backTxt: { color: Colors.textMuted, fontSize: 12, fontWeight: '600' },
-  nameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 12 },
-  previewName: { color: Colors.text, fontSize: 20, fontWeight: '800', textAlign: 'center' },
+  nameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 6 },
+  previewRole: {
+    color: Colors.accent,
+    fontSize: 18,
+    fontWeight: '800',
+    textAlign: 'center',
+    marginTop: 12,
+    letterSpacing: -0.3,
+  },
+  previewName: { color: Colors.text, fontSize: 16, fontWeight: '700', textAlign: 'center' },
+  previewTags: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 10,
+  },
+  previewTagsDim: { opacity: 0.55, marginTop: 6 },
+  skillChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: Colors.accentSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(196,165,116,0.35)',
+  },
+  skillChipTxt: { color: Colors.accent, fontSize: 11, fontWeight: '600' },
+  socialChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: Colors.bgElevated,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  socialChipTxt: { color: Colors.textMuted, fontSize: 10, fontWeight: '500' },
   first10k: {
     marginTop: 8,
     paddingHorizontal: 12,
