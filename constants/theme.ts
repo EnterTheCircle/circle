@@ -1,26 +1,47 @@
+/**
+ * Circle visual language — dark theme with warm neutrals.
+ * Type: soft Inter for titles + UI; light wordmark (no heavy display serif).
+ */
 export const Colors = {
-  bg: '#050508',
-  bgElevated: '#0C0C12',
-  bgCard: '#12121A',
-  bgGlass: 'rgba(18, 18, 26, 0.72)',
-  border: 'rgba(255, 255, 255, 0.08)',
-  borderStrong: 'rgba(255, 255, 255, 0.14)',
-  text: '#FFFFFF',
-  textSecondary: '#9CA3AF',
-  textMuted: '#6B7280',
-  accent: '#A78BFA',
-  accentStrong: '#8B5CF6',
-  accentSoft: 'rgba(167, 139, 250, 0.18)',
-  cyan: '#22D3EE',
-  cyanSoft: 'rgba(34, 211, 238, 0.15)',
-  success: '#34D399',
-  danger: '#F87171',
-  warning: '#FBBF24',
-  glow: 'rgba(139, 92, 246, 0.35)',
-  node1: '#A78BFA',
-  node2: '#67E8F9',
-  node3: '#4B5563',
-  center: '#FFFFFF',
+  bg: '#141210',
+  bgElevated: '#1C1916',
+  bgCard: '#24201C',
+  bgGlass: 'rgba(36, 32, 28, 0.78)',
+  border: 'rgba(245, 236, 220, 0.1)',
+  borderStrong: 'rgba(245, 236, 220, 0.16)',
+  text: '#F5ECDC',
+  textSecondary: '#C9BBA8',
+  textMuted: '#8F8578',
+  /** Muted gold — UI chrome; does not replace orbit ring tints */
+  accent: '#C4A574',
+  accentStrong: '#B8956A',
+  accentSoft: 'rgba(196, 165, 116, 0.18)',
+  cyan: '#7EB8C9',
+  cyanSoft: 'rgba(126, 184, 201, 0.15)',
+  success: '#8FBC8F',
+  danger: '#D98989',
+  warning: '#D4B483',
+  glow: 'rgba(196, 165, 116, 0.28)',
+  /** Orbit node hints (kept distinct from UI gold) */
+  node1: '#D4A574',
+  node2: '#7EB8C9',
+  node3: '#5C5650',
+  center: '#F5ECDC',
+};
+
+export const Fonts = {
+  /** Soft titles — Inter medium/semibold (Playfair retired for softer feel) */
+  serif: 'Inter_500Medium',
+  serifBold: 'Inter_600SemiBold',
+  serifRegular: 'Inter_400Regular',
+  /** Brand wordmark under logo — light Inter, not Cormorant */
+  wordmark: 'Inter_500Medium',
+  wordmarkSemi: 'Inter_500Medium',
+  /** Inter — body / UI */
+  sans: 'Inter_400Regular',
+  sansMedium: 'Inter_500Medium',
+  sansSemi: 'Inter_600SemiBold',
+  sansBold: 'Inter_700Bold',
 };
 
 export const Spacing = {
@@ -41,39 +62,86 @@ export const Radii = {
   full: 999,
 };
 
+/**
+ * Mobile-first type ramp.
+ * Prefer these over ad-hoc fontSize/fontWeight so hierarchy stays consistent.
+ */
 export const Typography = {
   wordmark: {
-    fontSize: 18,
-    fontWeight: '700' as const,
-    letterSpacing: 2.4,
+    fontFamily: Fonts.wordmark,
+    fontSize: 15,
+    letterSpacing: 0.4,
+    fontWeight: '500' as const,
+    color: Colors.textSecondary,
   },
   hero: {
-    fontSize: 28,
-    fontWeight: '700' as const,
-    letterSpacing: -0.5,
+    fontFamily: Fonts.serifBold,
+    fontSize: 30,
+    lineHeight: 36,
+    letterSpacing: -0.4,
+    color: Colors.text,
   },
   title: {
-    fontSize: 22,
-    fontWeight: '700' as const,
+    fontFamily: Fonts.serifBold,
+    fontSize: 24,
+    lineHeight: 30,
     letterSpacing: -0.3,
+    color: Colors.text,
+  },
+  titleSm: {
+    fontFamily: Fonts.serif,
+    fontSize: 20,
+    lineHeight: 26,
+    letterSpacing: -0.2,
+    color: Colors.text,
   },
   subtitle: {
-    fontSize: 14,
-    fontWeight: '400' as const,
-    lineHeight: 20,
+    fontFamily: Fonts.sans,
+    fontSize: 15,
+    lineHeight: 22,
+    letterSpacing: 0.1,
+    color: Colors.textSecondary,
   },
   body: {
-    fontSize: 15,
-    fontWeight: '400' as const,
-    lineHeight: 22,
+    fontFamily: Fonts.sans,
+    fontSize: 16,
+    lineHeight: 24,
+    letterSpacing: 0.15,
+    color: Colors.text,
+  },
+  bodySm: {
+    fontFamily: Fonts.sans,
+    fontSize: 14,
+    lineHeight: 20,
+    letterSpacing: 0.1,
+    color: Colors.textSecondary,
   },
   label: {
-    fontSize: 12,
-    fontWeight: '600' as const,
-    letterSpacing: 0.6,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 1.1,
+    textTransform: 'uppercase' as const,
+    color: Colors.textMuted,
   },
   caption: {
+    fontFamily: Fonts.sansMedium,
     fontSize: 12,
-    fontWeight: '400' as const,
+    lineHeight: 16,
+    letterSpacing: 0.2,
+    color: Colors.textMuted,
+  },
+  button: {
+    fontFamily: Fonts.sansSemi,
+    fontSize: 15,
+    lineHeight: 20,
+    letterSpacing: 0.2,
+  },
+  meta: {
+    fontFamily: Fonts.sans,
+    fontSize: 13,
+    lineHeight: 18,
+    letterSpacing: 0.1,
+    color: Colors.textMuted,
   },
 };

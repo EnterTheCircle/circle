@@ -1,7 +1,22 @@
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { useFonts } from 'expo-font';
+import {
+  PlayfairDisplay_400Regular,
+  PlayfairDisplay_600SemiBold,
+  PlayfairDisplay_700Bold,
+} from '@expo-google-fonts/playfair-display';
+import {
+  Inter_400Regular,
+  Inter_500Medium,
+  Inter_600SemiBold,
+  Inter_700Bold,
+} from '@expo-google-fonts/inter';
+import {
+  CormorantGaramond_500Medium,
+  CormorantGaramond_600SemiBold,
+} from '@expo-google-fonts/cormorant-garamond';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect } from 'react';
+import React, { useEffect, memo } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { Platform, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,6 +30,7 @@ import { TourHost } from '@/components/web/TourHost';
 import { TOUR_STEPS } from '@/components/web/CircleGuide';
 import { Colors } from '@/constants/theme';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
+import { subscribeIntroNotificationTaps } from '@/lib/introNotifications';
 
 export { ErrorBoundary } from 'expo-router';
 
@@ -32,87 +48,98 @@ function ToastHost() {
 
 function SplashController({ fontsReady }: { fontsReady: boolean }) {
   const { onboardingReady } = useApp();
+  const router = useRouter();
   useEffect(() => {
     if (onboardingReady && fontsReady) SplashScreen.hideAsync();
   }, [onboardingReady, fontsReady]);
+  useEffect(() => {
+    return subscribeIntroNotificationTaps((url) => {
+      router.push(url as never);
+    });
+  }, [router]);
   return null;
 }
 
-function AppStack() {
-  const { hasSignedUp, hasCompletedHowTo } = useApp();
+const STACK_SCREEN_OPTIONS = {
+  headerStyle: { backgroundColor: Colors.bg },
+  headerTintColor: Colors.text,
+  headerShadowVisible: false,
+  contentStyle: { backgroundColor: Colors.bg },
+  // Avoid RN Web default light gray card flash over the dark UI
+  animation: 'fade' as const,
+};
 
+/** Memoized so toast/profile/orbit ticks don't thrash Stack.Protected. */
+const AppStack = memo(function AppStack({
+  hasSignedUp,
+  hasCompletedHowTo,
+}: {
+  hasSignedUp: boolean;
+  hasCompletedHowTo: boolean;
+}) {
+  // Note: avoid Stack.Protected — toggling guards rewrites the nav tree and was
+  // feeding a RoutingQueue max-update-depth loop with Index redirects.
+  void hasSignedUp;
+  void hasCompletedHowTo;
   return (
-    <Stack
-      screenOptions={{
-        headerStyle: { backgroundColor: Colors.bg },
-        headerTintColor: Colors.text,
-        headerShadowVisible: false,
-        contentStyle: { backgroundColor: Colors.bg },
-        // Avoid RN Web default light gray card flash over the dark UI
-        animation: 'fade',
-      }}
-    >
-      {/* Public marketing — always available */}
+    <Stack screenOptions={STACK_SCREEN_OPTIONS}>
       <Stack.Screen name="index" options={{ headerShown: false }} />
       <Stack.Screen name="about" options={{ headerShown: false }} />
-      <Stack.Screen name="tokenomics" options={{ headerShown: false }} />
-      <Stack.Screen name="circle-token" options={{ headerShown: false }} />
       <Stack.Screen name="join/[code]" options={{ headerShown: false }} />
-
-      <Stack.Protected guard={!hasSignedUp}>
-        <Stack.Screen name="signup" options={{ headerShown: false }} />
-      </Stack.Protected>
-
-      <Stack.Protected guard={hasSignedUp && !hasCompletedHowTo}>
-        <Stack.Screen name="how-to" options={{ headerShown: false }} />
-      </Stack.Protected>
-
-      <Stack.Protected guard={hasSignedUp && hasCompletedHowTo}>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="connect" options={{ presentation: 'modal', headerShown: false }} />
-        <Stack.Screen
-          name="notifications"
-          options={{ title: 'Updates', headerBackTitle: 'Back' }}
-        />
-        <Stack.Screen
-          name="saved"
-          options={{ title: 'Remember for Later', headerBackTitle: 'Back' }}
-        />
-        <Stack.Screen name="person/[id]" options={{ title: 'Profile', headerBackTitle: 'Back' }} />
-        <Stack.Screen
-          name="connect-nearby"
-          options={{ presentation: 'modal', headerShown: false }}
-        />
-        <Stack.Screen
-          name="connect-picture"
-          options={{ presentation: 'modal', headerShown: false }}
-        />
-        <Stack.Screen
-          name="connect-keyword"
-          options={{ presentation: 'modal', headerShown: false }}
-        />
-        <Stack.Screen
-          name="connect-success"
-          options={{ presentation: 'modal', headerShown: false }}
-        />
-        <Stack.Screen
-          name="intro-success"
-          options={{ presentation: 'modal', headerShown: false }}
-        />
-        <Stack.Screen
-          name="edit-profile"
-          options={{ title: 'Edit Profile', presentation: 'modal' }}
-        />
-        <Stack.Screen
-          name="notification-settings"
-          options={{ title: 'Notification Preferences' }}
-        />
-        <Stack.Screen name="privacy-settings" options={{ title: 'Privacy & Discovery' }} />
-        <Stack.Screen name="stats" options={{ headerShown: false }} />
-      </Stack.Protected>
+      <Stack.Screen name="signup" options={{ headerShown: false }} />
+      <Stack.Screen name="how-to" options={{ headerShown: false }} />
+      <Stack.Screen name="setup-profile" options={{ headerShown: false }} />
+      <Stack.Screen name="layers-intro" options={{ headerShown: false }} />
+      <Stack.Screen
+        name="(tabs)"
+        options={{ headerShown: false, title: 'Circle', headerBackTitle: 'Back' }}
+      />
+      <Stack.Screen name="connect" options={{ presentation: 'modal', headerShown: false }} />
+      <Stack.Screen
+        name="notifications"
+        options={{ title: 'Updates', headerBackTitle: 'Back' }}
+      />
+      <Stack.Screen
+        name="saved"
+        options={{ title: 'Remember for Later', headerBackTitle: 'Back' }}
+      />
+      <Stack.Screen name="person/[id]" options={{ title: 'Profile', headerBackTitle: 'Back' }} />
+      <Stack.Screen
+        name="connect-link"
+        options={{ presentation: 'modal', headerShown: false }}
+      />
+      <Stack.Screen
+        name="connect-tap"
+        options={{ presentation: 'modal', headerShown: false }}
+      />
+      <Stack.Screen
+        name="connect-phrase"
+        options={{ presentation: 'modal', headerShown: false }}
+      />
+      <Stack.Screen
+        name="connect-qr"
+        options={{ presentation: 'modal', headerShown: false }}
+      />
+      <Stack.Screen
+        name="connect-success"
+        options={{ presentation: 'modal', headerShown: false }}
+      />
+      <Stack.Screen
+        name="edit-profile"
+        options={{ title: 'Edit Profile', presentation: 'modal', headerBackTitle: 'Back' }}
+      />
+      <Stack.Screen
+        name="notification-settings"
+        options={{ title: 'Notification Preferences', headerBackTitle: 'Back' }}
+      />
+      <Stack.Screen
+        name="privacy-settings"
+        options={{ title: 'Privacy & Discovery', headerBackTitle: 'Back' }}
+      />
+      <Stack.Screen name="stats" options={{ headerShown: false }} />
     </Stack>
   );
-}
+});
 
 function VisitTracker() {
   const { onboardingReady } = useApp();
@@ -130,38 +157,46 @@ function VisitTracker() {
 }
 
 function RootNavigator() {
-  const { onboardingReady, hasSignedUp, hasCompletedHowTo, tourMode, tourStep } = useApp();
+  const {
+    onboardingReady,
+    hasSignedUp,
+    hasCompletedHowTo,
+    hasCompletedProfileSetup,
+    tourMode,
+    tourStep,
+  } = useApp();
   const narrowWeb = useIsNarrowWeb();
 
   if (!onboardingReady) {
     return <View style={{ flex: 1, backgroundColor: Colors.bg }} />;
   }
 
+  const inApp = hasSignedUp && hasCompletedHowTo && hasCompletedProfileSetup;
+
   // Desktop web only — phones get bottom tabs instead of the 260px rail.
-  const showSidebar = Platform.OS === 'web' && !narrowWeb && hasSignedUp && hasCompletedHowTo;
+  const showSidebar = Platform.OS === 'web' && !narrowWeb && inApp;
 
   if (showSidebar) {
-    const stepId = tourMode === 'tour' ? TOUR_STEPS[tourStep]?.id : undefined;
-    const target =
-      stepId === 'ask' || stepId === 'discover'
-        ? 'discover'
-        : stepId === 'rings' || stepId === 'circle'
-          ? 'circle'
-          : stepId === 'introductions'
-            ? 'introductions'
-            : stepId;
+    const step = tourMode === 'tour' ? TOUR_STEPS[tourStep] : undefined;
+    const target = step?.tab;
     return (
       <View style={{ flex: 1, flexDirection: 'row', backgroundColor: Colors.bg }}>
         <WebSidebar tourTarget={target} />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <AppStack />
+          <AppStack hasSignedUp={hasSignedUp} hasCompletedHowTo={hasCompletedHowTo} />
         </View>
         <TourHost />
       </View>
     );
   }
 
-  return <AppStack />;
+  // Native + phone web: stack + floating tour overlays.
+  return (
+    <View style={{ flex: 1, backgroundColor: Colors.bg }}>
+      <AppStack hasSignedUp={hasSignedUp} hasCompletedHowTo={hasCompletedHowTo} />
+      {inApp ? <TourHost /> : null}
+    </View>
+  );
 }
 
 export default function RootLayout() {
@@ -169,6 +204,15 @@ export default function RootLayout() {
   // A stuck useFonts() was rendering a permanent blank screen on GitHub Pages.
   const [fontsReady] = useFonts({
     ...Ionicons.font,
+    PlayfairDisplay_400Regular,
+    PlayfairDisplay_600SemiBold,
+    PlayfairDisplay_700Bold,
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+    Inter_700Bold,
+    CormorantGaramond_500Medium,
+    CormorantGaramond_600SemiBold,
   });
 
   return (
