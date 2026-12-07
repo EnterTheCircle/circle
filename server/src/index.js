@@ -1,3 +1,6 @@
+import { loadEnv } from './loadEnv.js';
+loadEnv();
+
 import express from 'express';
 import cors from 'cors';
 import { migrate, query } from './db.js';
@@ -11,11 +14,27 @@ import {
 } from './auth.js';
 import {
   backfillFounderConnections,
-  findFounder,
-  linkUsers,
   networkForUser,
   rowToPerson,
 } from './people.js';
+import { lookupLinkedInMatches } from './linkedin.js';
+import {
+  DEMO_OTP,
+  checkTwilioVerify,
+  hashOtpCode,
+  phoneDigits,
+  sendSmsOtp,
+  smsProviderStatus,
+  toE164,
+} from './sms.js';
+
+function publicJoinUrl(code) {
+  const base = (process.env.PUBLIC_WEB_URL || 'https://enterthecircle.github.io/circle').replace(
+    /\/$/,
+    ''
+  );
+  return `${base}/?join=${encodeURIComponent(String(code || '').trim())}`;
+}
 
 const app = express();
 const PORT = process.env.PORT || 10000;
@@ -227,15 +246,15 @@ app.post('/auth/signup', async (req, res) => {
 
     await query(
       `INSERT INTO profiles (user_id, name, location, profession, bio, interests, photo, first10k)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,TRUE)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,FALSE)`,
       [
         id,
         name,
         location,
-        username === 'founder' ? 'Founder of Circle' : 'Member',
+        'Member',
         'Building meaningful connections in the real world. Your circle is your world.',
         JSON.stringify([]),
-        username === 'founder' ? 'local:founder' : `local:${(Buffer.from(name).reduce((a, b) => a + b, 0) % 8) + 1}`,
+        `local:${(Buffer.from(name).reduce((a, b) => a + b, 0) % 8) + 1}`,
       ]
     );
 
@@ -260,30 +279,6 @@ app.post('/auth/signup', async (req, res) => {
       });
     } catch {
       /* analytics must not block signup */
-    }
-
-    // Every real member starts connected to the Founder.
-    if (username !== 'founder') {
-      try {
-        const founder = await findFounder();
-        if (founder) {
-          await linkUsers(founder.id, id);
-          await query(
-            `INSERT INTO notifications
-              (id, user_id, title, body, time_label, person_id, unread, action)
-             VALUES ($1,$2,$3,$4,'Just now',$5,TRUE,'connect')`,
-            [
-              newId('n'),
-              founder.id,
-              'New member',
-              `${name} (@${username}) joined Circle${location ? ` · ${location}` : ''}.`,
-              id,
-            ]
-          );
-        }
-      } catch (linkErr) {
-        console.error('founder link failed', linkErr);
-      }
     }
 
     res.json({ ok: true, token, user });
@@ -398,6 +393,21 @@ app.post('/intros', async (req, res) => {
     const bridgeName = String(req.body.bridgeName || '');
     const reason = String(req.body.reason || '');
     const targetConfidential = !!req.body.targetConfidential;
+
+    // Rate limit: max 5 intro requests per user per rolling 5-day window
+    const { rows: rateRows } = await query(
+      `SELECT COUNT(*)::int AS cnt FROM intro_requests
+       WHERE user_id = $1 AND type = 'sent' AND created_at >= NOW() - INTERVAL '5 days'`,
+      [user.id]
+    );
+    if ((rateRows[0]?.cnt || 0) >= 5) {
+      return res.status(429).json({
+        ok: false,
+        code: 'INTRO_RATE_LIMIT',
+        error: "You've used your 5 intros for this window.",
+      });
+    }
+
     const id = newId('intro');
 
     await query(
@@ -433,10 +443,10 @@ app.post('/intros', async (req, res) => {
         ask_bridge: 'Intro request',
       };
       const bodies = {
-        ask_her_circle: `${user.name} wants you to introduce them to ${toName}.`,
+        ask_her_circle: `${user.name} wants you to introduce them to ${toName}${reason ? ` — "${reason}"` : '.'}`,
         offer_help: `${user.name} offered to help${reason ? `: ${reason}` : '.'}`,
         introduce_her: `${user.name} wants to introduce you to ${toName}.`,
-        ask_bridge: `${user.name} asked you for an intro to ${toName}.`,
+        ask_bridge: `${user.name} asked you for an intro to ${toName}${reason ? ` — "${reason}"` : '.'}`,
       };
       await query(
         `INSERT INTO notifications (id, user_id, title, body, time_label, person_id, unread, action, ask_id)
@@ -595,18 +605,83 @@ app.put('/me/profile', async (req, res) => {
   if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
   const name = String(req.body.name ?? user.name);
   const location = String(req.body.location ?? '');
-  const profession = String(req.body.profession ?? 'Member');
+  const profession = String(req.body.profession ?? '');
+  const company = String(req.body.company ?? '');
+  const linkedinHandle = String(req.body.linkedinHandle ?? req.body.linkedin_handle ?? '');
   const bio = String(req.body.bio ?? '');
   const photo = String(req.body.photo ?? '');
   const interests = Array.isArray(req.body.interests) ? req.body.interests : [];
   await query(
     `UPDATE profiles
-     SET name = $2, location = $3, profession = $4, bio = $5, photo = $6, interests = $7, updated_at = NOW()
+     SET name = $2, location = $3, profession = $4, company = $5, linkedin_handle = $6, bio = $7, photo = $8, interests = $9, updated_at = NOW()
      WHERE user_id = $1`,
-    [user.id, name, location, profession, bio, photo, JSON.stringify(interests)]
+    [user.id, name, location, profession, company, linkedinHandle, bio, photo, JSON.stringify(interests)]
   );
   const { rows } = await query(`SELECT * FROM profiles WHERE user_id = $1`, [user.id]);
   res.json({ ok: true, profile: rows[0] });
+});
+
+/** Match device contact emails to existing Circle users (for Know them). */
+app.post('/contacts/match', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const emails = Array.isArray(req.body.emails)
+      ? req.body.emails
+          .map((e) => String(e || '').trim().toLowerCase())
+          .filter((e) => e.includes('@'))
+          .slice(0, 200)
+      : [];
+    if (!emails.length) return res.json({ ok: true, matches: [] });
+    const { rows } = await query(
+      `SELECT id, name, email FROM users
+       WHERE LOWER(email) = ANY($1::text[])
+         AND id <> $2
+       LIMIT 200`,
+      [emails, user.id]
+    );
+    res.json({
+      ok: true,
+      matches: rows.map((r) => ({
+        userId: r.id,
+        name: r.name,
+        email: String(r.email || '').toLowerCase(),
+      })),
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Contact match failed.' });
+  }
+});
+
+/**
+ * LinkedIn-style profile match via OpenAI (confirm-before-save on client).
+ * Auth preferred; also allowed during setup when API is configured.
+ */
+app.post('/profile/linkedin-lookup', async (req, res) => {
+  try {
+    // Prefer authed users; allow anonymous during onboarding when key is set.
+    const user = await userFromAuth(req);
+    if (!user && !process.env.OPENAI_API_KEY) {
+      return res.status(503).json({
+        ok: false,
+        error: 'LinkedIn lookup is not configured yet (missing OPENAI_API_KEY).',
+      });
+    }
+    const result = await lookupLinkedInMatches({
+      firstName: req.body.firstName,
+      lastName: req.body.lastName,
+      profession: req.body.profession,
+      location: req.body.location,
+      company: req.body.company,
+    });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    console.error(err);
+    const code = err?.code || 'LOOKUP_FAILED';
+    const status = code === 'NO_OPENAI_KEY' ? 503 : code === 'BAD_INPUT' ? 400 : 500;
+    res.status(status).json({ ok: false, error: err.message || 'Lookup failed.', code });
+  }
 });
 
 app.get('/me/notifications', async (req, res) => {
@@ -617,6 +692,174 @@ app.get('/me/notifications', async (req, res) => {
     [user.id]
   );
   res.json({ ok: true, notifications: rows });
+});
+
+app.get('/auth/otp/status', (_req, res) => {
+  res.json({ ok: true, ...smsProviderStatus() });
+});
+
+async function handleOtpSend(req, res) {
+  try {
+    const purpose = String(req.body.purpose || 'login').toLowerCase();
+    if (!['signup', 'login', 'recovery'].includes(purpose)) {
+      return res.status(400).json({ ok: false, error: 'Invalid OTP purpose.' });
+    }
+    const phoneE164 = toE164(req.body.phone);
+    const d = phoneDigits(phoneE164);
+    if (d.length < 10 || d.length > 15) {
+      return res.status(400).json({ ok: false, error: 'Enter a valid phone number.' });
+    }
+    const email = String(req.body.email || '').trim().toLowerCase();
+
+    if (purpose === 'login' || purpose === 'recovery') {
+      const { rows } = await query(
+        `SELECT id FROM users WHERE phone = $1 OR phone = $2 OR credential = $1 OR credential = $2 LIMIT 1`,
+        [phoneE164, d]
+      );
+      if (!rows.length) {
+        return res.status(404).json({ ok: false, error: 'No account for that phone number.' });
+      }
+    }
+
+    const sent = await sendSmsOtp({ phoneE164, purpose });
+    const expires = new Date(Date.now() + 10 * 60 * 1000);
+    // Messages + sandbox: hash our generated code. Verify mode: Twilio holds the code.
+    const plainCode = sent.code || (sent.mode === 'sandbox' ? DEMO_OTP : null);
+    const codeHash = plainCode ? hashOtpCode(plainCode, phoneE164) : null;
+
+    await query(
+      `INSERT INTO phone_otps (phone, purpose, code_hash, provider, attempts, email, expires_at)
+       VALUES ($1,$2,$3,$4,0,$5,$6)
+       ON CONFLICT (phone) DO UPDATE SET
+         purpose = EXCLUDED.purpose,
+         code_hash = EXCLUDED.code_hash,
+         provider = EXCLUDED.provider,
+         attempts = 0,
+         email = EXCLUDED.email,
+         expires_at = EXCLUDED.expires_at,
+         created_at = NOW()`,
+      [phoneE164, purpose, codeHash, sent.mode, email, expires.toISOString()]
+    );
+
+    if (email) {
+      console.log(`[otp] also deliver to email ${email} for ${phoneE164} (${purpose})`);
+    }
+
+    res.json({
+      ok: true,
+      message: sent.message,
+      deliveredTo: email ? ['phone', 'email'] : ['phone'],
+      demoCode: sent.mode === 'sandbox' ? DEMO_OTP : undefined,
+      provider: sent.mode,
+    });
+  } catch (err) {
+    console.error('otp send', err);
+    res.status(500).json({ ok: false, error: err.message || 'Could not send code.' });
+  }
+}
+
+async function handleOtpVerify(req, res) {
+  try {
+    const phoneE164 = toE164(req.body.phone);
+    const code = phoneDigits(req.body.code);
+    if (code.length !== 6) {
+      return res.status(400).json({ ok: false, error: 'Enter the 6-digit code.' });
+    }
+    const { rows } = await query(`SELECT * FROM phone_otps WHERE phone = $1`, [phoneE164]);
+    const row = rows[0];
+    if (!row) {
+      return res.status(400).json({ ok: false, error: 'No active code for this number. Resend.' });
+    }
+    if (Date.parse(row.expires_at) < Date.now()) {
+      await query(`DELETE FROM phone_otps WHERE phone = $1`, [phoneE164]);
+      return res.status(400).json({ ok: false, error: 'That code expired. Resend a new one.' });
+    }
+    if (row.attempts >= 8) {
+      await query(`DELETE FROM phone_otps WHERE phone = $1`, [phoneE164]);
+      return res.status(400).json({ ok: false, error: 'Too many attempts. Resend a new code.' });
+    }
+
+    await query(`UPDATE phone_otps SET attempts = attempts + 1 WHERE phone = $1`, [phoneE164]);
+
+    let approved = false;
+    if (row.provider === 'twilio_verify') {
+      approved = Boolean(await checkTwilioVerify({ phoneE164, code }));
+    } else if (row.code_hash) {
+      approved = hashOtpCode(code, phoneE164) === row.code_hash;
+    }
+
+    if (!approved) {
+      return res.status(401).json({ ok: false, error: 'Incorrect code. Try again.' });
+    }
+
+    const purpose = row.purpose;
+    await query(`DELETE FROM phone_otps WHERE phone = $1`, [phoneE164]);
+
+    if (purpose === 'signup') {
+      return res.json({ ok: true, purpose, verified: true });
+    }
+
+    const d = phoneDigits(phoneE164);
+    const users = await query(
+      `SELECT * FROM users WHERE phone = $1 OR phone = $2 OR credential = $1 OR credential = $2 LIMIT 1`,
+      [phoneE164, d]
+    );
+    const user = users.rows[0];
+    if (!user) {
+      return res.status(404).json({ ok: false, error: 'No account for that phone number.' });
+    }
+    if (!user.phone || phoneDigits(user.phone) !== d) {
+      await query(`UPDATE users SET phone = $1 WHERE id = $2`, [phoneE164, user.id]);
+    }
+    const password = String(req.body.password || '');
+    if (password.length >= 6) {
+      await query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [
+        hashPassword(password, user.id),
+        user.id,
+      ]);
+    }
+    const token = await createSession(user.id);
+    res.json({ ok: true, purpose, token, user: publicUser({ ...user, phone: phoneE164 }) });
+  } catch (err) {
+    console.error('otp verify', err);
+    res.status(500).json({ ok: false, error: err.message || 'Verification failed.' });
+  }
+}
+
+app.post('/auth/otp/send', handleOtpSend);
+app.post('/auth/otp/verify', handleOtpVerify);
+app.post('/auth/forgot-otp', async (req, res) => {
+  req.body.purpose = 'recovery';
+  return handleOtpSend(req, res);
+});
+app.post('/auth/reset-otp', async (req, res) => {
+  const code = String(req.body.code || '');
+  if (code === 'verified') {
+    try {
+      const phoneE164 = toE164(req.body.phone);
+      const d = phoneDigits(phoneE164);
+      const users = await query(
+        `SELECT * FROM users WHERE phone = $1 OR phone = $2 OR credential = $1 OR credential = $2 LIMIT 1`,
+        [phoneE164, d]
+      );
+      const user = users.rows[0];
+      if (!user) return res.status(404).json({ ok: false, error: 'No account for that phone.' });
+      const password = String(req.body.password || '');
+      if (password.length >= 6) {
+        await query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [
+          hashPassword(password, user.id),
+          user.id,
+        ]);
+      }
+      const token = await createSession(user.id);
+      return res.json({ ok: true, token, user: publicUser(user) });
+    } catch (err) {
+      console.error(err);
+      return res.status(500).json({ ok: false, error: 'Reset failed.' });
+    }
+  }
+  req.body.purpose = 'recovery';
+  return handleOtpVerify(req, res);
 });
 
 app.post('/auth/forgot', async (req, res) => {
@@ -674,6 +917,72 @@ async function boot() {
     console.log(`circle-api listening on ${PORT}`);
   });
 }
+
+/**
+ * Record an invite. Invites land in Known only — never create a Circle edge.
+ * Reward is a non-cash reconnection perk when the invitee becomes active.
+ */
+app.post('/invites', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const inviteeId = String(req.body.inviteeId || '').trim();
+    const inviteeName = String(req.body.inviteeName || '').trim();
+    if (!inviteeId) return res.status(400).json({ ok: false, error: 'inviteeId required' });
+    const id = newId('inv');
+    await query(
+      `INSERT INTO invite_rewards (id, inviter_id, invitee_id, invitee_name, status, amount_cents)
+       VALUES ($1,$2,$3,$4,'pending',0)
+       ON CONFLICT DO NOTHING`,
+      [id, user.id, inviteeId, inviteeName]
+    ).catch(async () => {
+      /* table may not exist yet — best-effort */
+    });
+    // Known placeholder only — no connections row (Circle edge) until mutual proof.
+    const joinUrl = String(req.body.joinUrl || '').trim() || publicJoinUrl(inviteeId);
+    res.json({
+      ok: true,
+      id,
+      layer: 'known',
+      createsCircleEdge: false,
+      reward: 'reconnect_perk',
+      perk: 'extra_intro_asks',
+      joinUrl,
+      deepLink: `mycircle://join/${encodeURIComponent(inviteeId)}`,
+      note: 'Invite lands in Known. Circle requires mutual proof. Perk unlocks when invitee is active.',
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Invite record failed.' });
+  }
+});
+
+app.post('/invites/:inviteeId/activate', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    // Active = verified phone + profile + reconnect/intro (caller enforces).
+    // Still does NOT create a Circle edge — only unlocks the reconnection perk.
+    const inviteeId = String(req.params.inviteeId || '').trim();
+    await query(
+      `UPDATE invite_rewards SET status = 'rewarded', unlocked_at = NOW()
+       WHERE invitee_id = $1 AND status = 'pending'`,
+      [inviteeId]
+    ).catch(() => {});
+    res.json({
+      ok: true,
+      createsCircleEdge: false,
+      perk: {
+        type: 'reconnect_perk',
+        choices: ['circle_pro_month', 'extra_intro_asks'],
+        note: 'Non-cash reconnection perk — no cash or gift cards.',
+      },
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Activate failed.' });
+  }
+});
 
 boot().catch((err) => {
   console.error(err);

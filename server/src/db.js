@@ -108,11 +108,40 @@ export async function migrate() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
+    CREATE TABLE IF NOT EXISTS invite_rewards (
+      id TEXT PRIMARY KEY,
+      inviter_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      invitee_id TEXT NOT NULL,
+      invitee_name TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending',
+      amount_cents INT NOT NULL DEFAULT 500,
+      unlocked_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (inviter_id, invitee_id)
+    );
+
     CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id);
     CREATE INDEX IF NOT EXISTS notifications_user_idx ON notifications(user_id);
     CREATE INDEX IF NOT EXISTS intros_user_idx ON intro_requests(user_id);
     CREATE INDEX IF NOT EXISTS analytics_type_idx ON analytics_events(type);
     CREATE INDEX IF NOT EXISTS analytics_created_idx ON analytics_events(created_at DESC);
     CREATE INDEX IF NOT EXISTS analytics_visitor_idx ON analytics_events(visitor_id);
+
+    ALTER TABLE profiles ADD COLUMN IF NOT EXISTS company TEXT NOT NULL DEFAULT '';
+    ALTER TABLE profiles ADD COLUMN IF NOT EXISTS linkedin_handle TEXT NOT NULL DEFAULT '';
+
+    CREATE TABLE IF NOT EXISTS phone_otps (
+      phone TEXT PRIMARY KEY,
+      purpose TEXT NOT NULL DEFAULT 'login',
+      code_hash TEXT,
+      provider TEXT NOT NULL DEFAULT 'sandbox',
+      attempts INT NOT NULL DEFAULT 0,
+      email TEXT NOT NULL DEFAULT '',
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT '';
+    CREATE INDEX IF NOT EXISTS users_phone_idx ON users(phone);
   `);
 }

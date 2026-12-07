@@ -25,6 +25,21 @@ services:
           property: connectionString
       - key: CORS_ORIGIN
         value: "*"
+      # Set in Render dashboard — never commit the real key
+      - key: OPENAI_API_KEY
+        sync: false
+      # Twilio OTP (Messages API). Set via dashboard or:
+      #   CIRCLE_CONFIRM_RENDER_DEPLOY=1 ./credentials/render-deploy-otp.sh
+      # Docs: credentials/OTP_TWILIO_SETUP.md
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_FROM_NUMBER
+        sync: false
+      # Alias accepted by server/src/sms.js (optional if FROM is set)
+      - key: TWILIO_PHONE_NUMBER
+        sync: false
 
   - type: web
     name: circle-web
