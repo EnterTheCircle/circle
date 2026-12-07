@@ -45,6 +45,7 @@ export function publicUser(row) {
     name: row.name,
     firstName: row.first_name,
     lastName: row.last_name,
+    phone: row.phone || '',
     channel: row.channel,
     credential: row.credential,
   };

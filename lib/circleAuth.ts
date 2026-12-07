@@ -20,6 +20,7 @@ export type CircleUser = {
   username?: string;
   firstName?: string;
   lastName?: string;
+  phone?: string;
   channel?: CircleChannel;
   credential?: string;
   passwordHash: string;
@@ -31,6 +32,7 @@ export type CircleSession = {
   email: string;
   name: string;
   username?: string;
+  phone?: string;
   channel?: CircleChannel;
   credential?: string;
   token?: string;
@@ -57,12 +59,47 @@ async function hashPassword(password: string, salt: string) {
   return sha256(`${salt}:${password}`);
 }
 
+async function ensureFounderUser(users: CircleUser[]): Promise<CircleUser[]> {
+  const { FOUNDER } = await import('@/lib/founder');
+  const phone = FOUNDER.phone;
+  // Remove legacy username "founder" accounts and duplicate phones.
+  let next = users.filter(
+    (u) =>
+      (u.username || '').toLowerCase() !== 'founder' &&
+      normalizePhoneDigits(u.phone || '') !== phone
+  );
+  const exists = next.some((u) => u.id === FOUNDER.id);
+  if (exists) return next;
+  const id = FOUNDER.id;
+  // Placeholder hash — first login should use OTP one-time sign-on.
+  const passwordHash = await hashPassword(`set-via-otp-${phone}`, id);
+  next = [
+    {
+      id,
+      email: 'surya@circle.local',
+      name: FOUNDER.name,
+      username: `surya${phone.slice(-4)}`,
+      firstName: FOUNDER.firstName,
+      lastName: FOUNDER.lastName,
+      phone,
+      channel: 'imessage',
+      credential: phone,
+      passwordHash,
+      createdAt: new Date().toISOString(),
+    },
+    ...next,
+  ];
+  await saveUsers(next);
+  return next;
+}
+
 async function loadUsers(): Promise<CircleUser[]> {
   try {
     const raw = await AsyncStorage.getItem(USERS_KEY);
-    return raw ? (JSON.parse(raw) as CircleUser[]) : [];
+    const users = raw ? (JSON.parse(raw) as CircleUser[]) : [];
+    return ensureFounderUser(users);
   } catch {
-    return [];
+    return ensureFounderUser([]);
   }
 }
 
@@ -106,6 +143,41 @@ async function setSession(session: CircleSession | null) {
   }
 }
 
+/** Digits only; valid mobile/landline length (E.164-ish). */
+export function normalizePhoneDigits(raw: string): string {
+  return raw.replace(/[^\d]/g, '');
+}
+
+export function checkPhone(raw: string): string | null {
+  const digits = normalizePhoneDigits(raw);
+  if (digits.length < 10 || digits.length > 15) {
+    return 'Enter a valid phone number (10–15 digits).';
+  }
+  return null;
+}
+
+/** Empty is fine (optional). Only validates when the user typed something. */
+export function checkOptionalEmail(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return null;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+    return 'Enter a valid email address, or leave it blank.';
+  }
+  return null;
+}
+
+/** Hidden account handle — not shown on the signup form. */
+export function suggestUsername(firstName: string, lastName: string, phone: string): string {
+  const base =
+    `${firstName}${lastName}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '')
+      .slice(0, 12) || 'member';
+  const tail = normalizePhoneDigits(phone).slice(-4) || '0000';
+  const candidate = `${base}${tail}`.slice(0, 20);
+  return candidate.length >= 3 ? candidate : `user${tail}`;
+}
+
 function checkCredential(channel: CircleChannel, raw: string): string | null {
   const value = raw.trim();
   if (channel === 'linkedin') {
@@ -115,7 +187,7 @@ function checkCredential(channel: CircleChannel, raw: string): string | null {
     return null;
   }
   if (channel === 'whatsapp' || channel === 'imessage') {
-    if (value.replace(/[^\d]/g, '').length < 8) return 'Enter a phone number.';
+    if (normalizePhoneDigits(value).length < 10) return 'Enter a phone number.';
     return null;
   }
   if (channel === 'email') {
@@ -132,6 +204,7 @@ function sessionFromApiUser(user: Record<string, string>, token: string): Circle
     email: user.email,
     name: user.name,
     username: user.username,
+    phone: user.phone,
     channel: user.channel as CircleChannel | undefined,
     credential: user.credential,
     token,
@@ -141,24 +214,41 @@ function sessionFromApiUser(user: Record<string, string>, token: string): Circle
 export async function signUp(input: {
   firstName: string;
   lastName: string;
-  username: string;
+  /** Optional — auto-generated from name + phone when omitted. */
+  username?: string;
   password: string;
+  phone: string;
+  /** Optional contact email — not required to create an account. */
+  email?: string;
   channel: CircleChannel;
   credential: string;
   location?: string;
 }): Promise<{ ok: true; session: CircleSession } | { ok: false; error: string }> {
   const firstName = input.firstName.trim();
   const lastName = input.lastName.trim();
-  const username = input.username.trim().toLowerCase().replace(/^@/, '');
+  const phoneRaw = input.phone.trim();
+  const phoneDigits = normalizePhoneDigits(phoneRaw);
   const password = input.password;
   const channel = input.channel;
-  const credential = input.credential.trim();
+  const credential =
+    channel === 'whatsapp' || channel === 'imessage'
+      ? phoneRaw || input.credential.trim()
+      : input.credential.trim();
   const location = (input.location || '').trim();
+  const optionalEmail = (input.email || '').trim().toLowerCase();
   const name = `${firstName} ${lastName}`.trim();
+  let username = (input.username || '').trim().toLowerCase().replace(/^@/, '');
+  if (!username) username = suggestUsername(firstName, lastName, phoneRaw);
 
-  if (firstName.length < 1 || lastName.length < 1) return { ok: false, error: 'Enter your first and last name.' };
+  if (firstName.length < 1 || lastName.length < 1) {
+    return { ok: false, error: 'Enter your first and last name.' };
+  }
+  const phoneError = checkPhone(phoneRaw);
+  if (phoneError) return { ok: false, error: phoneError };
+  const emailError = checkOptionalEmail(optionalEmail);
+  if (emailError) return { ok: false, error: emailError };
   if (!/^[a-z0-9._]{3,20}$/.test(username)) {
-    return { ok: false, error: 'Username is 3–20 letters, numbers, dots, or underscores.' };
+    username = `m${phoneDigits.slice(-8)}`.slice(0, 20);
   }
   if (password.length < 6) return { ok: false, error: 'Password must be at least 6 characters.' };
   const credentialError = checkCredential(channel, credential);
@@ -177,25 +267,57 @@ export async function signUp(input: {
       lastName,
       username,
       password,
+      phone: phoneRaw,
+      email: optionalEmail,
       channel,
       credential,
       location: location || 'Unknown',
       visitorId,
     });
     if (!res.ok) return { ok: false, error: res.error };
-    const session = sessionFromApiUser(res.user, res.token);
+    const session = sessionFromApiUser({ ...res.user, phone: res.user.phone || phoneRaw }, res.token);
     await setSession(session);
     return { ok: true, session };
   }
 
   const users = await loadUsers();
-  if (users.some((u) => (u.username || '').toLowerCase() === username || u.email === username)) {
-    return { ok: false, error: 'That username is taken.' };
+  const existingIdx = users.findIndex(
+    (u) =>
+      normalizePhoneDigits(u.phone || '') === phoneDigits ||
+      (u.username || '').toLowerCase() === username
+  );
+  if (existingIdx >= 0) {
+    const existing = users[existingIdx];
+    const passwordHash = await hashPassword(password, existing.id);
+    users[existingIdx] = {
+      ...existing,
+      name,
+      firstName,
+      lastName,
+      phone: phoneRaw,
+      channel,
+      credential,
+      passwordHash,
+    };
+    await saveUsers(users);
+    const session: CircleSession = {
+      userId: existing.id,
+      email: existing.email,
+      name,
+      username: existing.username,
+      phone: phoneRaw,
+      channel,
+      credential,
+    };
+    await setSession(session);
+    return { ok: true, session };
   }
 
   const id = `u_${Date.now().toString(36)}`;
   const passwordHash = await hashPassword(password, id);
-  const email = channel === 'email' ? credential.toLowerCase() : `${username}@circle.local`;
+  const email =
+    optionalEmail ||
+    (channel === 'email' ? credential.toLowerCase() : `${username}@circle.local`);
   const user: CircleUser = {
     id,
     email,
@@ -203,6 +325,7 @@ export async function signUp(input: {
     username,
     firstName,
     lastName,
+    phone: phoneRaw,
     channel,
     credential,
     passwordHash,
@@ -210,19 +333,31 @@ export async function signUp(input: {
   };
   users.push(user);
   await saveUsers(users);
-  const session: CircleSession = { userId: id, email, name, username, channel, credential };
+  const session: CircleSession = {
+    userId: id,
+    email,
+    name,
+    username,
+    phone: phoneRaw,
+    channel,
+    credential,
+  };
   await setSession(session);
   return { ok: true, session };
 }
 
 export async function signIn(input: {
-  username: string;
+  /** Phone number (primary). Legacy field name `username` still accepted. */
+  phone?: string;
+  username?: string;
   password: string;
 }): Promise<{ ok: true; session: CircleSession } | { ok: false; error: string }> {
-  const key = input.username.trim().toLowerCase().replace(/^@/, '');
+  const raw = (input.phone || input.username || '').trim();
+  const key = raw.toLowerCase().replace(/^@/, '');
+  const keyDigits = normalizePhoneDigits(raw);
 
   if (apiEnabled) {
-    const res = await api.signin({ username: key, password: input.password });
+    const res = await api.signin({ username: keyDigits.length >= 10 ? keyDigits : key, password: input.password });
     if (!res.ok) return { ok: false, error: res.error };
     const session = sessionFromApiUser(res.user, res.token);
     await setSession(session);
@@ -231,21 +366,79 @@ export async function signIn(input: {
 
   const users = await loadUsers();
   const user = users.find(
-    (u) => (u.username || '').toLowerCase() === key || u.email.toLowerCase() === key
+    (u) =>
+      (keyDigits.length >= 10 && normalizePhoneDigits(u.phone || '') === keyDigits) ||
+      (u.username || '').toLowerCase() === key ||
+      u.email.toLowerCase() === key
   );
-  if (!user) return { ok: false, error: 'Incorrect username or password.' };
+  if (!user) return { ok: false, error: 'Incorrect phone number or password.' };
   const hash = await hashPassword(input.password, user.id);
-  if (hash !== user.passwordHash) return { ok: false, error: 'Incorrect username or password.' };
+  if (hash !== user.passwordHash) return { ok: false, error: 'Incorrect phone number or password.' };
   const session: CircleSession = {
     userId: user.id,
     email: user.email,
     name: user.name,
     username: user.username,
+    phone: user.phone,
     channel: user.channel,
     credential: user.credential,
   };
   await setSession(session);
   return { ok: true, session };
+}
+
+/**
+ * OTP one-time / recovery sign-in after phone OTP verified.
+ * Prefer passing `{ token, user }` from api.verifyOtp when the server already
+ * returned a session; otherwise request session via reset-otp `verified` bridge.
+ */
+export async function signInWithPhoneOtp(
+  phoneRaw: string,
+  opts?: { token?: string; user?: Record<string, string> }
+): Promise<{ ok: true; session: CircleSession } | { ok: false; error: string }> {
+  const keyDigits = normalizePhoneDigits(phoneRaw);
+  if (keyDigits.length < 10) return { ok: false, error: 'Enter a valid phone number.' };
+
+  if (opts?.token && opts?.user) {
+    const session = sessionFromApiUser(opts.user, opts.token);
+    await setSession(session);
+    return { ok: true, session };
+  }
+
+  if (apiEnabled) {
+    const res = await api.resetWithOtp({ phone: phoneRaw, code: 'verified', password: '' });
+    if (res.ok && res.token && res.user) {
+      const session = sessionFromApiUser(res.user, res.token);
+      await setSession(session);
+      return { ok: true, session };
+    }
+    // Fall through to local lookup if API not ready.
+  }
+
+  const users = await loadUsers();
+  const user = users.find((u) => normalizePhoneDigits(u.phone || '') === keyDigits);
+  if (!user) return { ok: false, error: 'No account for that phone number.' };
+  const session: CircleSession = {
+    userId: user.id,
+    email: user.email,
+    name: user.name,
+    username: user.username,
+    phone: user.phone,
+    channel: user.channel,
+    credential: user.credential,
+  };
+  await setSession(session);
+  return { ok: true, session };
+}
+
+/** Look up optional email on file for OTP dual-delivery messaging. */
+export async function findEmailForPhone(phoneRaw: string): Promise<string | undefined> {
+  const keyDigits = normalizePhoneDigits(phoneRaw);
+  const users = await loadUsers();
+  const user = users.find((u) => normalizePhoneDigits(u.phone || '') === keyDigits);
+  const email = user?.email?.trim();
+  if (email && !email.endsWith('@circle.local')) return email;
+  return undefined;
 }
 
 export async function signOut() {

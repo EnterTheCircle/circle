@@ -203,7 +203,7 @@ app.post('/auth/signup', async (req, res) => {
   try {
     const firstName = String(req.body.firstName || '').trim();
     const lastName = String(req.body.lastName || '').trim();
-    const username = String(req.body.username || '')
+    let username = String(req.body.username || '')
       .trim()
       .toLowerCase()
       .replace(/^@/, '');
@@ -211,16 +211,22 @@ app.post('/auth/signup', async (req, res) => {
     const channel = String(req.body.channel || 'email');
     const credential = String(req.body.credential || '').trim();
     const location = String(req.body.location || '').trim();
+    const optionalEmail = String(req.body.email || '').trim().toLowerCase();
+    const phoneE164 = toE164(req.body.phone || '');
+    const phoneD = phoneDigits(phoneE164);
     const name = `${firstName} ${lastName}`.trim();
 
     if (firstName.length < 1 || lastName.length < 1) {
       return res.status(400).json({ ok: false, error: 'Enter your first and last name.' });
     }
+    if (phoneD.length < 10 || phoneD.length > 15) {
+      return res.status(400).json({ ok: false, error: 'Enter a valid phone number.' });
+    }
+    // Internal handle only — client auto-builds from name+phone; never a signup form field.
     if (!/^[a-z0-9._]{3,20}$/.test(username)) {
-      return res.status(400).json({
-        ok: false,
-        error: 'Username is 3–20 letters, numbers, dots, or underscores.',
-      });
+      const base = `${firstName}${lastName}`.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) || 'member';
+      username = `${base}${phoneD.slice(-4)}`.slice(0, 20);
+      if (username.length < 3) username = `m${phoneD.slice(-8)}`.slice(0, 20);
     }
     if (password.length < 6) {
       return res.status(400).json({ ok: false, error: 'Password must be at least 6 characters.' });
@@ -229,23 +235,125 @@ app.post('/auth/signup', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Enter your city.' });
     }
 
-    const exists = await query(
-      `SELECT id FROM users WHERE username = $1 OR email = $2 LIMIT 1`,
-      [username, channel === 'email' ? credential.toLowerCase() : `${username}@circle.local`]
+    // Phone is the account key. Returning users with the same phone get a session (login),
+    // not "username taken" from the hidden name+phone handle.
+    const byPhone = await query(
+      `SELECT * FROM users
+       WHERE phone = $1 OR phone = $2
+          OR credential = $1 OR credential = $2
+       LIMIT 1`,
+      [phoneE164, phoneD]
     );
-    if (exists.rows.length) {
-      return res.status(400).json({ ok: false, error: 'That username is taken.' });
+    if (byPhone.rows.length) {
+      const existing = byPhone.rows[0];
+      const passwordHash = hashPassword(password, existing.id);
+      await query(
+        `UPDATE users SET
+           password_hash = $1,
+           name = $2,
+           first_name = $3,
+           last_name = $4,
+           phone = $5,
+           channel = COALESCE(NULLIF($6, ''), channel),
+           credential = COALESCE(NULLIF($7, ''), credential)
+         WHERE id = $8`,
+        [
+          passwordHash,
+          name,
+          firstName,
+          lastName,
+          phoneE164,
+          channel,
+          credential,
+          existing.id,
+        ]
+      );
+        if (location) {
+        await query(
+          `UPDATE profiles SET name = $2, location = $3 WHERE user_id = $1`,
+          [existing.id, name, location]
+        ).catch(() => {});
+      }
+      const token = await createSession(existing.id);
+      const refreshed = (
+        await query(`SELECT * FROM users WHERE id = $1`, [existing.id])
+      ).rows[0];
+      return res.json({
+        ok: true,
+        token,
+        user: publicUser(refreshed),
+        existingAccount: true,
+      });
+    }
+
+    // Legacy rows may lack phone but still hold the auto name+last4 handle.
+    // Same handle + same/empty phone → log them in; different phone → mint a new handle.
+    const byUsername = await query(`SELECT * FROM users WHERE username = $1 LIMIT 1`, [username]);
+    if (byUsername.rows.length) {
+      const existing = byUsername.rows[0];
+      const existingPhone = phoneDigits(existing.phone || '');
+      const credPhone = phoneDigits(existing.credential || '');
+      const sameAccount =
+        !existingPhone ||
+        existingPhone === phoneD ||
+        credPhone === phoneD;
+      if (sameAccount) {
+        const passwordHash = hashPassword(password, existing.id);
+        await query(
+          `UPDATE users SET
+             password_hash = $1,
+             name = $2,
+             first_name = $3,
+             last_name = $4,
+             phone = $5,
+             channel = COALESCE(NULLIF($6, ''), channel),
+             credential = COALESCE(NULLIF($7, ''), credential)
+           WHERE id = $8`,
+          [passwordHash, name, firstName, lastName, phoneE164, channel, credential, existing.id]
+        );
+        if (location) {
+          await query(
+            `UPDATE profiles SET name = $2, location = $3 WHERE user_id = $1`,
+            [existing.id, name, location]
+          ).catch(() => {});
+        }
+        const token = await createSession(existing.id);
+        const refreshed = (
+          await query(`SELECT * FROM users WHERE id = $1`, [existing.id])
+        ).rows[0];
+        return res.json({
+          ok: true,
+          token,
+          user: publicUser(refreshed),
+          existingAccount: true,
+        });
+      }
+      username = `m${phoneD}`.slice(-12);
+      if (username.length < 3) username = `u${Date.now().toString(36)}`.slice(0, 20);
     }
 
     const id = newId('u');
-    const email = channel === 'email' ? credential.toLowerCase() : `${username}@circle.local`;
+    const email =
+      optionalEmail ||
+      (channel === 'email' ? credential.toLowerCase() : `${username}@circle.local`);
     const passwordHash = hashPassword(password, id);
 
     await query(
       `INSERT INTO users
-        (id, email, username, name, first_name, last_name, channel, credential, password_hash)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [id, email, username, name, firstName, lastName, channel, credential, passwordHash]
+        (id, email, username, name, first_name, last_name, phone, channel, credential, password_hash)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [
+        id,
+        email,
+        username,
+        name,
+        firstName,
+        lastName,
+        phoneE164,
+        channel,
+        credential,
+        passwordHash,
+      ]
     );
 
     await query(
@@ -270,6 +378,7 @@ app.post('/auth/signup', async (req, res) => {
       name,
       first_name: firstName,
       last_name: lastName,
+      phone: phoneE164,
       channel,
       credential,
     });
@@ -299,15 +408,20 @@ app.post('/auth/signin', async (req, res) => {
       .toLowerCase()
       .replace(/^@/, '');
     const password = String(req.body.password || '');
+    const keyE164 = toE164(key);
+    const keyD = phoneDigits(keyE164);
     const { rows } = await query(
-      `SELECT * FROM users WHERE username = $1 OR email = $1 LIMIT 1`,
-      [key]
+      `SELECT * FROM users
+       WHERE username = $1 OR email = $1
+          OR ($2 <> '' AND (phone = $2 OR phone = $3 OR credential = $2 OR credential = $3))
+       LIMIT 1`,
+      [key, keyE164, keyD]
     );
     const user = rows[0];
-    if (!user) return res.status(401).json({ ok: false, error: 'Incorrect username or password.' });
+    if (!user) return res.status(401).json({ ok: false, error: 'Incorrect phone number or password.' });
     const hash = hashPassword(password, user.id);
     if (hash !== user.password_hash) {
-      return res.status(401).json({ ok: false, error: 'Incorrect username or password.' });
+      return res.status(401).json({ ok: false, error: 'Incorrect phone number or password.' });
     }
     const token = await createSession(user.id);
     res.json({ ok: true, token, user: publicUser(user) });
