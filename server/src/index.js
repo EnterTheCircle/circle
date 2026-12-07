@@ -396,6 +396,41 @@ app.post('/auth/signup', async (req, res) => {
 
     res.json({ ok: true, token, user });
   } catch (err) {
+    // Race / legacy unique username: prefer session for matching phone over "taken" errors.
+    const phoneRetry = phoneDigits(String(req.body?.phone || ''));
+    if (err && (err.code === '23505' || /unique|duplicate/i.test(String(err.message || ''))) && phoneRetry.length >= 10) {
+      try {
+        const phoneE164Retry = toE164(String(req.body.phone || ''));
+        const { rows } = await query(
+          `SELECT * FROM users
+           WHERE phone = $1 OR phone = $2 OR credential = $1 OR credential = $2
+           LIMIT 1`,
+          [phoneE164Retry, phoneRetry]
+        );
+        if (rows[0]) {
+          const existing = rows[0];
+          const password = String(req.body.password || '');
+          if (password.length >= 6) {
+            await query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [
+              hashPassword(password, existing.id),
+              existing.id,
+            ]);
+          }
+          const token = await createSession(existing.id);
+          const { rows: refreshedRows } = await query(`SELECT * FROM users WHERE id = $1`, [
+            existing.id,
+          ]);
+          return res.json({
+            ok: true,
+            token,
+            user: publicUser(refreshedRows[0] || existing),
+            existingAccount: true,
+          });
+        }
+      } catch (retryErr) {
+        console.error(retryErr);
+      }
+    }
     console.error(err);
     res.status(500).json({ ok: false, error: 'Signup failed.' });
   }

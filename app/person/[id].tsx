@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,16 +13,23 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Avatar, PrimaryButton } from '@/components/ui';
 import {
+  ME,
   Person,
+  channelLabel,
   degreeLabel,
   getPerson,
-  isConfidential,
-  isGhostToSecond,
+  isIdentityHidden,
+  locationStateAbbr,
+  openPreferredChannel,
+  personBridges,
+  personSkills,
+  personSocialInterests,
+  privacyPublicLine,
 } from '@/constants/mockData';
 import { Colors, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 
-type Panel = 'none' | 'ask' | 'help' | 'introduce';
+type Panel = 'none' | 'ask' | 'ask_second' | 'help' | 'introduce';
 
 export default function PersonDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -34,7 +43,12 @@ export default function PersonDetail() {
     introduceHerTo,
     fetchPersonCircle,
     networkFirst,
+    intros,
+    profile,
     showToast,
+    isKnown,
+    makeItReal,
+    connectionRecords,
   } = useApp();
 
   const person = getPerson(String(id));
@@ -42,6 +56,7 @@ export default function PersonDetail() {
   const [herCircle, setHerCircle] = useState<Person[]>([]);
   const [loadingCircle, setLoadingCircle] = useState(false);
   const [helpNote, setHelpNote] = useState('');
+  const [introNote, setIntroNote] = useState('');
   const [busy, setBusy] = useState(false);
 
   const myCircle = useMemo(
@@ -49,8 +64,21 @@ export default function PersonDetail() {
     [networkFirst, person?.id]
   );
 
+  const skills = useMemo(() => (person ? personSkills(person) : []), [person]);
+  const social = useMemo(() => (person ? personSocialInterests(person) : []), [person]);
+  const bridges = useMemo(() => (person ? personBridges(person) : []), [person]);
+  const [activeBridge, setActiveBridge] = useState<{ id?: string; name?: string } | null>(null);
+
+  /** Profession-first sort so founders can scan roles at a glance. */
+  const herProfessionals = useMemo(() => {
+    return [...herCircle].sort((a, b) =>
+      (a.profession || '').localeCompare(b.profession || '', undefined, { sensitivity: 'base' })
+    );
+  }, [herCircle]);
+
+  // Always load Direct orbit for 1st-degree — professional browse is first-class.
   useEffect(() => {
-    if (!person || person.degree !== 1 || panel !== 'ask') return;
+    if (!person || person.degree !== 1) return;
     let cancelled = false;
     (async () => {
       setLoadingCircle(true);
@@ -63,7 +91,7 @@ export default function PersonDetail() {
     return () => {
       cancelled = true;
     };
-  }, [panel, person, fetchPersonCircle]);
+  }, [person, fetchPersonCircle]);
 
   if (!person) {
     return (
@@ -75,12 +103,34 @@ export default function PersonDetail() {
   }
 
   const saved = isSaved(person.id);
-  const ghost = isGhostToSecond(person);
-  const confidential = isConfidential(person);
+  const hidden = isIdentityHidden(person);
+  const known = isKnown(person.id) || person.layer === 'known';
   const first = person.degree === 1;
   const second = person.degree === 2;
-  const displayName = ghost || confidential ? person.profession : person.name;
-  const firstName = ghost || confidential ? 'them' : person.firstName;
+  const record = connectionRecords.find((r) => r.personId === person.id);
+  const introApproved = intros.some(
+    (i) => i.toId === person.id && (i.status === 'accepted' || i.status === 'channel_open')
+  );
+  const preferredChannel = person.contactChannel ? channelLabel(person.contactChannel) : null;
+  const displayName = hidden ? privacyPublicLine(person) : person.name;
+  const firstName = hidden ? 'them' : person.firstName;
+  const region = locationStateAbbr(person.location);
+
+  const messageTarget = async () => {
+    const from = profile.name.split(' ')[0] || ME.firstName;
+    const result = await openPreferredChannel(
+      person,
+      `Hi ${person.firstName}, it's ${from} from MyCircle.`,
+      { subject: `Hello from ${from}` }
+    );
+    if (result === 'opened') {
+      showToast(`Opening ${channelLabel(person.contactChannel || 'mycircle')}`);
+    } else if (result === 'mycircle') {
+      showToast(`${person.name} prefers in-app notices`);
+    } else {
+      showToast(`${channelLabel(person.contactChannel || 'mycircle')} not available`);
+    }
+  };
 
   const run = async (fn: () => Promise<void>, opts?: { skipNav?: boolean }) => {
     if (busy) return;
@@ -96,84 +146,194 @@ export default function PersonDetail() {
   };
 
   return (
-    <ScrollView
+    <KeyboardAvoidingView
       style={styles.screen}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}
+    >
+    <ScrollView
+      style={{ flex: 1 }}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+      automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
     >
       <View style={styles.hero}>
         <Avatar
-          initials={ghost || confidential ? '?' : person.initials}
-          color={ghost || confidential ? '#64748B' : person.color}
+          initials={hidden ? '?' : person.initials}
+          color={hidden ? '#64748B' : person.color}
           size={88}
           glow
-          photo={ghost || confidential ? undefined : person.photo}
+          photo={hidden ? undefined : person.photo}
         />
-        <Text style={styles.name}>{displayName}</Text>
-        {!ghost && !confidential ? (
-          <Text style={styles.profession}>{person.profession}</Text>
+        {hidden ? (
+          <>
+            <Text style={styles.professionHero}>
+              {person.showProfession === false ? 'Private role' : person.profession}
+            </Text>
+            <Text style={styles.name}>Identity hidden</Text>
+            {region ? <Text style={styles.location}>{region}</Text> : null}
+          </>
         ) : (
-          <Text style={styles.profession}>Confidential</Text>
+          <>
+            {person.showProfession !== false ? (
+              <Text style={styles.professionHero}>{person.profession}</Text>
+            ) : null}
+            <Text style={styles.name}>{displayName}</Text>
+            {person.location ? <Text style={styles.location}>{person.location}</Text> : null}
+          </>
         )}
-        {person.location ? <Text style={styles.location}>{person.location}</Text> : null}
         <Text style={styles.path}>
-          {degreeLabel(person.degree)}
+          {known ? 'Known' : degreeLabel(person.degree)}
           {person.via ? ` · via ${person.via}` : ''}
+          {!hidden && record?.howWeMet
+            ? ` · ${record.howWeMet}`
+            : !hidden && person.howWeMet
+              ? ` · ${person.howWeMet}`
+              : ''}
         </Text>
       </View>
 
-      {!ghost && person.bio ? (
+      {known ? (
         <View style={styles.block}>
-          <Text style={styles.label}>About</Text>
-          <Text style={styles.body}>{person.bio}</Text>
+          <Text style={styles.label}>Known</Text>
+          <Text style={styles.body}>Not Circle yet.</Text>
+          <PrimaryButton title="Make it real" onPress={() => makeItReal(person.id)} style={{ marginTop: 12 }} />
         </View>
       ) : null}
 
-      {!ghost && person.interests?.length ? (
+      {!hidden && skills.length > 0 ? (
         <View style={styles.block}>
-          <Text style={styles.label}>Interests</Text>
+          <Text style={styles.label}>Skills & focus</Text>
           <View style={styles.tags}>
-            {person.interests.map((i) => (
-              <View key={i} style={styles.tag}>
-                <Text style={styles.tagText}>{i}</Text>
+            {skills.map((i) => (
+              <View key={i} style={styles.skillTag}>
+                <Text style={styles.skillText}>{i}</Text>
               </View>
             ))}
           </View>
         </View>
       ) : null}
 
+      {!hidden && person.bio ? (
+        <View style={styles.block}>
+          <Text style={styles.label}>About</Text>
+          <Text style={styles.body}>{person.bio}</Text>
+        </View>
+      ) : null}
+
+      {!hidden && social.length > 0 ? (
+        <View style={styles.block}>
+          <Text style={[styles.label, styles.labelDim]}>Also into</Text>
+          <View style={styles.tags}>
+            {social.map((i) => (
+              <View key={i} style={styles.socialTag}>
+                <Text style={styles.socialText}>{i}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
+
+      {first && !hidden && !known ? (
+        <View style={styles.block}>
+          <Text style={styles.label}>Their Direct</Text>
+          <Text style={styles.panelHint}>Ask {firstName} for an intro.</Text>
+          {loadingCircle ? (
+            <ActivityIndicator color={Colors.accent} style={{ marginTop: 16 }} />
+          ) : herProfessionals.length === 0 ? (
+            <Text style={styles.empty}>Empty for now.</Text>
+          ) : (
+            herProfessionals.map((t) => {
+              const hide = isIdentityHidden(t);
+              const role = hide ? privacyPublicLine(t) : t.showProfession === false ? 'Role hidden' : t.profession;
+              return (
+                <Pressable
+                  key={t.id}
+                  style={styles.pick}
+                  disabled={busy}
+                  onPress={() => {
+                    setPanel('ask');
+                    void run(() => askHerToIntroduce(person, t));
+                  }}
+                >
+                  <Avatar
+                    initials={hide ? '?' : t.initials}
+                    photo={hide ? undefined : t.photo}
+                    color={hide ? '#64748B' : t.color}
+                    size={40}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.pickRole}>{role}</Text>
+                    <Text style={styles.pickMeta}>
+                      {hide
+                        ? `Identity hidden${locationStateAbbr(t.location) ? ` · ${locationStateAbbr(t.location)}` : ''}`
+                        : `${t.name}${t.location ? ` · ${t.location}` : ''}`}
+                    </Text>
+                  </View>
+                  <Text style={styles.askLink}>Ask</Text>
+                </Pressable>
+              );
+            })
+          )}
+        </View>
+      ) : null}
+
       <View style={styles.actions}>
-        {first && !ghost ? (
+        {first && !hidden && !known ? (
           <>
             <PrimaryButton
-              title={`Ask ${firstName} to introduce you`}
+              title={`Ask ${firstName}`}
               onPress={() => setPanel(panel === 'ask' ? 'none' : 'ask')}
             />
             <PrimaryButton
-              title="Offer to help"
+              title="Vouch"
               variant="secondary"
               onPress={() => setPanel(panel === 'help' ? 'none' : 'help')}
             />
             <PrimaryButton
-              title={`Introduce ${firstName} to someone`}
+              title={`Intro ${firstName}`}
               variant="ghost"
               onPress={() => setPanel(panel === 'introduce' ? 'none' : 'introduce')}
             />
           </>
         ) : null}
 
-        {second ? (
+        {second && introApproved ? (
           <PrimaryButton
-            title={`Ask ${person.via?.split(' ')[0] || 'mutual'} for an intro`}
-            onPress={() => {
-              requestIntro(person.id);
-              router.push('/introductions');
-            }}
+            title={preferredChannel ? `Message · ${preferredChannel}` : 'Message'}
+            onPress={() => void messageTarget()}
           />
+        ) : second ? (
+          bridges.length > 0 ? (
+            bridges.map((bridge) => {
+              const first =
+                getPerson(bridge.id)?.firstName || bridge.name.split(/\s+/)[0] || 'mutual';
+              return (
+                <PrimaryButton
+                  key={`ask-${bridge.id || bridge.name}`}
+                  title={`Ask ${first} to introduce`}
+                  onPress={() => {
+                    setActiveBridge(bridge);
+                    setPanel('ask_second');
+                  }}
+                />
+              );
+            })
+          ) : (
+            <PrimaryButton
+              title="Ask to introduce"
+              onPress={() => {
+                setActiveBridge(null);
+                setPanel(panel === 'ask_second' ? 'none' : 'ask_second');
+              }}
+            />
+          )
         ) : null}
 
         <PrimaryButton
-          title={saved ? 'Saved for later' : 'Remember for later'}
+          title={saved ? 'Saved' : 'Save'}
           variant="secondary"
           onPress={() => {
             if (!saved) rememberPerson(person.id);
@@ -182,20 +342,61 @@ export default function PersonDetail() {
         />
       </View>
 
+      {panel === 'ask_second' ? (
+        <View style={styles.panel}>
+          <Text style={styles.panelTitle}>
+            Ask{' '}
+            {(activeBridge?.id && getPerson(activeBridge.id)?.firstName) ||
+              activeBridge?.name?.split(/\s+/)[0] ||
+              person.via?.split(' ')[0] ||
+              'mutual'}{' '}
+            to introduce
+          </Text>
+          <TextInput
+            value={introNote}
+            onChangeText={(t) => setIntroNote(t.slice(0, 50))}
+            placeholder="Note"
+            placeholderTextColor={Colors.textMuted}
+            style={styles.singleInput}
+            maxLength={50}
+            returnKeyType="send"
+            onSubmitEditing={() => {
+              const ok = requestIntro(person.id, introNote, activeBridge || undefined);
+              if (ok) {
+                setIntroNote('');
+                setPanel('none');
+                setActiveBridge(null);
+                router.push('/introductions');
+              }
+            }}
+          />
+          <PrimaryButton
+            title="Send"
+            onPress={() => {
+              const ok = requestIntro(person.id, introNote, activeBridge || undefined);
+              if (ok) {
+                setIntroNote('');
+                setPanel('none');
+                setActiveBridge(null);
+                router.push('/introductions');
+              }
+            }}
+          />
+        </View>
+      ) : null}
+
       {panel === 'ask' ? (
         <View style={styles.panel}>
-          <Text style={styles.panelTitle}>Who should {firstName} introduce you to?</Text>
-          <Text style={styles.panelHint}>
-            They approve first. Then that person chooses whether to share their preferred contact —
-            sharing contact does not add them to your Circle.
-          </Text>
+          <Text style={styles.panelTitle}>Who?</Text>
+          <Text style={styles.panelHint}>{firstName} approves first.</Text>
           {loadingCircle ? (
             <ActivityIndicator color={Colors.accent} style={{ marginTop: 16 }} />
-          ) : herCircle.length === 0 ? (
-            <Text style={styles.empty}>No one in their circle is visible yet.</Text>
+          ) : herProfessionals.length === 0 ? (
+            <Text style={styles.empty}>Empty for now.</Text>
           ) : (
-            herCircle.map((t) => {
-              const hide = isConfidential(t) || isGhostToSecond(t);
+            herProfessionals.map((t) => {
+              const hide = isIdentityHidden(t);
+              const role = hide ? privacyPublicLine(t) : t.showProfession === false ? 'Role hidden' : t.profession;
               return (
                 <Pressable
                   key={t.id}
@@ -210,11 +411,11 @@ export default function PersonDetail() {
                     size={40}
                   />
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.pickName}>{hide ? t.profession : t.name}</Text>
+                    <Text style={styles.pickRole}>{role}</Text>
                     <Text style={styles.pickMeta}>
                       {hide
-                        ? `Confidential${t.location ? ` · ${t.location}` : ''}`
-                        : `${t.profession}${t.location ? ` · ${t.location}` : ''}`}
+                        ? `Identity hidden${locationStateAbbr(t.location) ? ` · ${locationStateAbbr(t.location)}` : ''}`
+                        : `${t.name}${t.location ? ` · ${t.location}` : ''}`}
                     </Text>
                   </View>
                 </Pressable>
@@ -226,21 +427,20 @@ export default function PersonDetail() {
 
       {panel === 'help' ? (
         <View style={styles.panel}>
-          <Text style={styles.panelTitle}>Offer to help {firstName}</Text>
-          <Text style={styles.panelHint}>They’ll get a notification and can accept or decline.</Text>
+          <Text style={styles.panelTitle}>Vouch</Text>
           <TextInput
             value={helpNote}
             onChangeText={setHelpNote}
-            placeholder="What can you help with?"
+            placeholder="Note"
             placeholderTextColor={Colors.textMuted}
             style={styles.input}
             multiline
           />
           <PrimaryButton
-            title="Send offer"
+            title="Send"
             onPress={() => {
               if (!helpNote.trim()) {
-                showToast('Add a short note');
+                showToast('Add a note');
                 return;
               }
               void run(() => offerHelp(person, helpNote));
@@ -251,13 +451,9 @@ export default function PersonDetail() {
 
       {panel === 'introduce' ? (
         <View style={styles.panel}>
-          <Text style={styles.panelTitle}>Introduce {firstName} to someone in your circle</Text>
-          <Text style={styles.panelHint}>
-            {firstName} gets the request. If they accept, that person still must share contact
-            separately — nobody is auto-added to anyone’s 1st circle.
-          </Text>
+          <Text style={styles.panelTitle}>Intro {firstName} to…</Text>
           {myCircle.length === 0 ? (
-            <Text style={styles.empty}>Your circle is empty — connect someone first.</Text>
+            <Text style={styles.empty}>No one yet.</Text>
           ) : (
             myCircle.map((t) => (
               <Pressable
@@ -268,9 +464,9 @@ export default function PersonDetail() {
               >
                 <Avatar initials={t.initials} photo={t.photo} color={t.color} size={40} />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.pickName}>{t.name}</Text>
+                  <Text style={styles.pickRole}>{t.profession}</Text>
                   <Text style={styles.pickMeta}>
-                    {t.profession}
+                    {t.name}
                     {t.location ? ` · ${t.location}` : ''}
                   </Text>
                 </View>
@@ -280,6 +476,7 @@ export default function PersonDetail() {
         </View>
       ) : null}
     </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -288,8 +485,15 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: Spacing.xl, paddingTop: 28, paddingBottom: 56, maxWidth: 560, width: '100%', alignSelf: 'center' },
   missing: { flex: 1, backgroundColor: Colors.bg, alignItems: 'center', justifyContent: 'center' },
   hero: { alignItems: 'center', marginBottom: 28, gap: 6 },
-  name: { color: Colors.text, fontSize: 28, fontWeight: '700', letterSpacing: -0.6, marginTop: 10 },
-  profession: { color: Colors.textSecondary, fontSize: 15 },
+  professionHero: {
+    color: Colors.accent,
+    fontSize: 22,
+    fontWeight: '700',
+    letterSpacing: -0.4,
+    marginTop: 12,
+    textAlign: 'center',
+  },
+  name: { color: Colors.text, fontSize: 18, fontWeight: '600', letterSpacing: -0.3 },
   location: { color: Colors.textMuted, fontSize: 13 },
   path: { color: Colors.cyan, fontSize: 12, fontWeight: '600', marginTop: 8 },
   block: { marginBottom: 20 },
@@ -301,17 +505,28 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     marginBottom: 8,
   },
+  labelDim: { opacity: 0.7 },
   body: { color: Colors.textSecondary, lineHeight: 22, fontSize: 15 },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  tag: {
+  skillTag: {
     paddingHorizontal: 12,
     paddingVertical: 6,
+    borderRadius: Radii.full,
+    backgroundColor: Colors.accentSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(196,165,116,0.35)',
+  },
+  skillText: { color: Colors.accent, fontSize: 12, fontWeight: '600' },
+  socialTag: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: Radii.full,
     backgroundColor: Colors.bgElevated,
     borderWidth: 1,
     borderColor: Colors.border,
+    opacity: 0.65,
   },
-  tagText: { color: Colors.textSecondary, fontSize: 12, fontWeight: '600' },
+  socialText: { color: Colors.textMuted, fontSize: 11, fontWeight: '500' },
   actions: { gap: 10, marginTop: 8 },
   panel: {
     marginTop: 22,
@@ -323,7 +538,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   panelTitle: { color: Colors.text, fontSize: 16, fontWeight: '700' },
-  panelHint: { color: Colors.textMuted, fontSize: 13, lineHeight: 19 },
+  panelHint: { color: Colors.textMuted, fontSize: 13, lineHeight: 19, marginBottom: 4 },
   empty: { color: Colors.textMuted, marginTop: 8 },
   pick: {
     flexDirection: 'row',
@@ -333,8 +548,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Colors.border,
   },
-  pickName: { color: Colors.text, fontWeight: '600', fontSize: 14 },
+  pickRole: { color: Colors.accent, fontWeight: '700', fontSize: 14 },
   pickMeta: { color: Colors.textMuted, fontSize: 12, marginTop: 2 },
+  askLink: { color: Colors.cyan, fontSize: 12, fontWeight: '700' },
   input: {
     minHeight: 72,
     borderWidth: 1,
@@ -344,5 +560,21 @@ const styles = StyleSheet.create({
     color: Colors.text,
     backgroundColor: Colors.bg,
     textAlignVertical: 'top',
+  },
+  singleInput: {
+    borderWidth: 1,
+    borderColor: Colors.borderStrong,
+    borderRadius: Radii.lg,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: Colors.text,
+    backgroundColor: Colors.bg,
+    fontSize: 14,
+  },
+  charCount: {
+    color: Colors.textMuted,
+    fontSize: 11,
+    textAlign: 'right',
+    marginTop: -4,
   },
 });

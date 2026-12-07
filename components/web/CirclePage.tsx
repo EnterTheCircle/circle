@@ -21,6 +21,7 @@ import {
   getPerson,
   initialsFromName,
   isGhostToSecond,
+  personBridges,
   personSkills,
   personSocialInterests,
 } from '@/constants/mockData';
@@ -306,14 +307,34 @@ export default function CircleWeb() {
                       />
                     ) : null}
                     {preview.degree === 2 ? (
-                      <PrimaryButton
-                        title={`Ask ${preview.via?.split(' ')[0] || 'mutual'} for intro`}
-                        variant={isGhostToSecond(preview) ? 'primary' : 'ghost'}
-                        onPress={() => {
-                          requestIntro(preview.id);
-                          router.push('/introductions');
-                        }}
-                      />
+                      personBridges(preview).length > 0 ? (
+                        personBridges(preview).map((bridge) => {
+                          const first =
+                            getPerson(bridge.id)?.firstName ||
+                            bridge.name.split(/\s+/)[0] ||
+                            'mutual';
+                          return (
+                            <PrimaryButton
+                              key={`intro-${bridge.id || bridge.name}`}
+                              title={`Ask ${first} to introduce`}
+                              variant={isGhostToSecond(preview) ? 'primary' : 'ghost'}
+                              onPress={() => {
+                                requestIntro(preview.id, undefined, bridge);
+                                router.push('/introductions');
+                              }}
+                            />
+                          );
+                        })
+                      ) : (
+                        <PrimaryButton
+                          title="Ask to introduce"
+                          variant={isGhostToSecond(preview) ? 'primary' : 'ghost'}
+                          onPress={() => {
+                            requestIntro(preview.id);
+                            router.push('/introductions');
+                          }}
+                        />
+                      )
                     ) : preview.degree === 1 && !isGhostToSecond(preview) ? (
                       <PrimaryButton
                         title="Browse their Direct · ask for intro"

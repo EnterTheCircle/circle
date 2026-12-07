@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   Image,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,17 +22,18 @@ import {
   isConfidential,
   isGhostToSecond,
   openPreferredChannel,
+  personBridges,
 } from '@/constants/mockData';
 import { Colors, Radii } from '@/constants/theme';
 import { avatarSource } from '@/lib/avatars';
+import { rankDiscoverResults } from '@/lib/discoverRank';
 import { useApp } from '@/context/AppContext';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
 
 export default function DiscoverWeb() {
   const router = useRouter();
   const narrow = useIsNarrowWeb();
-  const { requestIntro, rememberPerson, isSaved, showToast, profile, networkFirst, networkSecond, demoMode } =
-    useApp();
+  const { requestIntro, showToast, profile, networkFirst, networkSecond } = useApp();
   const [query, setQuery] = useState('');
   const [submitted, setSubmitted] = useState('');
   const [selected, setSelected] = useState<Person | null>(null);
@@ -40,25 +43,19 @@ export default function DiscoverWeb() {
       discoverPool()
         .map(enrichPerson)
         .filter((p) => p.discoverable !== 'hidden'),
-    [networkFirst, networkSecond, demoMode]
+    [networkFirst, networkSecond]
   );
 
   const results = useMemo(() => {
-    const q = submitted.trim().toLowerCase() || query.trim().toLowerCase();
+    const q = submitted.trim() || query.trim();
     if (!q) return reach;
-    return reach.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        p.profession.toLowerCase().includes(q) ||
-        p.interests.some((i) => i.toLowerCase().includes(q)) ||
-        p.location.toLowerCase().includes(q)
-    );
+    return rankDiscoverResults(reach, q);
   }, [submitted, query, reach]);
 
-  const askForIntro = (person: Person) => {
+  const askForIntro = (person: Person, bridge?: { id?: string; name?: string }) => {
     const from = profile.name.split(' ')[0] || 'You';
     const target = isGhostToSecond(person) ? 'someone' : person.name;
-    requestIntro(person.id, `${from} would like an introduction to ${target}.`);
+    requestIntro(person.id, `${from} would like an introduction to ${target}.`, bridge);
     router.push('/introductions');
   };
 
@@ -77,23 +74,17 @@ export default function DiscoverWeb() {
   const detail = selected && results.find((p) => p.id === selected.id) ? selected : results[0];
 
   return (
-    <View style={[styles.page, narrow && styles.pageNarrow]}>
+    <KeyboardAvoidingView
+      style={[styles.page, narrow && styles.pageNarrow]}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
       <View style={[styles.top, narrow && styles.topNarrow]}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.kicker}>1st & 2nd circle only</Text>
           <Text style={[styles.title, narrow && styles.titleNarrow]}>Discover</Text>
           <Text style={styles.sub}>
-            {demoMode
-              ? 'Sample circle — try lawyer, stylist, founder.'
-              : reach.length === 0
-                ? 'Your circle is empty so far. Connect someone and they’ll show up here.'
-                : 'Search people in your 1st & 2nd circle — then ask a mutual for a warm intro.'}
+            {reach.length === 0 ? 'Connect people to search them here.' : 'Your circle'}
           </Text>
         </View>
-        <Pressable style={styles.saved} onPress={() => router.push('/saved')}>
-          <Glyph name="bookmark" size={16} color={Colors.accent} />
-          <Text style={styles.savedText}>Saved</Text>
-        </Pressable>
       </View>
 
       <View style={styles.search}>
@@ -104,7 +95,7 @@ export default function DiscoverWeb() {
             setQuery(t);
             setSubmitted(t);
           }}
-          placeholder="Search people, professions, cities… e.g. lawyer"
+          placeholder="Search"
           placeholderTextColor={Colors.textMuted}
           style={styles.searchInput}
           onSubmitEditing={() => setSubmitted(query)}
@@ -153,7 +144,7 @@ export default function DiscoverWeb() {
                   {ghost ? `Via ${person.via || 'mutual'}` : person.confidential ? 'Confidential' : profession}
                 </Text>
                 <Text style={styles.path}>
-                  {person.degree === 1 ? 'Your connections' : 'Through your circle'}
+                  {person.degree === 1 ? 'Direct' : 'In reach'}
                 </Text>
               </Pressable>
             );
@@ -169,13 +160,11 @@ export default function DiscoverWeb() {
             narrow={narrow}
             onAsk={askForIntro}
             onMessage={messageViaPreferred}
-            onSave={rememberPerson}
-            saved={isSaved(detail.id)}
             onProfile={() => router.push(`/person/${detail.id}`)}
           />
         ) : null}
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -184,31 +173,29 @@ function PersonPane({
   narrow,
   onAsk,
   onMessage,
-  onSave,
-  saved,
   onProfile,
 }: {
   person: Person;
   narrow?: boolean;
-  onAsk: (p: Person) => void;
+  onAsk: (p: Person, bridge?: { id?: string; name?: string }) => void;
   onMessage: (p: Person) => void;
-  onSave: (id: string) => void;
-  saved: boolean;
   onProfile: () => void;
 }) {
-  const mutual = person.viaId ? getPerson(person.viaId) : undefined;
-  const isDirect = person.degree === 1;
+  const bridges = personBridges(person);
+  const isDirect = person.degree === 1 && person.layer !== 'known';
   const ghost = isGhostToSecond(person);
   const profession = person.showProfession === false ? 'Profession hidden' : person.profession;
   const location = person.showLocation === false ? 'Location hidden' : person.location;
-
   const pathLabel = ghost
     ? 'Hidden'
     : isDirect
-      ? 'You'
-      : mutual
-        ? `You → ${mutual.firstName}`
-        : 'Through your circle';
+      ? 'Direct'
+      : bridges.length
+        ? `Via ${bridges
+            .map((b) => getPerson(b.id)?.firstName || b.name.split(/\s+/)[0])
+            .filter(Boolean)
+            .join(', ')}`
+        : 'In reach';
 
   return (
     <View style={[styles.pane, narrow && styles.paneNarrow]}>
@@ -228,7 +215,7 @@ function PersonPane({
             {ghost
               ? 'Details hidden'
               : isConfidential(person)
-                ? 'Confidential · through the Founder'
+                ? 'Confidential'
                 : `${profession}${location ? ` · ${location}` : ''}`}
           </Text>
           {!ghost && !isConfidential(person) && person.contactChannel ? (
@@ -241,31 +228,28 @@ function PersonPane({
         <Text style={styles.pathChipTxt}>{pathLabel}</Text>
       </View>
 
-      <Text style={styles.bio}>
-        {ghost
-          ? `Ask ${mutual?.firstName || 'your mutual'} for an introduction. You can track it under Introductions.`
-          : person.bio}
-      </Text>
+      {person.bio && !ghost ? <Text style={styles.bio}>{person.bio}</Text> : null}
 
       <View style={styles.paneActions}>
         {isDirect ? (
           <PrimaryButton title="Message" onPress={() => onMessage(person)} />
+        ) : bridges.length > 0 ? (
+          bridges.map((bridge) => {
+            const first =
+              getPerson(bridge.id)?.firstName || bridge.name.split(/\s+/)[0] || 'mutual';
+            return (
+              <PrimaryButton
+                key={`${person.id}-${bridge.id || bridge.name}`}
+                title={`Ask ${first} to introduce`}
+                onPress={() => onAsk(person, bridge)}
+              />
+            );
+          })
         ) : (
-          <PrimaryButton
-            title={mutual ? `Ask ${mutual.firstName}` : 'Ask for intro'}
-            onPress={() => onAsk(person)}
-          />
+          <PrimaryButton title="Ask to introduce" onPress={() => onAsk(person)} />
         )}
         {!ghost ? (
-          <View style={styles.paneRow}>
-            <PrimaryButton title="Profile" variant="ghost" onPress={onProfile} style={{ flex: 1 }} />
-            <PrimaryButton
-              title={saved ? 'Saved' : 'Save'}
-              variant="secondary"
-              onPress={() => onSave(person.id)}
-              style={{ flex: 1 }}
-            />
-          </View>
+          <PrimaryButton title="Profile" variant="ghost" onPress={onProfile} />
         ) : null}
       </View>
     </View>

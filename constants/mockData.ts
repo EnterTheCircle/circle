@@ -14,10 +14,14 @@ export type Person = {
   profession: string;
   location: string;
   interests: string[];
+  /** Professional skills / services — shown first on orbit profiles. */
+  skills?: string[];
   bio: string;
   degree: Degree;
   via?: string;
   viaId?: string;
+  /** All 1st-circle mutuals who can introduce you to this person (Discover lists one Ask row each). */
+  bridges?: { id: string; name: string }[];
   verified?: boolean;
   color: string;
   initials: string;
@@ -37,7 +41,35 @@ export type Person = {
   ghostToSecond?: boolean;
   /** Identity hidden. Profession stays visible. */
   confidential?: boolean;
+  /**
+   * Two-layer model: soft Known vs hard Circle.
+   * Default / omitted = circle. Known appear dimmer/dashed and can't be intro bridges.
+   * Second-degree people are always hard-add full nodes (name, role, city, path).
+   */
+  layer?: 'known' | 'circle';
+  /** Optional provenance for intro context cards. */
+  howWeMet?: string;
+  metAt?: number;
+  source?: 'contacts' | 'search' | 'manual' | 'invite' | 'ble' | 'qr' | 'phrase' | 'link';
 };
+
+/** Interests that read as personal/social — keep dimmer than role/skills. */
+const SOCIAL_INTEREST_RE =
+  /^(coffee|film|running|climbing|jazz|music|nightlife|yoga|food|cocktails|wine|travel|dogs|cats|hiking|gaming|sports|soccer|basketball|cooking|art|books|reading|dance|parties|friends)$/i;
+
+export function isSocialInterest(tag: string) {
+  return SOCIAL_INTEREST_RE.test(tag.trim());
+}
+
+/** Role-first tags for orbit cards (skills, else non-social interests). */
+export function personSkills(person: Person): string[] {
+  if (person.skills?.length) return person.skills.slice(0, 4);
+  return (person.interests || []).filter((i) => !isSocialInterest(i)).slice(0, 4);
+}
+
+export function personSocialInterests(person: Person): string[] {
+  return (person.interests || []).filter((i) => isSocialInterest(i)).slice(0, 3);
+}
 
 /** Stable portrait URLs (no API key). */
 export function portrait(kind: 'men' | 'women', n: number) {
@@ -100,6 +132,8 @@ export type IntroRequest = {
   /** Target shared preferred contact — still not a 1st-circle connection */
   channelRevealed?: boolean;
   targetConfidential?: boolean;
+  /** Epoch ms when the intro request was sent (used for 5-per-5-day rate limit). */
+  createdAt?: number;
 };
 
 export type AppNotification = {
@@ -135,7 +169,7 @@ export const FOUNDER: Person = {
   profession: 'Founder of Circle',
   location: 'New York',
   interests: ['Circle', 'Intros', 'Community'],
-  bio: 'Built Circle so warm intros beat cold DMs. You’re in the first 10k.',
+  bio: 'Built Circle so invisible connections become visible. You’re in the first 10k.',
   degree: 1,
   color: '#A78BFA',
   initials: 'FA',
@@ -143,8 +177,8 @@ export const FOUNDER: Person = {
   verified: true,
 };
 
-/** Live circle for a signed-in member (orbit + list). */
-export const MY_CIRCLE: Person[] = [FOUNDER];
+/** Live circle for a signed-in member (orbit + list). Empty until API / Known fills. */
+export const MY_CIRCLE: Person[] = [];
 
 const PHANTOM = (
   profession: string,
@@ -158,10 +192,10 @@ const PHANTOM = (
   profession,
   location,
   interests: [],
-  bio: `Identity withheld. ${profession} in ${location}, reached through the Founder.`,
+  bio: `Identity withheld. ${profession} in ${location}.`,
   degree: 2,
-  via: 'Founder of the app',
-  viaId: 'founder',
+  via: undefined,
+  viaId: undefined,
   color,
   initials: '?',
   photo: '',
@@ -180,6 +214,10 @@ export const FOUNDER_CONTACTS: Person[] = [
   PHANTOM('General Counsel', 'ph-counsel', '#FDBA74', 'New York'),
   PHANTOM('Venture Investor', 'ph-vc', '#C4B5FD', 'New York'),
   PHANTOM('Operator', 'ph-operator', '#93C5FD', 'Austin'),
+  PHANTOM('Product Manager', 'ph-pm', '#FCA5A5', 'Seattle'),
+  PHANTOM('Creative Director', 'ph-creative', '#FCD34D', 'Los Angeles'),
+  PHANTOM('Policy Advisor', 'ph-policy', '#A5B4FC', 'Washington DC'),
+  PHANTOM('Sports Agent', 'ph-agent', '#6EE7B7', 'Miami'),
 ];
 
 export const PEOPLE: Person[] = [
@@ -189,15 +227,17 @@ export const PEOPLE: Person[] = [
     id: 'misha',
     name: 'Misha Volkov',
     firstName: 'Misha',
-    profession: 'Product Designer',
+    profession: 'Logo Designer',
     location: 'Brooklyn, NYC',
     interests: ['Design', 'Coffee', 'Film'],
-    bio: 'Designs products people feel before they understand.',
+    skills: ['Brand identity', 'Wordmarks', 'Startup kits'],
+    bio: 'Designs marks founders ship with — clear, memorable, fast.',
     degree: 1,
     color: '#A78BFA',
     initials: 'MV',
     photo: portrait('women', 44),
     verified: true,
+    category: 'Professional',
   },
   {
     id: 'james',
@@ -206,25 +246,29 @@ export const PEOPLE: Person[] = [
     profession: 'Venture Capital',
     location: 'Manhattan, NYC',
     interests: ['Startups', 'Markets', 'Running'],
+    skills: ['Seed intros', 'Fundraising', 'Operator network'],
     bio: 'Investing in founders who care about craft.',
     degree: 1,
     color: '#818CF8',
     initials: 'JC',
     photo: portrait('men', 11),
     verified: true,
+    category: 'Professional',
   },
   {
     id: 'alex',
     name: 'Alex Rivera',
     firstName: 'Alex',
-    profession: 'Software Engineer',
+    profession: 'Web Designer',
     location: 'Brooklyn, NYC',
     interests: ['Climbing', 'Jazz', 'AI'],
-    bio: 'Builds systems that stay out of the way.',
+    skills: ['Marketing sites', 'Webflow', 'Framer'],
+    bio: 'Ships clean sites for teams that need to look real, fast.',
     degree: 1,
     color: '#C4B5FD',
     initials: 'AR',
     photo: portrait('men', 22),
+    category: 'Professional',
   },
   {
     id: 'michael',
@@ -235,12 +279,56 @@ export const PEOPLE: Person[] = [
     interests: ['Cocktails', 'Music', 'Nightlife'],
     bio: 'Knows every great bar stool conversation in Brooklyn.',
     degree: 1,
-    via: 'Alex',
-    viaId: 'alex',
     color: '#67E8F9',
     initials: 'MT',
     photo: portrait('men', 36),
     category: 'Restaurants & Bars',
+  },
+  {
+    id: 'nina',
+    name: 'Nina Alvarez',
+    firstName: 'Nina',
+    profession: 'Freelance Ads',
+    location: 'Brooklyn, NYC',
+    interests: ['Community', 'Music', 'Food'],
+    skills: ['Meta ads', 'Creative testing', 'Growth sprints'],
+    bio: 'Small-team ad partner — creative, media, and honest readouts.',
+    degree: 1,
+    color: '#FB7185',
+    initials: 'NA',
+    photo: portrait('women', 17),
+    category: 'Professional',
+  },
+  {
+    id: 'omar',
+    name: 'Omar Hassan',
+    firstName: 'Omar',
+    profession: 'Journalist',
+    location: 'Manhattan, NYC',
+    interests: ['Reporting', 'Cities', 'Coffee'],
+    skills: ['Profiles', 'City desk', 'Founder stories'],
+    bio: 'Writes about the people behind the headlines.',
+    degree: 1,
+    color: '#38BDF8',
+    initials: 'OH',
+    photo: portrait('men', 45),
+    verified: true,
+    category: 'Professional',
+  },
+  {
+    id: 'tara',
+    name: 'Tara Singh',
+    firstName: 'Tara',
+    profession: 'Physical Therapist',
+    location: 'Jersey City',
+    interests: ['Health', 'Running', 'Yoga'],
+    skills: ['Sports rehab', 'Desk athletes', 'Post-op'],
+    bio: 'Helps people move without fear again.',
+    degree: 1,
+    color: '#4ADE80',
+    initials: 'TS',
+    photo: portrait('women', 55),
+    category: 'Professional',
   },
   {
     id: 'daniel',
@@ -301,9 +389,10 @@ export const PEOPLE: Person[] = [
     id: 'lena',
     name: 'Lena Ortiz',
     firstName: 'Lena',
-    profession: 'Lawyer',
+    profession: 'Startup Lawyer',
     location: 'New York',
     interests: ['Law', 'Startups', 'Contracts'],
+    skills: ['Incorporation', 'SAFE notes', 'IP basics'],
     bio: 'Counsel for early companies. Reach her through a mutual — not a cold email.',
     degree: 2,
     via: 'A mutual',
@@ -459,6 +548,137 @@ export const PEOPLE: Person[] = [
     verified: true,
     category: 'Hair & Beauty',
   },
+  {
+    id: 'kai',
+    name: 'Kai Nakamura',
+    firstName: 'Kai',
+    profession: 'Industrial Designer',
+    location: 'Brooklyn, NYC',
+    interests: ['Design', 'Cycling', 'Tea'],
+    bio: 'Shapes objects that disappear into daily life.',
+    degree: 2,
+    via: 'Misha',
+    viaId: 'misha',
+    color: '#7DD3FC',
+    initials: 'KN',
+    photo: portrait('men', 32),
+  },
+  {
+    id: 'bella',
+    name: 'Bella Rossi',
+    firstName: 'Bella',
+    profession: 'Sommelier',
+    location: 'West Village',
+    interests: ['Wine', 'Travel', 'Food'],
+    bio: 'Pairs people as carefully as bottles.',
+    degree: 2,
+    via: 'Michael',
+    viaId: 'michael',
+    color: '#F0ABFC',
+    initials: 'BR',
+    photo: portrait('women', 39),
+    category: 'Restaurants & Bars',
+  },
+  {
+    id: 'diego',
+    name: 'Diego Morales',
+    firstName: 'Diego',
+    profession: 'Film Producer',
+    location: 'Los Angeles',
+    interests: ['Film', 'Story', 'Music'],
+    bio: 'Finds the right room for the right story.',
+    degree: 2,
+    via: 'Sarah',
+    viaId: 'sarah',
+    color: '#FDBA74',
+    initials: 'DM',
+    photo: portrait('men', 15),
+    category: 'Other',
+  },
+  {
+    id: 'hana',
+    name: 'Hana Cho',
+    firstName: 'Hana',
+    profession: 'Nurse Practitioner',
+    location: 'Queens, NYC',
+    interests: ['Health', 'Family', 'Hiking'],
+    bio: 'Quiet competence when it matters most.',
+    degree: 2,
+    via: 'Emily',
+    viaId: 'emily',
+    color: '#86EFAC',
+    initials: 'HC',
+    photo: portrait('women', 26),
+    verified: true,
+  },
+  {
+    id: 'marcus',
+    name: 'Marcus Webb',
+    firstName: 'Marcus',
+    profession: 'Corporate Lawyer',
+    location: 'Manhattan, NYC',
+    interests: ['Law', 'Basketball', 'Jazz'],
+    bio: 'Deals that leave everyone standing.',
+    degree: 2,
+    via: 'Omar',
+    viaId: 'omar',
+    color: '#FDE68A',
+    initials: 'MW',
+    photo: portrait('men', 57),
+    verified: true,
+    category: 'Professional',
+  },
+  {
+    id: 'zoe',
+    name: 'Zoe Bennett',
+    firstName: 'Zoe',
+    profession: 'Gallery Owner',
+    location: 'Chelsea',
+    interests: ['Art', 'Design', 'Travel'],
+    bio: 'Opens walls for emerging voices.',
+    degree: 2,
+    via: 'Nina',
+    viaId: 'nina',
+    color: '#C4B5FD',
+    initials: 'ZB',
+    photo: portrait('women', 8),
+  },
+  {
+    id: 'ph-coach',
+    name: 'Confidential',
+    firstName: 'Confidential',
+    profession: 'Executive Coach',
+    location: 'New York',
+    interests: [],
+    bio: 'Identity withheld. Executive Coach in New York, reached through Tara.',
+    degree: 2,
+    via: 'Tara',
+    viaId: 'tara',
+    color: '#94A3B8',
+    initials: '?',
+    photo: '',
+    confidential: true,
+    showProfession: true,
+    showLocation: true,
+  },
+  {
+    id: 'ph-chef',
+    name: 'Confidential',
+    firstName: 'Confidential',
+    profession: 'Private Chef',
+    location: 'Brooklyn',
+    interests: [],
+    bio: 'Identity withheld. Private Chef in Brooklyn, reached through Michael.',
+    degree: 2,
+    via: 'Michael',
+    viaId: 'michael',
+    color: '#64748B',
+    initials: '?',
+    photo: '',
+    confidential: true,
+    showProfession: true,
+    showLocation: true,
+  },
 ];
 
 /** Sample circle shown before someone creates an account. */
@@ -471,25 +691,73 @@ export function setCircleMode(mode: 'member' | 'demo' | 'founder') {
 }
 
 export function activeCircle(): Person[] {
-  if (circleMode === 'demo') return DEMO_CIRCLE;
-  // Real mode: only API-backed people (no dummy FOUNDER_CONTACTS / PEOPLE).
-  if (liveNetwork.first.length || liveNetwork.second.length || circleMode === 'founder') {
-    return liveNetwork.first.map((p) => ({ ...p, degree: 1 as Degree, via: undefined, viaId: undefined }));
+  const known = knownNetwork.length
+    ? knownNetwork
+    : circleMode === 'demo'
+      ? DEMO_KNOWN
+      : [];
+  if (circleMode === 'demo') {
+    return [
+      ...DEMO_CIRCLE.map((p) => ({ ...p, layer: (p.layer || 'circle') as 'circle' | 'known' })),
+      ...known,
+    ];
   }
-  // Offline fallback before network loads: Founder only for members.
-  return MY_CIRCLE;
+  // Real mode: only API-backed people + Known soft-adds (no demo PEOPLE roster).
+  if (liveNetwork.first.length || liveNetwork.second.length || circleMode === 'founder') {
+    const first = liveNetwork.first.map((p) => ({
+      ...p,
+      degree: 1 as Degree,
+      layer: (p.layer || 'circle') as 'circle' | 'known',
+      via: undefined,
+      viaId: undefined,
+    }));
+    return [...first, ...known];
+  }
+  // Empty network until API loads — never inject mock MY_CIRCLE.
+  return [...known];
 }
 
 export function reachThroughCircle(): Person[] {
-  if (circleMode === 'demo') return PEOPLE.filter((p) => p.degree === 2);
-  return liveNetwork.second.map((p) => ({ ...p, degree: 2 as Degree }));
+  if (circleMode === 'demo') {
+    return [
+      ...PEOPLE.filter((p) => p.degree === 2).map((p) => ({
+        ...p,
+        layer: 'circle' as const,
+      })),
+      ...KNOWN_SECOND,
+    ];
+  }
+  const merged = new Map<string, Person>();
+  for (const p of liveNetwork.second) {
+    const next = { ...p, degree: 2 as Degree, layer: 'circle' as const };
+    const prev = merged.get(p.id);
+    if (!prev) {
+      merged.set(p.id, next);
+      continue;
+    }
+    merged.set(p.id, mergePersonBridges(prev, next));
+  }
+  // Hard-add full nodes for FoF through Known (never title-only teasers).
+  const knownViaIds = new Set(
+    (knownNetwork.length ? knownNetwork : []).map((k) => k.id)
+  );
+  const throughKnown = KNOWN_SECOND.filter((p) => p.viaId && knownViaIds.has(p.viaId));
+  for (const p of throughKnown) {
+    const next = { ...p, degree: 2 as Degree, layer: 'circle' as const };
+    const prev = merged.get(p.id);
+    if (!prev) merged.set(p.id, next);
+    else merged.set(p.id, mergePersonBridges(prev, next));
+  }
+  return [...merged.values()];
 }
 
 export function discoverPool(): Person[] {
   if (circleMode === 'demo') {
-    return PEOPLE.filter((p) => p.degree === 1 || p.degree === 2);
+    return PEOPLE.filter(
+      (p) => (p.degree === 1 || p.degree === 2) && p.id !== 'founder'
+    );
   }
-  return livePeopleFlat();
+  return livePeopleFlat().filter((p) => p.id !== 'founder' && p.id !== FOUNDER.id);
 }
 
 export const DISCOVER_IDS = [
@@ -529,7 +797,7 @@ export const DEMO_NOTIFICATIONS: AppNotification[] = FOUNDER_CONTACTS.slice(0, 4
   (p, i) => ({
     id: `n-${p.id}`,
     title: p.profession,
-    body: `Confidential · ${p.location}. In the Founder’s circle.`,
+    body: `Confidential · ${p.location}.`,
     time: ['2h ago', '5h ago', 'Yesterday', '2d ago'][i] || 'Recently',
     personId: p.id,
     unread: i < 2,
@@ -541,6 +809,9 @@ export const INITIAL_NOTIFICATIONS: AppNotification[] = [];
 /** Live members from the API (orbit + discover). Demo mode ignores this. */
 let liveNetwork: { first: Person[]; second: Person[] } = { first: [], second: [] };
 
+/** Soft Known layer (contacts / search). Managed by AppContext; merged into orbit. */
+let knownNetwork: Person[] = [];
+
 export function setLiveNetwork(next: { first: Person[]; second: Person[] }) {
   liveNetwork = {
     first: next.first || [],
@@ -548,13 +819,200 @@ export function setLiveNetwork(next: { first: Person[]; second: Person[] }) {
   };
 }
 
+export function setKnownNetwork(people: Person[]) {
+  knownNetwork = (people || []).map((p) => ({
+    ...p,
+    degree: 1 as Degree,
+    layer: 'known' as const,
+  }));
+}
+
 export function getLiveNetwork() {
   return liveNetwork;
 }
 
-export function livePeopleFlat(): Person[] {
-  return [...liveNetwork.first, ...liveNetwork.second];
+export function getKnownNetwork(): Person[] {
+  return knownNetwork;
 }
+
+export function livePeopleFlat(): Person[] {
+  return [...liveNetwork.first, ...liveNetwork.second, ...knownNetwork];
+}
+
+/** One-tap “add five” suggestions for first-run Known fill. */
+export const ADD_FIVE_SUGGESTIONS: Person[] = [
+  {
+    id: 'add5-riley',
+    name: 'Riley Chen',
+    firstName: 'Riley',
+    profession: 'Product Designer',
+    location: 'Brooklyn',
+    interests: ['design', 'coffee'],
+    bio: '',
+    degree: 1,
+    layer: 'known',
+    source: 'contacts',
+    howWeMet: 'Suggested',
+    color: '#F9A8D4',
+    initials: 'RC',
+    photo: portrait('women', 12),
+  },
+  {
+    id: 'add5-jordan',
+    name: 'Jordan Blake',
+    firstName: 'Jordan',
+    profession: 'Engineer',
+    location: 'Manhattan',
+    interests: ['climbing'],
+    bio: '',
+    degree: 1,
+    layer: 'known',
+    source: 'contacts',
+    howWeMet: 'Suggested',
+    color: '#67E8F9',
+    initials: 'JB',
+    photo: portrait('men', 22),
+  },
+  {
+    id: 'add5-aisha',
+    name: 'Aisha Rahman',
+    firstName: 'Aisha',
+    profession: 'Teacher',
+    location: 'Queens',
+    interests: ['books'],
+    bio: '',
+    degree: 1,
+    layer: 'known',
+    source: 'contacts',
+    howWeMet: 'Suggested',
+    color: '#FDBA74',
+    initials: 'AR',
+    photo: portrait('women', 33),
+  },
+  {
+    id: 'add5-nate',
+    name: 'Nate Ortiz',
+    firstName: 'Nate',
+    profession: 'Chef',
+    location: 'Brooklyn',
+    interests: ['food'],
+    bio: '',
+    degree: 1,
+    layer: 'known',
+    source: 'contacts',
+    howWeMet: 'Suggested',
+    color: '#34D399',
+    initials: 'NO',
+    photo: portrait('men', 41),
+  },
+  {
+    id: 'add5-priya',
+    name: 'Priya Shah',
+    firstName: 'Priya',
+    profession: 'Attorney',
+    location: 'Manhattan',
+    interests: ['running'],
+    bio: '',
+    degree: 1,
+    layer: 'known',
+    source: 'contacts',
+    howWeMet: 'Suggested',
+    color: '#C4B5FD',
+    initials: 'PS',
+    photo: portrait('women', 55),
+  },
+];
+
+/** Seed soft-adds for demo / offline — dimmer on orbit; their FoF are full hard-add nodes. */
+export const DEMO_KNOWN: Person[] = [
+  {
+    id: 'known-jamie',
+    name: 'Jamie Ortiz',
+    firstName: 'Jamie',
+    profession: 'Barista',
+    location: 'Brooklyn',
+    interests: ['coffee', 'vinyl'],
+    bio: 'From your contacts — Known until you make it real.',
+    degree: 1,
+    layer: 'known',
+    source: 'contacts',
+    howWeMet: 'Contacts import',
+    metAt: Date.now() - 40 * 24 * 60 * 60 * 1000,
+    color: '#94A3B8',
+    initials: 'JO',
+    photo: portrait('women', 44),
+  },
+  {
+    id: 'known-sam',
+    name: 'Sam Okonkwo',
+    firstName: 'Sam',
+    profession: 'Photographer',
+    location: 'Queens',
+    interests: ['film', 'travel'],
+    bio: 'Someone you already know — soft add.',
+    degree: 1,
+    layer: 'known',
+    source: 'contacts',
+    howWeMet: 'Contacts import',
+    metAt: Date.now() - 70 * 24 * 60 * 60 * 1000,
+    color: '#64748B',
+    initials: 'SO',
+    photo: portrait('men', 32),
+  },
+  {
+    id: 'known-rina',
+    name: 'Rina Park',
+    firstName: 'Rina',
+    profession: 'Yoga Instructor',
+    location: 'Manhattan',
+    interests: ['yoga', 'food'],
+    bio: 'Known from search — upgrade with a proof when you meet.',
+    degree: 1,
+    layer: 'known',
+    source: 'search',
+    howWeMet: 'Search',
+    metAt: Date.now() - 20 * 24 * 60 * 60 * 1000,
+    color: '#78716C',
+    initials: 'RP',
+    photo: portrait('women', 68),
+  },
+];
+
+/** Full 2nd-degree people reachable through Known soft-adds (hard-add nodes, not teasers). */
+export const KNOWN_SECOND: Person[] = [
+  {
+    id: 'ks-maya',
+    name: 'Maya Chen',
+    firstName: 'Maya',
+    profession: 'Interior Designer',
+    location: 'Brooklyn',
+    interests: ['design', 'coffee'],
+    bio: 'Friend of Jamie — full profile on the path.',
+    degree: 2,
+    layer: 'circle',
+    via: 'Jamie Ortiz',
+    viaId: 'known-jamie',
+    color: '#F9A8D4',
+    initials: 'MC',
+    photo: portrait('women', 21),
+  },
+  {
+    id: 'ks-leo',
+    name: 'Leo Grant',
+    firstName: 'Leo',
+    profession: 'Sound Engineer',
+    location: 'Brooklyn',
+    interests: ['music', 'nightlife'],
+    bio: 'In Sam’s circle — name, role, city, and path visible.',
+    degree: 2,
+    layer: 'circle',
+    via: 'Sam Okonkwo',
+    viaId: 'known-sam',
+    color: '#67E8F9',
+    initials: 'LG',
+    photo: portrait('men', 15),
+  },
+];
 
 export const NEARBY_PEOPLE = [
   { id: 'alex-morgan', name: 'Alex Morgan', distance: '2 feet away', note: 'Ready to connect' },
@@ -573,9 +1031,21 @@ export const SAVED_CATEGORIES: SavedCategory[] = [
   'Other',
 ];
 
+/** Live counts for profile / orbit chrome (demo expands; members use API network). */
+export function getNetworkStats() {
+  const direct = activeCircle().length;
+  const extended = reachThroughCircle().length;
+  return { direct, extended, total: direct + extended };
+}
+
+/** @deprecated Prefer getNetworkStats() — kept for older imports. */
 export const NETWORK_STATS = {
-  direct: MY_CIRCLE.length,
-  extended: 0,
+  get direct() {
+    return getNetworkStats().direct;
+  },
+  get extended() {
+    return getNetworkStats().extended;
+  },
 };
 
 /** Per-person contact / privacy overlays for the prototype */
@@ -610,6 +1080,33 @@ const PROFILE_EXTRAS: Record<
   rahul: { contactChannel: 'whatsapp', contactHandle: '+15551230555', discoverable: 'extended' },
 };
 
+/** Mutual contacts who can introduce you to this person (one Discover row each). */
+export function personBridges(person: Person): { id: string; name: string }[] {
+  const out: { id: string; name: string }[] = [];
+  const seen = new Set<string>();
+  const push = (id?: string, name?: string) => {
+    const key = id || name || '';
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push({ id: id || '', name: name || 'Mutual' });
+  };
+  for (const b of person.bridges || []) push(b.id, b.name);
+  if (person.viaId || person.via) push(person.viaId, person.via);
+  return out;
+}
+
+function mergePersonBridges(a: Person, b: Person): Person {
+  const bridges = personBridges({ ...a, bridges: [...personBridges(a), ...personBridges(b)] });
+  const primary = bridges[0];
+  return {
+    ...a,
+    ...b,
+    via: a.via || b.via || primary?.name,
+    viaId: a.viaId || b.viaId || primary?.id || undefined,
+    bridges: bridges.length ? bridges : undefined,
+  };
+}
+
 export function enrichPerson(p: Person): Person {
   const extra = PROFILE_EXTRAS[p.id] || {};
   return {
@@ -632,16 +1129,109 @@ export function isConfidential(p: Person): boolean {
   return !!p.confidential;
 }
 
+/**
+ * Identity hidden for this viewer: no photo, no name — only profession + region.
+ * Covers Founder-style confidential nodes and ghost-to-second privacy.
+ */
+export function isIdentityHidden(p: Person | null | undefined): boolean {
+  if (!p) return false;
+  return isConfidential(p) || isGhostToSecond(p);
+}
+
+/** Map city / place strings to a short region code (US state or UK). */
+const PLACE_TO_ABBR: Record<string, string> = {
+  ny: 'NY',
+  nyc: 'NY',
+  'new york': 'NY',
+  brooklyn: 'NY',
+  queens: 'NY',
+  manhattan: 'NY',
+  bronx: 'NY',
+  'staten island': 'NY',
+  'san francisco': 'CA',
+  sf: 'CA',
+  'los angeles': 'CA',
+  la: 'CA',
+  seattle: 'WA',
+  austin: 'TX',
+  miami: 'FL',
+  'washington dc': 'DC',
+  'washington d.c.': 'DC',
+  'washington, dc': 'DC',
+  london: 'UK',
+  boston: 'MA',
+  chicago: 'IL',
+  philadelphia: 'PA',
+  denver: 'CO',
+  atlanta: 'GA',
+};
+
+/** Two-letter (or short) place abbr from a freeform location string. */
+export function locationStateAbbr(location?: string | null): string | null {
+  if (!location?.trim()) return null;
+  const raw = location.trim();
+  // Already a code: "NY", "CA", "UK"
+  if (/^[A-Z]{2}$/i.test(raw)) return raw.toUpperCase();
+  // "Brooklyn, NYC" / "Austin, TX" — prefer last token if it's a known code
+  const parts = raw.split(/[,,/|]+/).map((s) => s.trim()).filter(Boolean);
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const token = parts[i];
+    if (/^[A-Z]{2}$/i.test(token)) return token.toUpperCase();
+    const hit = PLACE_TO_ABBR[token.toLowerCase()];
+    if (hit) return hit;
+  }
+  const full = PLACE_TO_ABBR[raw.toLowerCase()];
+  if (full) return full;
+  // "Something NY" trailing code
+  const trail = raw.match(/\b([A-Z]{2})\s*$/i);
+  if (trail) return trail[1].toUpperCase();
+  return null;
+}
+
+/** Public line for identity-hidden people: "Wealth Manager · NY" */
+export function privacyPublicLine(p: Person): string {
+  const role = p.showProfession === false ? null : p.profession?.trim() || null;
+  const region = p.showLocation === false ? null : locationStateAbbr(p.location);
+  if (role && region) return `${role} · ${region}`;
+  if (role) return role;
+  if (region) return region;
+  return 'Private';
+}
+
 export function getPerson(id: string): Person | undefined {
   if (id === 'me') return enrichPerson(ME);
+  // Never surface the retired founder seed in live UI.
+  if (id === 'founder' || id === FOUNDER.id) {
+    if (circleMode === 'demo') return enrichPerson(FOUNDER);
+    return undefined;
+  }
   const live = livePeopleFlat().find((x) => x.id === id);
   if (live) return enrichPerson(live);
+  const knownHit = knownNetwork.find((x) => x.id === id);
+  if (knownHit) return enrichPerson(knownHit);
   if (circleMode === 'demo') {
-    const p = PEOPLE.find((x) => x.id === id);
+    const p =
+      PEOPLE.find((x) => x.id === id) ||
+      DEMO_KNOWN.find((x) => x.id === id) ||
+      ADD_FIVE_SUGGESTIONS.find((x) => x.id === id) ||
+      KNOWN_SECOND.find((x) => x.id === id);
     return p ? enrichPerson(p) : undefined;
   }
-  if (id === 'founder' || id === FOUNDER.id) return enrichPerson(FOUNDER);
   return undefined;
+}
+
+/** IDs that must never appear in live Known / Discover (demo seeds). */
+export const MOCK_PERSON_IDS = new Set<string>([
+  'founder',
+  FOUNDER.id,
+  ...ADD_FIVE_SUGGESTIONS.map((p) => p.id),
+  ...DEMO_KNOWN.map((p) => p.id),
+  ...KNOWN_SECOND.map((p) => p.id),
+  ...PEOPLE.map((p) => p.id),
+]);
+
+export function isMockPersonId(id: string) {
+  return MOCK_PERSON_IDS.has(id);
 }
 
 export function channelLabel(ch: ContactChannel): string {
@@ -741,14 +1331,21 @@ export async function openPreferredChannel(
     return ok ? 'opened' : 'unavailable';
   }
 
+  if (channel === 'discord') {
+    const clean = handle.replace(/^@/, '').trim();
+    const url = clean ? `https://discord.com/users/${encodeURIComponent(clean)}` : 'https://discord.com/app';
+    const ok = await tryOpen(url);
+    return ok ? 'opened' : 'unavailable';
+  }
+
   return 'mycircle';
 }
 
 export function degreeLabel(degree: Degree): string {
   if (degree === 0) return 'You';
-  if (degree === 1) return 'Your connections';
-  if (degree === 2) return 'Through your circle';
-  return 'Further out';
+  if (degree === 1) return 'Direct';
+  if (degree === 2) return 'In reach';
+  return 'Outer';
 }
 
 /** Undirected adjacency for the prototype graph. */
@@ -773,6 +1370,9 @@ export function getNeighbors(personId: string): Person[] {
   // Connected to you if they're a direct friend
   if (person.degree === 1) add(ME);
 
+  // Hard-add full 2nd-degree nodes through Known soft-adds
+  KNOWN_SECOND.filter((p) => p.viaId === personId).forEach(add);
+
   // Real mode: only use live via edges — no dummy PEOPLE graph.
   if (circleMode !== 'demo') {
     livePeopleFlat()
@@ -792,19 +1392,68 @@ export function getNeighbors(personId: string): Person[] {
   if (person.degree === 1) {
     // Pair a few direct friends as knowing each other for richer ego graphs
     const peerLinks: Record<string, string[]> = {
-      misha: ['alex', 'sarah'],
-      james: ['daniel', 'rahul'],
+      misha: ['alex', 'sarah', 'nina'],
+      james: ['daniel', 'rahul', 'omar'],
       alex: ['misha', 'michael'],
-      michael: ['alex'],
-      daniel: ['james'],
+      michael: ['alex', 'nina'],
+      daniel: ['james', 'omar'],
       sarah: ['misha', 'emily'],
-      emily: ['sarah'],
+      emily: ['sarah', 'tara'],
       rahul: ['james'],
+      nina: ['misha', 'michael'],
+      omar: ['james', 'daniel'],
+      tara: ['emily'],
     };
     (peerLinks[personId] || []).forEach((id) => add(getPerson(id)));
   }
 
   return neighbors;
+}
+
+/**
+ * Mutuals between you and a peer (for connect-success, etc.).
+ * `total` includes confidential / hidden people; `visible` are safe to name.
+ */
+export function getMutualsWithPeer(peerKey: string): {
+  total: number;
+  visible: Person[];
+  hiddenCount: number;
+} {
+  const key = String(peerKey || '').trim();
+  const peer =
+    getPerson(key) ||
+    PEOPLE.find(
+      (p) =>
+        p.name === key ||
+        p.firstName === key ||
+        p.name.toLowerCase() === key.toLowerCase()
+    );
+
+  if (peer) {
+    const mine = new Set(
+      getNeighbors('me')
+        .map((p) => p.id)
+        .filter((id) => id !== peer.id)
+    );
+    const shared = getNeighbors(peer.id).filter(
+      (p) => p.id !== 'me' && p.id !== peer.id && mine.has(p.id)
+    );
+    if (shared.length > 0) {
+      const visible = shared.filter((p) => !p.confidential);
+      const hiddenCount = shared.length - visible.length;
+      return { total: shared.length, visible, hiddenCount };
+    }
+  }
+
+  // Sandbox / thin-graph peers: stable true count with a private subset unnamed.
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const total = 3 + (h % 6); // 3–8
+  const hiddenCount = Math.min(total, 1 + ((h >>> 5) % 3));
+  return { total, visible: [], hiddenCount };
 }
 
 /** Ego network around a focus person. */
