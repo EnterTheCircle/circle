@@ -288,26 +288,21 @@ export async function signUp(input: {
   );
   if (existingIdx >= 0) {
     const existing = users[existingIdx];
-    const passwordHash = await hashPassword(password, existing.id);
-    users[existingIdx] = {
-      ...existing,
-      name,
-      firstName,
-      lastName,
-      phone: phoneRaw,
-      channel,
-      credential,
-      passwordHash,
-    };
-    await saveUsers(users);
+    const okHash = (await hashPassword(password, existing.id)) === existing.passwordHash;
+    if (!okHash) {
+      return {
+        ok: false,
+        error: 'An account with this phone already exists. Sign in or use a one-time code.',
+      };
+    }
     const session: CircleSession = {
       userId: existing.id,
       email: existing.email,
-      name,
+      name: existing.name,
       username: existing.username,
-      phone: phoneRaw,
-      channel,
-      credential,
+      phone: existing.phone || phoneRaw,
+      channel: existing.channel,
+      credential: existing.credential,
     };
     await setSession(session);
     return { ok: true, session };
@@ -406,13 +401,7 @@ export async function signInWithPhoneOtp(
   }
 
   if (apiEnabled) {
-    const res = await api.resetWithOtp({ phone: phoneRaw, code: 'verified', password: '' });
-    if (res.ok && res.token && res.user) {
-      const session = sessionFromApiUser(res.user, res.token);
-      await setSession(session);
-      return { ok: true, session };
-    }
-    // Fall through to local lookup if API not ready.
+    return { ok: false, error: 'Verify the phone code again to sign in.' };
   }
 
   const users = await loadUsers();

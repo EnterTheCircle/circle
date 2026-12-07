@@ -235,96 +235,54 @@ app.post('/auth/signup', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Enter your city.' });
     }
 
-    // Phone is the account key. Returning users with the same phone get a session (login),
-    // not "username taken" from the hidden name+phone handle.
+    // Phone is the account key. Same phone + correct password → session (no password overwrite).
+    // Never take over an account from signup alone — that was an open takeover.
+    if (/^(founder|admin|circle|support)$/i.test(username)) {
+      username = `m${phoneD}`.slice(-12);
+      if (username.length < 3) username = `u${Date.now().toString(36)}`.slice(0, 20);
+    }
     const byPhone = await query(
-      `SELECT * FROM users
-       WHERE phone = $1 OR phone = $2
-          OR credential = $1 OR credential = $2
-       LIMIT 1`,
+      `SELECT * FROM users WHERE phone = $1 OR phone = $2 LIMIT 1`,
       [phoneE164, phoneD]
     );
     if (byPhone.rows.length) {
       const existing = byPhone.rows[0];
-      const passwordHash = hashPassword(password, existing.id);
-      await query(
-        `UPDATE users SET
-           password_hash = $1,
-           name = $2,
-           first_name = $3,
-           last_name = $4,
-           phone = $5,
-           channel = COALESCE(NULLIF($6, ''), channel),
-           credential = COALESCE(NULLIF($7, ''), credential)
-         WHERE id = $8`,
-        [
-          passwordHash,
-          name,
-          firstName,
-          lastName,
-          phoneE164,
-          channel,
-          credential,
-          existing.id,
-        ]
-      );
-        if (location) {
-        await query(
-          `UPDATE profiles SET name = $2, location = $3 WHERE user_id = $1`,
-          [existing.id, name, location]
-        ).catch(() => {});
+      if (hashPassword(password, existing.id) !== existing.password_hash) {
+        return res.status(409).json({
+          ok: false,
+          code: 'ACCOUNT_EXISTS',
+          error: 'An account with this phone already exists. Sign in or use a one-time code.',
+        });
       }
       const token = await createSession(existing.id);
-      const refreshed = (
-        await query(`SELECT * FROM users WHERE id = $1`, [existing.id])
-      ).rows[0];
       return res.json({
         ok: true,
         token,
-        user: publicUser(refreshed),
+        user: publicUser(existing),
         existingAccount: true,
       });
     }
 
     // Legacy rows may lack phone but still hold the auto name+last4 handle.
-    // Same handle + same/empty phone → log them in; different phone → mint a new handle.
+    // Only log in when the stored phone digits match AND the password is correct.
     const byUsername = await query(`SELECT * FROM users WHERE username = $1 LIMIT 1`, [username]);
     if (byUsername.rows.length) {
       const existing = byUsername.rows[0];
       const existingPhone = phoneDigits(existing.phone || '');
-      const credPhone = phoneDigits(existing.credential || '');
-      const sameAccount =
-        !existingPhone ||
-        existingPhone === phoneD ||
-        credPhone === phoneD;
+      const sameAccount = existingPhone && existingPhone === phoneD;
       if (sameAccount) {
-        const passwordHash = hashPassword(password, existing.id);
-        await query(
-          `UPDATE users SET
-             password_hash = $1,
-             name = $2,
-             first_name = $3,
-             last_name = $4,
-             phone = $5,
-             channel = COALESCE(NULLIF($6, ''), channel),
-             credential = COALESCE(NULLIF($7, ''), credential)
-           WHERE id = $8`,
-          [passwordHash, name, firstName, lastName, phoneE164, channel, credential, existing.id]
-        );
-        if (location) {
-          await query(
-            `UPDATE profiles SET name = $2, location = $3 WHERE user_id = $1`,
-            [existing.id, name, location]
-          ).catch(() => {});
+        if (hashPassword(password, existing.id) !== existing.password_hash) {
+          return res.status(409).json({
+            ok: false,
+            code: 'ACCOUNT_EXISTS',
+            error: 'An account with this phone already exists. Sign in or use a one-time code.',
+          });
         }
         const token = await createSession(existing.id);
-        const refreshed = (
-          await query(`SELECT * FROM users WHERE id = $1`, [existing.id])
-        ).rows[0];
         return res.json({
           ok: true,
           token,
-          user: publicUser(refreshed),
+          user: publicUser(existing),
           existingAccount: true,
         });
       }
@@ -396,37 +354,37 @@ app.post('/auth/signup', async (req, res) => {
 
     res.json({ ok: true, token, user });
   } catch (err) {
-    // Race / legacy unique username: prefer session for matching phone over "taken" errors.
+    // Race on unique phone/username/email: never overwrite password — login only if hash matches.
     const phoneRetry = phoneDigits(String(req.body?.phone || ''));
     if (err && (err.code === '23505' || /unique|duplicate/i.test(String(err.message || ''))) && phoneRetry.length >= 10) {
       try {
         const phoneE164Retry = toE164(String(req.body.phone || ''));
+        const passwordRetry = String(req.body.password || '');
         const { rows } = await query(
-          `SELECT * FROM users
-           WHERE phone = $1 OR phone = $2 OR credential = $1 OR credential = $2
-           LIMIT 1`,
+          `SELECT * FROM users WHERE phone = $1 OR phone = $2 LIMIT 1`,
           [phoneE164Retry, phoneRetry]
         );
         if (rows[0]) {
           const existing = rows[0];
-          const password = String(req.body.password || '');
-          if (password.length >= 6) {
-            await query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [
-              hashPassword(password, existing.id),
-              existing.id,
-            ]);
+          if (hashPassword(passwordRetry, existing.id) === existing.password_hash) {
+            const token = await createSession(existing.id);
+            return res.json({
+              ok: true,
+              token,
+              user: publicUser(existing),
+              existingAccount: true,
+            });
           }
-          const token = await createSession(existing.id);
-          const { rows: refreshedRows } = await query(`SELECT * FROM users WHERE id = $1`, [
-            existing.id,
-          ]);
-          return res.json({
-            ok: true,
-            token,
-            user: publicUser(refreshedRows[0] || existing),
-            existingAccount: true,
+          return res.status(409).json({
+            ok: false,
+            code: 'ACCOUNT_EXISTS',
+            error: 'An account with this phone already exists. Sign in or use a one-time code.',
           });
         }
+        return res.status(409).json({
+          ok: false,
+          error: 'That email or username is already in use. Try a different one or sign in.',
+        });
       } catch (retryErr) {
         console.error(retryErr);
       }
@@ -955,8 +913,12 @@ async function handleOtpVerify(req, res) {
     await query(`UPDATE phone_otps SET attempts = attempts + 1 WHERE phone = $1`, [phoneE164]);
 
     let approved = false;
-    // TEMPORARY — accept 123456 for signup + login/recovery while A2P/TF pending.
-    if (isTempOtpBypassCode(code)) {
+    // TEMPORARY — accept 123456 only when this challenge was issued as bypass/sandbox
+    // (SMS failed or Twilio unset). Never accept it against a real Twilio delivery.
+    if (
+      isTempOtpBypassCode(code) &&
+      (row.provider === 'temp_bypass' || row.provider === 'sandbox')
+    ) {
       approved = true;
     } else if (row.provider === 'twilio_verify') {
       approved = Boolean(await checkTwilioVerify({ phoneE164, code }));
@@ -1014,31 +976,7 @@ app.post('/auth/password-reset/otp', async (req, res) => {
   return handleOtpSend(req, res);
 });
 app.post('/auth/reset-otp', async (req, res) => {
-  const code = String(req.body.code || '');
-  if (code === 'verified') {
-    try {
-      const phoneE164 = toE164(req.body.phone);
-      const d = phoneDigits(phoneE164);
-      const users = await query(
-        `SELECT * FROM users WHERE phone = $1 OR phone = $2 OR credential = $1 OR credential = $2 LIMIT 1`,
-        [phoneE164, d]
-      );
-      const user = users.rows[0];
-      if (!user) return res.status(404).json({ ok: false, error: 'No account for that phone.' });
-      const password = String(req.body.password || '');
-      if (password.length >= 6) {
-        await query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [
-          hashPassword(password, user.id),
-          user.id,
-        ]);
-      }
-      const token = await createSession(user.id);
-      return res.json({ ok: true, token, user: publicUser(user) });
-    } catch (err) {
-      console.error(err);
-      return res.status(500).json({ ok: false, error: 'Reset failed.' });
-    }
-  }
+  // Always require a real OTP verify — the old code:'verified' shortcut was an auth bypass.
   req.body.purpose = 'recovery';
   return handleOtpVerify(req, res);
 });
@@ -1046,17 +984,10 @@ app.post('/auth/reset-otp', async (req, res) => {
 app.post('/auth/forgot', async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
   const message =
-    'If that email has a Circle account, a reset link is ready. It expires in one hour.';
+    'If that email has a Circle account, use phone one-time code sign-in for now. Email reset is not enabled yet.';
   if (!email.includes('@')) return res.status(400).json({ ok: false, error: 'Enter a valid email.' });
-  const { rows } = await query(`SELECT id FROM users WHERE email = $1`, [email]);
-  if (!rows.length) return res.json({ ok: true, message });
-  const token = newToken();
-  await query(`INSERT INTO password_resets (token, email, expires_at) VALUES ($1,$2,NOW() + INTERVAL '1 hour')`, [
-    token,
-    email,
-  ]);
-  // Until SMTP is connected, return the token for the current reset screen.
-  res.json({ ok: true, message, demoToken: token });
+  // Do not create or return reset tokens until SMTP exists — demoToken was an account takeover.
+  return res.json({ ok: true, message });
 });
 
 app.post('/auth/reset', async (req, res) => {
