@@ -14,7 +14,7 @@ import {
 } from './auth.js';
 import {
   backfillFounderConnections,
-  ensureSuryaUser,
+  findSurya,
   linkUsers,
   networkForUser,
   rowToPerson,
@@ -338,9 +338,9 @@ app.post('/auth/signup', async (req, res) => {
       ]
     );
 
-    // Every new account gets Surya in Circle via the real connections table.
+    // Every new account gets existing Surya Khanna in Circle (no new Surya user).
     try {
-      const surya = await ensureSuryaUser();
+      const surya = await findSurya();
       if (surya?.id) await linkUsers(id, surya.id);
     } catch (linkErr) {
       console.error('surya link on signup failed', linkErr);
@@ -1039,13 +1039,17 @@ async function boot() {
   }
   await migrate();
   try {
-    const surya = await ensureSuryaUser();
-    const result = await backfillFounderConnections();
-    console.log(
-      `surya ready (${surya?.username || 'missing'}); circle links backfilled: ${result.linked}`
-    );
+    const surya = await findSurya();
+    if (!surya) {
+      console.warn('Surya Khanna account not found — skip circle backfill (will not create one)');
+    } else {
+      const result = await backfillFounderConnections();
+      console.log(
+        `using existing Surya (${surya.username || surya.name}); circle links backfilled: ${result.linked}`
+      );
+    }
   } catch (err) {
-    console.error('surya ensure/backfill failed', err);
+    console.error('surya backfill failed', err);
   }
   app.listen(PORT, () => {
     console.log(`circle-api listening on ${PORT}`);
