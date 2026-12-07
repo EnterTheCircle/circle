@@ -1,63 +1,85 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Colors, Radii } from '@/constants/theme';
+import { Colors, Fonts, Radii } from '@/constants/theme';
 
 const NATIVE = Platform.OS !== 'web';
 
+/**
+ * Question-mark walkthrough — real Surya path, not mock seeds.
+ * Discover → Surya’s orbit → pick someone in reach → ask him to introduce.
+ */
 export const TOUR_STEPS = [
-  {
-    id: 'circle' as const,
-    route: '/',
-    kicker: 'Circle',
-    title: 'Paths, not a feed',
-    body: 'Circle is the map of people you can actually reach. This sample belongs to Maya Chen, so you can see the product before you create an account. She sits in the center.',
-  },
-  {
-    id: 'rings' as const,
-    route: '/',
-    kicker: 'The rings',
-    title: 'Yours, then through them',
-    body: 'The inner ring is people Maya knows. The next ring is 2nd circle: their people. You can see a lawyer or a stylist without knowing them directly. A few of the Founder’s contacts stay confidential. The profession still shows. Use Through, under the orbit, to look at only that ring.',
-  },
   {
     id: 'discover' as const,
     route: '/discover',
+    tab: 'discover' as const,
+    focus: 'none' as const,
     kicker: 'Discover',
-    title: 'Search inside the circle',
-    body: 'Type the person you need. Lawyer, stylist, founder. Circle only looks through 1st and 2nd degree. It does not search the open internet.',
-    example: 'Try “lawyer”',
+    title: 'Start in Discover',
+    body: 'People already in reach show up here — friends of friends through people like Surya in your Circle.',
+    visual: 'search' as const,
+  },
+  {
+    id: 'surya' as const,
+    route: '/',
+    tab: 'circle' as const,
+    focus: 'surya' as const,
+    kicker: 'Surya',
+    title: 'Surya is in your Circle',
+    body: 'Open his orbit. Everyone linked to Surya becomes reachable for an introduction — without auto-adding anyone.',
+    visual: 'orbit' as const,
+  },
+  {
+    id: 'pick' as const,
+    route: '/',
+    tab: 'circle' as const,
+    focus: 'surya' as const,
+    kicker: 'Pick',
+    title: 'Choose someone in his orbit',
+    body: 'Tap a Direct contact of Surya’s. That’s who you’ll ask him to introduce you to.',
+    visual: 'path' as const,
   },
   {
     id: 'ask' as const,
-    route: '/discover',
+    route: '/',
+    tab: 'circle' as const,
+    focus: 'surya' as const,
     kicker: 'Ask',
-    title: 'Ask the person in between',
-    body: 'If someone is 2nd circle, you do not send a cold message. You ask the mutual who connects you. That request is saved, so you can see whether it is still waiting.',
-  },
-  {
-    id: 'add' as const,
-    route: '/connect',
-    kicker: 'Add',
-    title: 'A word is the handshake',
-    body: 'To add someone you know, read them the word on the screen. It changes every 30 seconds, and no two people hold the same one. They type yours. You type theirs. The daily link works the same way and changes every day. Tap to add is only on the phone.',
-  },
-  {
-    id: 'introductions' as const,
-    route: '/introductions',
-    kicker: 'Introductions',
-    title: 'Track every ask',
-    body: 'Received is waiting on you. Sent is what you asked a mutual to make. Maya is already connected with the Founder through Circle. When you join, that Founder connection is where your own circle starts.',
-  },
-  {
-    id: 'profile' as const,
-    route: '/profile',
-    kicker: 'Profile',
-    title: 'Then make it yours',
-    body: 'Profile is the photo, the name, and the First 10k mark. Tap the picture to replace the generated one. Leave the demo from the sidebar when you want your own account.',
+    title: 'Ask Surya to introduce',
+    body: 'Ask sends a request to Surya. It never adds them to your Circle — that only happens when both of you confirm.',
+    visual: 'path' as const,
   },
 ];
 
 const STEPS = TOUR_STEPS;
+
+function StepVisual({ kind }: { kind: (typeof TOUR_STEPS)[number]['visual'] }) {
+  if (kind === 'search') {
+    return (
+      <View style={styles.vizSearch}>
+        <Text style={styles.vizSearchTxt}>Name, place, or profession</Text>
+      </View>
+    );
+  }
+  if (kind === 'path') {
+    return (
+      <View style={styles.vizRow}>
+        <View style={styles.vizDot} />
+        <View style={styles.vizLine} />
+        <View style={[styles.vizDot, styles.vizDotMid]} />
+        <View style={styles.vizLine} />
+        <View style={styles.vizDot} />
+      </View>
+    );
+  }
+  return (
+    <View style={styles.viz}>
+      <View style={[styles.vizRing, { width: 52, height: 52 }]} />
+      <View style={[styles.vizRing, { width: 36, height: 36, borderColor: 'rgba(245,236,220,0.35)' }]} />
+      <View style={styles.vizCore} />
+    </View>
+  );
+}
 
 export function WelcomeOverlay({
   name,
@@ -74,8 +96,8 @@ export function WelcomeOverlay({
 
   useEffect(() => {
     Animated.parallel([
-      Animated.timing(fade, { toValue: 1, duration: 520, useNativeDriver: NATIVE }),
-      Animated.timing(rise, { toValue: 0, duration: 640, useNativeDriver: NATIVE }),
+      Animated.timing(fade, { toValue: 1, duration: 420, useNativeDriver: NATIVE }),
+      Animated.timing(rise, { toValue: 0, duration: 480, useNativeDriver: NATIVE }),
     ]).start();
     const loop = Animated.loop(
       Animated.sequence([
@@ -91,24 +113,30 @@ export function WelcomeOverlay({
   const ringOpacity = ring.interpolate({ inputRange: [0, 1], outputRange: [0.35, 0.85] });
 
   return (
-    <View style={styles.scrim}>
-      <Animated.View style={[styles.card, { opacity: fade, transform: [{ translateY: rise }] }]}>
+    <View style={styles.welcomeLayer} pointerEvents="box-none">
+      <View style={styles.welcomeDim} pointerEvents="none" />
+      <Animated.View
+        style={[styles.welcomeCard, { opacity: fade, transform: [{ translateY: rise }] }]}
+      >
         <View style={styles.orbitWrap}>
-          <Animated.View style={[styles.ring, styles.ringOuter, { opacity: ringOpacity, transform: [{ scale: ringScale }] }]} />
+          <Animated.View
+            style={[styles.ring, styles.ringOuter, { opacity: ringOpacity, transform: [{ scale: ringScale }] }]}
+          />
           <Animated.View style={[styles.ring, styles.ringInner, { opacity: ringOpacity }]} />
           <View style={styles.core} />
         </View>
-        <Text style={styles.eyebrow}>First 10k</Text>
-        <Text style={styles.welcome}>Welcome</Text>
+        <Text style={styles.eyebrow}>Welcome</Text>
         <Text style={styles.name}>{name}</Text>
-        <Text style={styles.lead}>
-          You’re in the center. The Founder is already on your orbit, and every + is a seat for someone you trust.
-        </Text>
-        <Pressable style={styles.primary} onPress={onTour}>
-          <Text style={styles.primaryTxt}>Show me how this works</Text>
+        <Text style={styles.lead}>Add five people you actually know. That’s the start.</Text>
+        <Pressable
+          style={({ pressed }) => [styles.primary, pressed && { opacity: 0.88 }]}
+          onPress={onSkip}
+          accessibilityRole="button"
+        >
+          <Text style={styles.primaryTxt}>Got it</Text>
         </Pressable>
-        <Pressable style={styles.ghost} onPress={onSkip}>
-          <Text style={styles.ghostTxt}>I’ll look around</Text>
+        <Pressable style={styles.ghost} onPress={onTour} hitSlop={10}>
+          <Text style={styles.ghostTxt}>Optional tips</Text>
         </Pressable>
       </Animated.View>
     </View>
@@ -126,49 +154,54 @@ export function TourOverlay({
   onBack: () => void;
   onClose: () => void;
 }) {
-  const item = STEPS[step];
-  const last = step === STEPS.length - 1;
+  const item = STEPS[step] || STEPS[0];
+  const last = step >= STEPS.length - 1;
   const fade = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     fade.setValue(0);
-    Animated.timing(fade, { toValue: 1, duration: 280, useNativeDriver: NATIVE }).start();
+    Animated.timing(fade, { toValue: 1, duration: 220, useNativeDriver: NATIVE }).start();
   }, [step, fade]);
 
   return (
     <View pointerEvents="box-none">
       <Animated.View style={[styles.tourCard, { opacity: fade }]}>
         <View style={styles.tourTop}>
+          <View style={styles.tabPill}>
+            <Text style={styles.tabPillTxt}>{item.kicker}</Text>
+          </View>
           <Text style={styles.stepCount}>
             {step + 1} / {STEPS.length}
           </Text>
-          <Pressable onPress={onClose} hitSlop={8}>
+          <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button">
             <Text style={styles.skip}>Skip</Text>
           </Pressable>
         </View>
-        <Text style={styles.kicker}>{item.kicker}</Text>
+
+        <StepVisual kind={item.visual} />
+
         <Text style={styles.tourTitle}>{item.title}</Text>
         <Text style={styles.tourBody}>{item.body}</Text>
-        {item.example ? (
-          <View style={styles.example}>
-            <Text style={styles.exampleTxt}>{item.example}</Text>
-          </View>
-        ) : null}
         <View style={styles.dots}>
           {STEPS.map((_, i) => (
             <View key={i} style={[styles.dot, i === step && styles.dotOn]} />
           ))}
         </View>
+
         <View style={styles.tourActions}>
           {step > 0 ? (
-            <Pressable style={styles.backBtn} onPress={onBack}>
+            <Pressable style={styles.backBtn} onPress={onBack} accessibilityRole="button">
               <Text style={styles.backTxt}>Back</Text>
             </Pressable>
           ) : (
-            <View />
+            <View style={styles.backSpacer} />
           )}
-          <Pressable style={styles.primary} onPress={last ? onClose : onNext}>
-            <Text style={styles.primaryTxt}>{last ? 'Enter your circle' : 'Next'}</Text>
+          <Pressable
+            style={({ pressed }) => [styles.primary, styles.nextBtn, pressed && { opacity: 0.88 }]}
+            onPress={last ? onClose : onNext}
+            accessibilityRole="button"
+          >
+            <Text style={styles.primaryTxt}>{last ? 'Done' : 'Next'}</Text>
           </Pressable>
         </View>
       </Animated.View>
@@ -177,77 +210,72 @@ export function TourOverlay({
 }
 
 const styles = StyleSheet.create({
-  scrim: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(2,2,8,0.72)',
-    alignItems: 'center',
-    justifyContent: 'center',
+  welcomeLayer: {
+    ...StyleSheet.absoluteFill,
+    justifyContent: 'flex-end',
     zIndex: 40,
-    padding: 24,
+    paddingHorizontal: 16,
+    paddingBottom: Platform.OS === 'web' ? 110 : 120,
   },
-  card: {
-    width: 440,
-    maxWidth: '100%',
-    backgroundColor: '#0C0C16',
-    borderRadius: 28,
+  welcomeDim: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(20,18,16,0.45)',
+  },
+  welcomeCard: {
+    width: '100%',
+    maxWidth: 420,
+    alignSelf: 'center',
+    backgroundColor: Colors.bgElevated,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.35)',
-    paddingHorizontal: 32,
-    paddingTop: 36,
-    paddingBottom: 28,
+    borderColor: 'rgba(196,165,116,0.4)',
+    paddingHorizontal: 24,
+    paddingTop: 28,
+    paddingBottom: 22,
     alignItems: 'center',
+    zIndex: 2,
   },
   orbitWrap: {
-    width: 92,
-    height: 92,
+    width: 72,
+    height: 72,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 18,
+    marginBottom: 14,
   },
   ring: {
     position: 'absolute',
-    borderWidth: 1,
+    borderWidth: 1.2,
     borderRadius: 999,
   },
   ringOuter: {
-    width: 88,
-    height: 88,
-    borderColor: 'rgba(34,211,238,0.7)',
+    width: 68,
+    height: 68,
+    borderColor: 'rgba(196,165,116,0.7)',
   },
   ringInner: {
-    width: 62,
-    height: 62,
-    borderColor: 'rgba(167,139,250,0.8)',
+    width: 48,
+    height: 48,
+    borderColor: 'rgba(245,236,220,0.4)',
   },
   core: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#67E8F9',
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: Colors.accent,
   },
   eyebrow: {
-    color: '#C4B5FD',
+    color: Colors.accent,
     fontSize: 11,
     fontWeight: '800',
     letterSpacing: 1.4,
     textTransform: 'uppercase',
   },
-  welcome: {
-    color: Colors.textMuted,
-    fontSize: 15,
-    marginTop: 14,
-    letterSpacing: 0.4,
-  },
   name: {
-    color: '#fff',
-    fontSize: 40,
-    fontWeight: '800',
-    letterSpacing: -1,
-    marginTop: 2,
+    color: Colors.text,
+    fontFamily: Fonts.serifBold,
+    fontSize: 32,
+    letterSpacing: -0.6,
+    marginTop: 4,
     textAlign: 'center',
   },
   lead: {
@@ -255,74 +283,137 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 22,
     textAlign: 'center',
-    marginTop: 12,
-    marginBottom: 22,
+    marginTop: 8,
+    marginBottom: 18,
+    maxWidth: 300,
   },
   primary: {
     backgroundColor: Colors.accentStrong,
     borderRadius: Radii.full,
     paddingHorizontal: 22,
     paddingVertical: 12,
-    minWidth: 180,
+    minWidth: 160,
     alignItems: 'center',
   },
-  primaryTxt: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  primaryTxt: { color: Colors.bg, fontWeight: '800', fontSize: 14 },
   ghost: { marginTop: 12, paddingVertical: 8 },
   ghostTxt: { color: Colors.textMuted, fontWeight: '600', fontSize: 13 },
-  tourScrim: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    justifyContent: 'flex-end',
-    alignItems: 'flex-end',
-    padding: 24,
-    zIndex: 40,
-    backgroundColor: 'rgba(2,2,8,0.28)',
-  },
   tourCard: {
-    width: 380,
-    maxWidth: '100%',
-    backgroundColor: '#0C0C16',
-    borderRadius: 22,
+    width: '100%',
+    maxWidth: 400,
+    backgroundColor: Colors.bgElevated,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.35)',
-    padding: 22,
+    borderColor: 'rgba(196,165,116,0.42)',
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    paddingBottom: 16,
   },
-  tourTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  stepCount: { color: Colors.textMuted, fontSize: 12, fontWeight: '700' },
-  skip: { color: Colors.textMuted, fontSize: 12, fontWeight: '700' },
-  kicker: {
-    color: '#67E8F9',
+  tourTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 8,
+  },
+  tabPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: Colors.accentSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(196,165,116,0.45)',
+  },
+  tabPillTxt: {
+    color: Colors.accent,
     fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 1.2,
+    letterSpacing: 0.6,
     textTransform: 'uppercase',
-    marginTop: 14,
   },
-  tourTitle: { color: '#fff', fontSize: 22, fontWeight: '800', marginTop: 6, letterSpacing: -0.4 },
-  tourBody: { color: Colors.textSecondary, fontSize: 14, lineHeight: 21, marginTop: 8 },
-  example: {
-    alignSelf: 'flex-start',
-    marginTop: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: 'rgba(34,211,238,0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(34,211,238,0.35)',
+  stepCount: { flex: 1, color: Colors.textMuted, fontSize: 12, fontWeight: '700' },
+  skip: { color: Colors.textMuted, fontSize: 13, fontWeight: '700' },
+  tourTitle: {
+    color: Colors.text,
+    fontFamily: Fonts.serifBold,
+    fontSize: 20,
+    marginTop: 10,
+    letterSpacing: -0.3,
   },
-  exampleTxt: { color: '#67E8F9', fontWeight: '700', fontSize: 12 },
-  dots: { flexDirection: 'row', gap: 6, marginTop: 16 },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.18)' },
-  dotOn: { backgroundColor: '#C4B5FD', width: 16 },
+  tourBody: {
+    color: Colors.textSecondary,
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 6,
+  },
+  dots: { flexDirection: 'row', gap: 5, marginTop: 14 },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(245,236,220,0.18)' },
+  dotOn: { backgroundColor: Colors.accent, width: 14 },
   tourActions: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 18,
+    gap: 10,
+    marginTop: 14,
   },
-  backBtn: { paddingVertical: 10, paddingHorizontal: 8 },
+  backBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    borderColor: Colors.borderStrong,
+    alignItems: 'center',
+  },
+  backSpacer: { flex: 1 },
   backTxt: { color: Colors.textSecondary, fontWeight: '700', fontSize: 14 },
+  nextBtn: { flex: 1.4, minWidth: 0, borderRadius: Radii.md },
+  viz: {
+    width: 56,
+    height: 56,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 6,
+    alignSelf: 'flex-start',
+  },
+  vizRing: {
+    position: 'absolute',
+    borderWidth: 1.2,
+    borderRadius: 999,
+    borderColor: 'rgba(196,165,116,0.55)',
+  },
+  vizCore: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: Colors.accent,
+  },
+  vizRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 8,
+    alignSelf: 'flex-start',
+  },
+  vizSearch: {
+    marginTop: 8,
+    alignSelf: 'stretch',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.borderStrong,
+    backgroundColor: Colors.bgCard,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  vizSearchTxt: { color: Colors.textMuted, fontSize: 13, fontWeight: '600' },
+  vizDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: Colors.accent,
+  },
+  vizDotMid: { backgroundColor: Colors.textSecondary },
+  vizLine: {
+    width: 18,
+    height: 2,
+    backgroundColor: 'rgba(196,165,116,0.45)',
+    borderRadius: 1,
+  },
 });

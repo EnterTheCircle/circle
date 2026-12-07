@@ -1,7 +1,21 @@
-import { newId } from './auth.js';
+import { hashPassword, newId } from './auth.js';
 import { query } from './db.js';
 
 const COLORS = ['#A78BFA', '#67E8F9', '#34D399', '#F9A8D4', '#FDBA74', '#93C5FD', '#C4B5FD', '#FDE68A'];
+
+/** Real founder account — seeded in Postgres, linked into every member’s Circle. */
+export const SURYA = {
+  username: 'suryakanna',
+  name: 'Surya Khanna',
+  firstName: 'Surya',
+  lastName: 'Khanna',
+  phone: '+19297861716',
+  phoneDigits: '9297861716',
+  email: 'surya@circle.local',
+  profession: 'Builder of Circle',
+  location: 'New York',
+  bio: 'Built Circle so people you already know become reachable again.',
+};
 
 function colorFor(id) {
   let h = 0;
@@ -58,14 +72,90 @@ export function rowToPerson(row, degree = 1, via, viaId) {
     contactChannel: row.channel || 'email',
     contactHandle: row.credential || '',
     username: row.username,
+    layer: 'circle',
   };
 }
 
-export async function findFounder() {
+/** Find Surya’s real user row (by username, legacy founder, or phone). */
+export async function findSurya() {
   const { rows } = await query(
-    `SELECT id FROM users WHERE LOWER(username) = 'founder' LIMIT 1`
+    `SELECT * FROM users
+     WHERE LOWER(username) IN ('suryakanna', 'suryakhanna', 'founder')
+        OR phone IN ($1, $2)
+     ORDER BY
+       CASE LOWER(username)
+         WHEN 'suryakanna' THEN 0
+         WHEN 'suryakhanna' THEN 1
+         WHEN 'founder' THEN 2
+         ELSE 3
+       END
+     LIMIT 1`,
+    [SURYA.phone, SURYA.phoneDigits]
   );
   return rows[0] || null;
+}
+
+/** @deprecated use findSurya */
+export async function findFounder() {
+  return findSurya();
+}
+
+/**
+ * Ensure the Surya account exists in Postgres so every member can link to him.
+ * Idempotent — updates display fields if a legacy founder row is found.
+ */
+export async function ensureSuryaUser() {
+  let row = await findSurya();
+  if (row) {
+    await query(
+      `UPDATE users
+       SET username = $2,
+           name = $3,
+           first_name = $4,
+           last_name = $5,
+           phone = COALESCE(NULLIF(phone, ''), $6)
+       WHERE id = $1`,
+      [row.id, SURYA.username, SURYA.name, SURYA.firstName, SURYA.lastName, SURYA.phone]
+    );
+    await query(
+      `INSERT INTO profiles (user_id, name, location, profession, bio, interests, photo, first10k)
+       VALUES ($1,$2,$3,$4,$5,'[]'::jsonb,'',TRUE)
+       ON CONFLICT (user_id) DO UPDATE SET
+         name = EXCLUDED.name,
+         location = EXCLUDED.location,
+         profession = EXCLUDED.profession,
+         bio = EXCLUDED.bio`,
+      [row.id, SURYA.name, SURYA.location, SURYA.profession, SURYA.bio]
+    );
+    const refreshed = await query(`SELECT * FROM users WHERE id = $1`, [row.id]);
+    return refreshed.rows[0] || row;
+  }
+
+  const id = newId('u');
+  const passwordHash = hashPassword(`surya-${id}`, id);
+  await query(
+    `INSERT INTO users
+      (id, email, username, name, first_name, last_name, phone, channel, credential, password_hash)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,'email',$8,$9)`,
+    [
+      id,
+      SURYA.email,
+      SURYA.username,
+      SURYA.name,
+      SURYA.firstName,
+      SURYA.lastName,
+      SURYA.phone,
+      SURYA.email,
+      passwordHash,
+    ]
+  );
+  await query(
+    `INSERT INTO profiles (user_id, name, location, profession, bio, interests, photo, first10k)
+     VALUES ($1,$2,$3,$4,$5,'[]'::jsonb,'',TRUE)`,
+    [id, SURYA.name, SURYA.location, SURYA.profession, SURYA.bio]
+  );
+  const created = await query(`SELECT * FROM users WHERE id = $1`, [id]);
+  return created.rows[0] || null;
 }
 
 export async function linkUsers(a, b) {
@@ -84,9 +174,17 @@ export async function linkUsers(a, b) {
   );
 }
 
-/** Founder auto-link retired — no-op kept for boot compatibility. */
+/** Link every member ↔ Surya so he is in every Circle (and they appear in his). */
 export async function backfillFounderConnections() {
-  return { linked: 0 };
+  const surya = await ensureSuryaUser();
+  if (!surya) return { linked: 0 };
+  const { rows } = await query(`SELECT id FROM users WHERE id <> $1`, [surya.id]);
+  let linked = 0;
+  for (const r of rows) {
+    await linkUsers(r.id, surya.id);
+    linked += 1;
+  }
+  return { linked, suryaId: surya.id };
 }
 
 export async function networkForUser(userId, username) {
@@ -101,15 +199,15 @@ export async function networkForUser(userId, username) {
      JOIN users u ON u.id = c.person_id
      LEFT JOIN profiles p ON p.user_id = u.id
      WHERE c.user_id = $1
-       AND LOWER(u.username) <> 'founder'
-     ORDER BY u.created_at ASC`,
+     ORDER BY
+       CASE WHEN LOWER(u.username) = 'suryakanna' THEN 0 ELSE 1 END,
+       u.created_at ASC`,
     [userId]
   );
 
   const firstPeople = first.rows.map((r) => rowToPerson(r, 1, undefined));
 
-  // Second degree: friends-of-friends through your directs (no founder hub).
-  // Keep every mutual bridge — do not DISTINCT-collapse multiple vias into one row.
+  // Friends-of-friends through your directs (including through Surya).
   const second = await query(
     `SELECT u.id, u.username, u.name, u.first_name, u.last_name, u.channel, u.credential,
             COALESCE(p.location, '') AS location,
@@ -127,8 +225,6 @@ export async function networkForUser(userId, username) {
      LEFT JOIN profiles p ON p.user_id = u.id
      WHERE c1.user_id = $1
        AND u.id <> $1
-       AND LOWER(u.username) <> 'founder'
-       AND LOWER(via.username) <> 'founder'
        AND NOT EXISTS (
          SELECT 1 FROM connections mine
          WHERE mine.user_id = $1 AND mine.person_id = u.id
@@ -153,7 +249,6 @@ export async function networkForUser(userId, username) {
       continue;
     }
     existing.bridges = [...bridges, { id: viaId || '', name: viaName || 'Mutual' }];
-    // Keep primary via as the first bridge for orbit clustering.
     if (!existing.viaId && viaId) {
       existing.viaId = viaId;
       existing.via = viaName;

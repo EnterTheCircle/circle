@@ -116,6 +116,8 @@ type ProfileState = {
   company: string;
   /** LinkedIn vanity username (part after linkedin.com/in/). */
   linkedinHandle: string;
+  /** Optional pronouns — free text, e.g. she/her. */
+  pronouns: string;
   bio: string;
   interests: string[];
   /** Spoken languages — collected in post-enter setup. */
@@ -141,6 +143,8 @@ type AppContextValue = {
   completeLayersIntro: () => Promise<void>;
   /** Web marketing path: signup + skip how-to in one step */
   enterFromLanding: (account: AccountState) => Promise<void>;
+  /** Returning sign-in — skip make-this-you and layers explainer. */
+  enterReturningUser: (account: AccountState) => Promise<void>;
   /** Clear session / onboarding (web sign out) */
   signOut: () => Promise<void>;
   /** Public sample circle and tour, before an account exists. */
@@ -247,6 +251,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     profession: ME.profession,
     company: '',
     linkedinHandle: '',
+    pronouns: '',
     bio: '',
     interests: ME.interests,
     languages: [],
@@ -416,9 +421,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         const profileRaw = await AsyncStorage.getItem(PROFILE_KEY);
         const session = await getSession();
-        const founderSession = session?.username?.toLowerCase() === 'founder';
+        const founderSession =
+          session?.username?.toLowerCase() === 'founder' ||
+          session?.username?.toLowerCase() === 'suryakanna' ||
+          session?.username?.toLowerCase() === 'suryakhanna';
         if (founderSession && !onboarding?.demo) {
-          // Founder UI retired — treat as a normal member session.
+          // Founder signs in as a normal member for Circle UX; stats stay founder-gated server-side.
           setIsAppFounder(false);
           setCircleMode('member');
         }
@@ -437,6 +445,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             profession: parsed.profession || '',
             company: parsed.company || '',
             linkedinHandle: parsed.linkedinHandle || '',
+            pronouns: parsed.pronouns || '',
             bio,
             interests: Array.isArray(parsed.interests) ? parsed.interests : [],
             languages: Array.isArray(parsed.languages) ? parsed.languages : [],
@@ -456,6 +465,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             profession: '',
             company: '',
             linkedinHandle: '',
+            pronouns: '',
             bio: '',
             interests: [],
             languages: [],
@@ -561,6 +571,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setHasSignedUp(true);
       setHasCompletedHowTo(true);
       setHasCompletedProfileSetup(false);
+      setHasSeenLayersIntro(false);
       setDemoMode(false);
       setCircleMode('member');
       setNotifications([]);
@@ -569,11 +580,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         hasSignedUp: true,
         hasCompletedHowTo: true,
         hasCompletedProfileSetup: false,
+        hasSeenLayersIntro: false,
         account: nextAccount,
         demo: false,
       });
       setBadgeCelebrate(true);
       void AsyncStorage.setItem('circle.badge.celebrate', '1');
+      void refreshNetwork();
+    },
+    [persistOnboarding, refreshNetwork]
+  );
+
+  /** Existing account sign-in — go straight to the orbit. */
+  const enterReturningUser = useCallback(
+    async (nextAccount: AccountState) => {
+      setAccount(nextAccount);
+      setHasSignedUp(true);
+      setHasCompletedHowTo(true);
+      setHasCompletedProfileSetup(true);
+      setHasSeenLayersIntro(true);
+      setDemoMode(false);
+      setCircleMode('member');
+      await persistOnboarding({
+        hasSignedUp: true,
+        hasCompletedHowTo: true,
+        hasCompletedProfileSetup: true,
+        hasSeenLayersIntro: true,
+        account: nextAccount,
+        demo: false,
+      });
       void refreshNetwork();
     },
     [persistOnboarding, refreshNetwork]
@@ -803,7 +838,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const bridgeId = chosen?.id || person.viaId || undefined;
       const bridge = bridgeId ? getPerson(bridgeId) : undefined;
       if (isKnownLayer(person) || isKnownLayer(bridge)) {
-        showToast('Make it mutual first — Known people can’t bridge intros');
+        showToast('Add them to Circle first — Known people can’t bridge intros');
         return false;
       }
       if (isIntroRateLimited()) {
@@ -853,7 +888,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const askHerToIntroduce = useCallback(
     async (bridge: Person, target: Person) => {
       if (isKnownLayer(bridge)) {
-        showToast('Make it mutual first — Known people can’t bridge intros');
+        showToast('Add them to Circle first — Known people can’t bridge intros');
         return;
       }
       const draft: IntroRequest = {
@@ -1029,7 +1064,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       // Do NOT create a Circle edge here — proof (link/QR/tap/phrase) is required.
-      showToast(`Make it mutual — ${person.firstName} stays Known until you both confirm`);
+      showToast(`Add ${person.firstName} to Circle — both of you need to confirm`);
     },
     [knownPeople, showToast]
   );
@@ -1293,6 +1328,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       completeProfileSetup,
       completeLayersIntro,
       enterFromLanding,
+      enterReturningUser,
       signOut,
       demoMode,
       enterDemo,
@@ -1366,6 +1402,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       completeProfileSetup,
       completeLayersIntro,
       enterFromLanding,
+      enterReturningUser,
       signOut,
       demoMode,
       enterDemo,

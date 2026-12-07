@@ -1200,15 +1200,16 @@ export function privacyPublicLine(p: Person): string {
 
 export function getPerson(id: string): Person | undefined {
   if (id === 'me') return enrichPerson(ME);
-  // Never surface the retired founder seed in live UI.
-  if (id === 'founder' || id === FOUNDER.id) {
-    if (circleMode === 'demo') return enrichPerson(FOUNDER);
-    return undefined;
-  }
+  // Prefer live API network (includes real Surya after server link).
   const live = livePeopleFlat().find((x) => x.id === id);
   if (live) return enrichPerson(live);
   const knownHit = knownNetwork.find((x) => x.id === id);
   if (knownHit) return enrichPerson(knownHit);
+  // Retired mock founder seed — only in demo mode.
+  if (id === 'founder' || id === FOUNDER.id) {
+    if (circleMode === 'demo') return enrichPerson(FOUNDER);
+    return undefined;
+  }
   if (circleMode === 'demo') {
     const p =
       PEOPLE.find((x) => x.id === id) ||

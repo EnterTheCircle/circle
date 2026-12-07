@@ -14,6 +14,8 @@ import {
 } from './auth.js';
 import {
   backfillFounderConnections,
+  ensureSuryaUser,
+  linkUsers,
   networkForUser,
   rowToPerson,
 } from './people.js';
@@ -55,13 +57,18 @@ app.get('/health', (_req, res) => {
   res.json({ ok: true, service: 'circle-api' });
 });
 
+function isFounderUsername(username) {
+  const u = String(username || '').toLowerCase();
+  return u === 'suryakanna' || u === 'suryakhanna' || u === 'founder';
+}
+
 async function requireFounder(req, res) {
   const user = await userFromAuth(req);
   if (!user) {
     res.status(401).json({ ok: false, error: 'Unauthorized' });
     return null;
   }
-  if (String(user.username || '').toLowerCase() !== 'founder') {
+  if (!isFounderUsername(user.username)) {
     res.status(403).json({ ok: false, error: 'Founder only.' });
     return null;
   }
@@ -116,7 +123,9 @@ app.get('/founder/stats', async (req, res) => {
         query(
           `SELECT COUNT(DISTINCT visitor_id)::int AS n FROM analytics_events WHERE type = 'visit' AND visitor_id <> ''`
         ),
-        query(`SELECT COUNT(*)::int AS n FROM users WHERE LOWER(username) <> 'founder'`),
+        query(
+          `SELECT COUNT(*)::int AS n FROM users WHERE LOWER(username) NOT IN ('founder','suryakanna','suryakhanna')`
+        ),
         query(`SELECT COUNT(*)::int AS n FROM analytics_events WHERE type = 'connect'`),
         query(`SELECT COUNT(*)::int AS n FROM analytics_events WHERE type = 'connect_ask'`),
         query(
@@ -131,7 +140,8 @@ app.get('/founder/stats', async (req, res) => {
              UNION ALL
              SELECT date_trunc('day', created_at), 'signup'
              FROM users
-             WHERE LOWER(username) <> 'founder' AND created_at > NOW() - INTERVAL '14 days'
+             WHERE LOWER(username) NOT IN ('founder','suryakanna','suryakhanna')
+               AND created_at > NOW() - INTERVAL '14 days'
            ) t
            GROUP BY day
            ORDER BY day ASC`
@@ -148,7 +158,7 @@ app.get('/founder/stats', async (req, res) => {
           `SELECT u.name, u.username, u.created_at, COALESCE(p.location, '') AS location
            FROM users u
            LEFT JOIN profiles p ON p.user_id = u.id
-           WHERE LOWER(u.username) <> 'founder'
+           WHERE LOWER(u.username) NOT IN ('founder','suryakanna','suryakhanna')
            ORDER BY u.created_at DESC
            LIMIT 20`
         ),
@@ -164,7 +174,7 @@ app.get('/founder/stats', async (req, res) => {
     const today = await query(
       `SELECT
          (SELECT COUNT(*)::int FROM analytics_events WHERE type = 'visit' AND created_at::date = CURRENT_DATE) AS visits,
-         (SELECT COUNT(*)::int FROM users WHERE LOWER(username) <> 'founder' AND created_at::date = CURRENT_DATE) AS signups,
+         (SELECT COUNT(*)::int FROM users WHERE LOWER(username) NOT IN ('founder','suryakanna','suryakhanna') AND created_at::date = CURRENT_DATE) AS signups,
          (SELECT COUNT(*)::int FROM analytics_events WHERE type = 'connect' AND created_at::date = CURRENT_DATE) AS connects`
     );
 
@@ -237,7 +247,7 @@ app.post('/auth/signup', async (req, res) => {
 
     // Phone is the account key. Same phone + correct password → session (no password overwrite).
     // Never take over an account from signup alone — that was an open takeover.
-    if (/^(founder|admin|circle|support)$/i.test(username)) {
+    if (/^(founder|admin|circle|support|suryakanna|suryakhanna)$/i.test(username)) {
       username = `m${phoneD}`.slice(-12);
       if (username.length < 3) username = `u${Date.now().toString(36)}`.slice(0, 20);
     }
@@ -327,6 +337,14 @@ app.post('/auth/signup', async (req, res) => {
         `local:${(Buffer.from(name).reduce((a, b) => a + b, 0) % 8) + 1}`,
       ]
     );
+
+    // Every new account gets Surya in Circle via the real connections table.
+    try {
+      const surya = await ensureSuryaUser();
+      if (surya?.id) await linkUsers(id, surya.id);
+    } catch (linkErr) {
+      console.error('surya link on signup failed', linkErr);
+    }
 
     const token = await createSession(id);
     const user = publicUser({
@@ -464,7 +482,7 @@ app.get('/people/:id/circle', async (req, res) => {
       `SELECT 1 FROM connections WHERE user_id = $1 AND person_id = $2 LIMIT 1`,
       [user.id, personId]
     );
-    if (!link.rows.length && String(user.username).toLowerCase() !== 'founder') {
+    if (!link.rows.length && !isFounderUsername(user.username)) {
       return res.status(403).json({ ok: false, error: 'Only available for people in your circle.' });
     }
 
@@ -719,14 +737,15 @@ app.put('/me/profile', async (req, res) => {
   const profession = String(req.body.profession ?? '');
   const company = String(req.body.company ?? '');
   const linkedinHandle = String(req.body.linkedinHandle ?? req.body.linkedin_handle ?? '');
+  const pronouns = String(req.body.pronouns ?? '');
   const bio = String(req.body.bio ?? '');
   const photo = String(req.body.photo ?? '');
   const interests = Array.isArray(req.body.interests) ? req.body.interests : [];
   await query(
     `UPDATE profiles
-     SET name = $2, location = $3, profession = $4, company = $5, linkedin_handle = $6, bio = $7, photo = $8, interests = $9, updated_at = NOW()
+     SET name = $2, location = $3, profession = $4, company = $5, linkedin_handle = $6, pronouns = $7, bio = $8, photo = $9, interests = $10, updated_at = NOW()
      WHERE user_id = $1`,
-    [user.id, name, location, profession, company, linkedinHandle, bio, photo, JSON.stringify(interests)]
+    [user.id, name, location, profession, company, linkedinHandle, pronouns, bio, photo, JSON.stringify(interests)]
   );
   const { rows } = await query(`SELECT * FROM profiles WHERE user_id = $1`, [user.id]);
   res.json({ ok: true, profile: rows[0] });
@@ -1020,10 +1039,13 @@ async function boot() {
   }
   await migrate();
   try {
+    const surya = await ensureSuryaUser();
     const result = await backfillFounderConnections();
-    console.log(`founder links backfilled: ${result.linked}`);
+    console.log(
+      `surya ready (${surya?.username || 'missing'}); circle links backfilled: ${result.linked}`
+    );
   } catch (err) {
-    console.error('backfill failed', err);
+    console.error('surya ensure/backfill failed', err);
   }
   app.listen(PORT, () => {
     console.log(`circle-api listening on ${PORT}`);

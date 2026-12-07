@@ -78,7 +78,7 @@ async function ensureFounderUser(users: CircleUser[]): Promise<CircleUser[]> {
       id,
       email: 'surya@circle.local',
       name: FOUNDER.name,
-      username: `surya${phone.slice(-4)}`,
+      username: 'suryakanna',
       firstName: FOUNDER.firstName,
       lastName: FOUNDER.lastName,
       phone,

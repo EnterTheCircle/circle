@@ -129,6 +129,7 @@ export async function migrate() {
 
     ALTER TABLE profiles ADD COLUMN IF NOT EXISTS company TEXT NOT NULL DEFAULT '';
     ALTER TABLE profiles ADD COLUMN IF NOT EXISTS linkedin_handle TEXT NOT NULL DEFAULT '';
+    ALTER TABLE profiles ADD COLUMN IF NOT EXISTS pronouns TEXT NOT NULL DEFAULT '';
 
     CREATE TABLE IF NOT EXISTS phone_otps (
       phone TEXT PRIMARY KEY,

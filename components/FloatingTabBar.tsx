@@ -4,6 +4,7 @@ import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePathname, useRouter } from 'expo-router';
+import { TOUR_STEPS } from '@/components/web/CircleGuide';
 import { Colors, Radii } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 
@@ -43,7 +44,10 @@ export function FloatingTabBar(_props?: unknown) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const pathname = usePathname();
-  const { pendingIntroCount } = useApp();
+  const { pendingIntroCount, tourMode, tourStep } = useApp();
+  const tourStepDef = tourMode === 'tour' ? TOUR_STEPS[tourStep] : null;
+  const tourTab = tourStepDef?.tab ?? null;
+  const tourHighlightPlus = false;
 
   const left = TABS.slice(0, 2);
   const right = TABS.slice(2);
@@ -55,23 +59,27 @@ export function FloatingTabBar(_props?: unknown) {
     return pathname.includes(tab.name);
   };
 
+  const tabKey = (tab: (typeof TABS)[number]) =>
+    tab.name === 'index' ? 'circle' : tab.name === 'introductions' ? 'introductions' : tab.name;
+
   const renderItem = (tab: (typeof TABS)[number]) => {
     const focused = isActive(tab);
+    const tourHit = tourTab === tabKey(tab);
     const showBadge = tab.name === 'introductions' && pendingIntroCount > 0;
     return (
       <Pressable
         key={tab.name}
         onPress={() => {
-          if (tab.name === 'index') router.push('/');
+          if (tab.name === 'index') router.push('/(tabs)');
           else router.push(tab.href as any);
         }}
-        style={styles.item}
+        style={[styles.item, tourHit && styles.itemTour]}
       >
         <View>
           <Ionicons
-            name={focused ? tab.iconActive : tab.icon}
+            name={focused || tourHit ? tab.iconActive : tab.icon}
             size={22}
-            color={focused ? Colors.accent : Colors.textMuted}
+            color={focused || tourHit ? Colors.accent : Colors.textMuted}
           />
           {showBadge ? (
             <View style={styles.badge}>
@@ -81,18 +89,24 @@ export function FloatingTabBar(_props?: unknown) {
             </View>
           ) : null}
         </View>
-        <Text style={[styles.label, focused && { color: Colors.accent }]}>{tab.label}</Text>
+        <Text style={[styles.label, (focused || tourHit) && { color: Colors.accent }]}>
+          {tab.label}
+        </Text>
       </Pressable>
     );
   };
 
   return (
     <View style={[styles.wrap, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-      <Pressable style={styles.plus} onPress={() => router.push('/connect')}>
-        <Ionicons name="add" size={28} color="#fff" />
+      <Pressable
+        style={[styles.plus, tourHighlightPlus && styles.plusTour]}
+        onPress={() => router.push('/connect')}
+        accessibilityLabel="Add someone"
+      >
+        <Ionicons name="person-add" size={22} color={Colors.bg} />
       </Pressable>
       <View style={styles.bar}>
-        <BlurView intensity={40} tint="dark" style={StyleSheet.absoluteFill} />
+        <BlurView intensity={28} tint="dark" style={[StyleSheet.absoluteFill, styles.barBlur]} />
         {left.map(renderItem)}
         <View style={styles.spacer} />
         {right.map(renderItem)}
@@ -116,17 +130,24 @@ const styles = StyleSheet.create({
     width: '100%',
     borderRadius: Radii.xl,
     borderWidth: 1,
-    borderColor: Colors.borderStrong,
-    backgroundColor: '#0B1220',
+    borderColor: 'rgba(196,165,116,0.38)',
+    backgroundColor: Colors.bgElevated,
     overflow: 'hidden',
     paddingVertical: 10,
     paddingHorizontal: 6,
     zIndex: 20,
   },
+  barBlur: {
+    backgroundColor: 'rgba(28,25,22,0.72)',
+  },
   item: {
     flex: 1,
     alignItems: 'center',
     gap: 3,
+  },
+  itemTour: {
+    borderRadius: 12,
+    backgroundColor: 'rgba(196,165,116,0.14)',
   },
   spacer: { width: 64 },
   label: {
@@ -142,14 +163,14 @@ const styles = StyleSheet.create({
     minWidth: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: '#EF4444',
+    backgroundColor: Colors.danger,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 5,
     borderWidth: 2,
-    borderColor: Colors.bg,
+    borderColor: Colors.bgElevated,
   },
-  badgeText: { color: '#fff', fontSize: 12, fontWeight: '800', lineHeight: 14 },
+  badgeText: { color: Colors.text, fontSize: 12, fontWeight: '800', lineHeight: 14 },
   plus: {
     width: 56,
     height: 56,
@@ -166,5 +187,10 @@ const styles = StyleSheet.create({
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 6 },
     elevation: 10,
+  },
+  plusTour: {
+    borderColor: Colors.accent,
+    shadowOpacity: 0.85,
+    transform: [{ scale: 1.06 }],
   },
 });
