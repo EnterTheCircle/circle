@@ -296,8 +296,11 @@ export default function LandingPage() {
               ...(str(pr.bio) ? { bio: str(pr.bio) } : {}),
               ...(list(pr.interests) ? { interests: list(pr.interests) } : {}),
               ...(list(pr.languages) ? { languages: list(pr.languages) } : {}),
-              ...(str(pr.linkedinHandle) ? { linkedinHandle: str(pr.linkedinHandle) } : {}),
+              ...(str(pr.linkedinHandle) || str(pr.linkedin_handle)
+                ? { linkedinHandle: str(pr.linkedinHandle) || str(pr.linkedin_handle)! }
+                : {}),
             });
+            // Privacy hydrates via AppContext boot from /me; returning path still updates profile photo.
           }
         }
       } catch {

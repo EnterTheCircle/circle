@@ -31,6 +31,47 @@ function initials(name) {
   );
 }
 
+function parsePrivacy(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Apply a member's privacy preferences for the viewer.
+ * Direct (degree 1): profession/interests toggles.
+ * In-reach (degree 2): FoF discovery, ghost mode, profession/interests.
+ * Returns null when FoF discovery is off (caller should drop the person).
+ */
+export function applyPrivacyToPerson(person, privacy, degree) {
+  const priv = privacy || {};
+  if (degree === 2 && priv.allowFoFDiscovery === false) return null;
+
+  const next = { ...person };
+  if (priv.showProfession === false) next.showProfession = false;
+  if (priv.showInterests === false) next.interests = [];
+  if (priv.showLocation === false) next.showLocation = false;
+
+  if (degree === 2 && priv.ghostToSecond === true) {
+    next.ghostToSecond = true;
+    next.confidential = true;
+    next.name = next.profession || 'Confidential';
+    next.firstName = 'Confidential';
+    next.photo = '';
+    next.initials = '?';
+    next.bio = '';
+    next.interests = [];
+  }
+
+  next.allowIntroRequests = priv.allowIntroRequests !== false;
+  next.shareProfessionalConnections = !!priv.shareProfessionalConnections;
+  return next;
+}
+
 export function rowToPerson(row, degree = 1, via, viaId) {
   const name = row.name || 'Member';
   const interests = Array.isArray(row.interests)
@@ -46,7 +87,7 @@ export function rowToPerson(row, degree = 1, via, viaId) {
       : [];
   const bridgeId = viaId || row.via_id || undefined;
   const bridgeName = via || row.via_name || undefined;
-  return {
+  const base = {
     id: row.id,
     name,
     firstName: row.first_name || name.split(/\s+/)[0] || 'Member',
@@ -70,6 +111,7 @@ export function rowToPerson(row, degree = 1, via, viaId) {
     username: row.username,
     layer: 'circle',
   };
+  return applyPrivacyToPerson(base, parsePrivacy(row.privacy), degree);
 }
 
 /**
@@ -148,7 +190,8 @@ export async function networkForUser(userId, username) {
             COALESCE(p.profession, 'Member') AS profession,
             COALESCE(p.bio, '') AS bio,
             COALESCE(p.photo, '') AS photo,
-            COALESCE(p.interests, '[]'::jsonb) AS interests
+            COALESCE(p.interests, '[]'::jsonb) AS interests,
+            COALESCE(p.privacy, '{}'::jsonb) AS privacy
      FROM connections c
      JOIN users u ON u.id = c.person_id
      LEFT JOIN profiles p ON p.user_id = u.id
@@ -163,7 +206,9 @@ export async function networkForUser(userId, username) {
     [userId]
   );
 
-  const firstPeople = first.rows.map((r) => rowToPerson(r, 1, undefined));
+  const firstPeople = first.rows
+    .map((r) => rowToPerson(r, 1, undefined))
+    .filter(Boolean);
 
   // Friends-of-friends through your directs (including through Surya).
   const second = await query(
@@ -173,6 +218,7 @@ export async function networkForUser(userId, username) {
             COALESCE(p.bio, '') AS bio,
             COALESCE(p.photo, '') AS photo,
             COALESCE(p.interests, '[]'::jsonb) AS interests,
+            COALESCE(p.privacy, '{}'::jsonb) AS privacy,
             via.id AS via_id,
             via.name AS via_name,
             via.first_name AS via_first_name
@@ -196,9 +242,11 @@ export async function networkForUser(userId, username) {
   for (const r of second.rows) {
     const viaId = r.via_id || undefined;
     const viaName = r.via_name || undefined;
+    const person = rowToPerson(r, 2, viaName, viaId);
+    if (!person) continue;
     const existing = secondById.get(r.id);
     if (!existing) {
-      secondById.set(r.id, rowToPerson(r, 2, viaName, viaId));
+      secondById.set(r.id, person);
       continue;
     }
     if (!viaId && !viaName) continue;

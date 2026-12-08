@@ -45,6 +45,7 @@ export type PreviewFiveContactsResult =
 
 const ONBOARDING_KEY = 'mycircle.onboarding.v1';
 const PROFILE_KEY = 'mycircle.profile.v1';
+const PRIVACY_KEY = 'mycircle.privacy.v1';
 
 /** Old demo copy that used to ship as Maya's bio — scrub from storage forever. */
 const SAMPLE_BIO_MARKERS = [
@@ -108,6 +109,27 @@ export type PrivacySettings = {
   /** Appear as “Confidential” to friends-of-friends */
   ghostToSecond: boolean;
 };
+
+const DEFAULT_PRIVACY: PrivacySettings = {
+  showProfession: true,
+  showInterests: true,
+  allowFoFDiscovery: true,
+  allowIntroRequests: true,
+  shareProfessionalConnections: false,
+  ghostToSecond: false,
+};
+
+function normalizePrivacy(raw: unknown): PrivacySettings {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    showProfession: src.showProfession !== false,
+    showInterests: src.showInterests !== false,
+    allowFoFDiscovery: src.allowFoFDiscovery !== false,
+    allowIntroRequests: src.allowIntroRequests !== false,
+    shareProfessionalConnections: !!src.shareProfessionalConnections,
+    ghostToSecond: !!src.ghostToSecond,
+  };
+}
 
 type ProfileState = {
   name: string;
@@ -190,6 +212,9 @@ type AppContextValue = {
   toggleNotificationSetting: (key: keyof NotificationSettings) => void;
   privacy: PrivacySettings;
   togglePrivacy: (key: keyof PrivacySettings) => void;
+  /** True while a privacy change is syncing to the server */
+  privacySaving: boolean;
+  privacyError: string | null;
   recentConnections: string[];
   addConnection: (
     personId: string,
@@ -270,14 +295,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     localDiscoveries: true,
     verification: true,
   });
-  const [privacy, setPrivacy] = useState<PrivacySettings>({
-    showProfession: true,
-    showInterests: true,
-    allowFoFDiscovery: true,
-    allowIntroRequests: true,
-    shareProfessionalConnections: true,
-    ghostToSecond: false,
-  });
+  const [privacy, setPrivacy] = useState<PrivacySettings>(DEFAULT_PRIVACY);
+  const [privacySaving, setPrivacySaving] = useState(false);
+  const [privacyError, setPrivacyError] = useState<string | null>(null);
   const [recentConnections, setRecentConnections] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [connectAsks, setConnectAsks] = useState<ConnectAsk[]>([]);
@@ -477,6 +497,55 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           };
           setProfile(next);
           await AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(next));
+        }
+
+        const privacyRaw = await AsyncStorage.getItem(PRIVACY_KEY);
+        if (privacyRaw && !cancelled) {
+          try {
+            setPrivacy(normalizePrivacy(JSON.parse(privacyRaw)));
+          } catch {
+            /* keep defaults */
+          }
+        }
+
+        // Hydrate profile + privacy from live API when signed in.
+        if (apiEnabled && !onboarding?.demo) {
+          try {
+            const token = await getApiToken();
+            if (token) {
+              const me = await api.me(token);
+              if (me.ok && me.profile && !cancelled) {
+                const pr = me.profile as Record<string, unknown>;
+                const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+                const list = (v: unknown) =>
+                  Array.isArray(v) && v.length ? (v as string[]) : undefined;
+                setProfile((prev) => {
+                  const next: ProfileState = {
+                    ...prev,
+                    name: str(pr.name) || prev.name,
+                    location: str(pr.location) ?? prev.location,
+                    profession: str(pr.profession) ?? prev.profession,
+                    company: str(pr.company) ?? prev.company,
+                    pronouns: str(pr.pronouns) ?? prev.pronouns,
+                    bio: str(pr.bio) ? scrubProfileBio(str(pr.bio)!) : prev.bio,
+                    interests: list(pr.interests) || prev.interests,
+                    photo: hasRealPhoto(str(pr.photo)) ? str(pr.photo)! : prev.photo,
+                    linkedinHandle:
+                      str(pr.linkedin_handle) || str(pr.linkedinHandle) || prev.linkedinHandle,
+                  };
+                  void AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(next));
+                  return next;
+                });
+                if (pr.privacy) {
+                  const nextPriv = normalizePrivacy(pr.privacy);
+                  setPrivacy(nextPriv);
+                  void AsyncStorage.setItem(PRIVACY_KEY, JSON.stringify(nextPriv));
+                }
+              }
+            }
+          } catch {
+            /* hydrate is best-effort */
+          }
         }
       } catch {
         /* ignore corrupt storage */
@@ -1022,7 +1091,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const togglePrivacy = useCallback((key: keyof PrivacySettings) => {
-    setPrivacy((prev) => ({ ...prev, [key]: !prev[key] }));
+    setPrivacy((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      void AsyncStorage.setItem(PRIVACY_KEY, JSON.stringify(next));
+      if (apiEnabled && !demoModeRef.current) {
+        setPrivacySaving(true);
+        setPrivacyError(null);
+        void (async () => {
+          try {
+            const token = await getApiToken();
+            if (!token) {
+              setPrivacyError('Sign in again to sync privacy.');
+              return;
+            }
+            const res = await api.updatePrivacy(token, { [key]: next[key] });
+            if (!res.ok) {
+              setPrivacyError(res.error || 'Could not save privacy.');
+              return;
+            }
+            if (res.privacy) {
+              const synced = normalizePrivacy(res.privacy);
+              setPrivacy(synced);
+              void AsyncStorage.setItem(PRIVACY_KEY, JSON.stringify(synced));
+            }
+          } catch {
+            setPrivacyError('Could not reach Circle servers.');
+          } finally {
+            setPrivacySaving(false);
+          }
+        })();
+      }
+      return next;
+    });
   }, []);
 
   const softAddKnown = useCallback(
@@ -1397,6 +1497,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleNotificationSetting,
       privacy,
       togglePrivacy,
+      privacySaving,
+      privacyError,
       recentConnections,
       addConnection,
       knownPeople,
@@ -1471,6 +1573,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       toggleNotificationSetting,
       privacy,
       togglePrivacy,
+      privacySaving,
+      privacyError,
       recentConnections,
       addConnection,
       knownPeople,

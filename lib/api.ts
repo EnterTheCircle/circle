@@ -64,6 +64,12 @@ export const api = {
       token,
       body: JSON.stringify(body),
     }),
+  updatePrivacy: (token: string, body: Record<string, boolean>) =>
+    request<{ privacy: Record<string, boolean> }>('/me/privacy', {
+      method: 'PUT',
+      token,
+      body: JSON.stringify(body),
+    }),
   forgot: (email: string) =>
     request<{ message: string; demoToken?: string }>('/auth/forgot', {
       method: 'POST',
@@ -140,5 +146,115 @@ export const api = {
       method: 'POST',
       token,
       body: JSON.stringify({ action }),
+    }),
+  linkedInLookup: (
+    body: {
+      firstName: string;
+      lastName: string;
+      profession?: string;
+      location?: string;
+      company?: string;
+    },
+    token?: string
+  ) =>
+    request<{
+      candidates: {
+        id: string;
+        name: string;
+        firstName: string;
+        lastName: string;
+        profession: string;
+        company: string;
+        location: string;
+        headline: string;
+        photoUrl: string;
+        interests: string[];
+        languages: string[];
+        linkedinUrl: string;
+        confidence: number;
+        rationale: string;
+      }[];
+      warning?: string;
+      source: string;
+    }>('/profile/linkedin-lookup', {
+      method: 'POST',
+      token,
+      body: JSON.stringify(body),
+    }),
+  matchContacts: (body: { emails: string[] }, token?: string) =>
+    request<{
+      matches: { userId: string; name: string; email: string }[];
+    }>('/contacts/match', {
+      method: 'POST',
+      token,
+      body: JSON.stringify(body),
+    }),
+  phraseActivate: (
+    body: { theirPhrase: string; myPhrase: string; myName: string },
+    token?: string
+  ) =>
+    request<{ pending: Record<string, unknown> }>('/connect/phrase/activate', {
+      method: 'POST',
+      token,
+      body: JSON.stringify(body),
+    }),
+  phraseConfirm: (body: { theirPhrase: string; myName: string }, token?: string) =>
+    request<{ pending: Record<string, unknown> }>('/connect/phrase/confirm', {
+      method: 'POST',
+      token,
+      body: JSON.stringify(body),
+    }),
+  /** Send phone OTP (signup | login | recovery). */
+  sendOtp: (body: { phone: string; purpose: string; email?: string }) =>
+    request<{
+      message: string;
+      demoCode?: string;
+      deliveredTo?: string[];
+      provider?: string;
+    }>('/auth/otp/send', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** Verify phone OTP; login/recovery may include session token. */
+  verifyOtp: (body: { phone: string; code: string; password?: string }) =>
+    request<{
+      purpose?: string;
+      verified?: boolean;
+      token?: string;
+      user?: Record<string, string>;
+    }>('/auth/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  /** Forgot password → send OTP to phone (recovery path). */
+  forgotOtp: (phone: string) =>
+    request<{ message: string; demoCode?: string }>('/auth/forgot-otp', {
+      method: 'POST',
+      body: JSON.stringify({ phone }),
+    }),
+  /** Verify OTP and set new password (or return session). */
+  resetWithOtp: (body: { phone: string; code: string; password: string }) =>
+    request<{ token?: string; user?: Record<string, string>; message?: string }>(
+      '/auth/reset-otp',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
+  createInvite: (
+    body: { inviteeId: string; inviteeName: string; joinUrl?: string },
+    token?: string
+  ) =>
+    request<{
+      id: string;
+      layer: 'known';
+      createsCircleEdge: false;
+      reward: 'reconnect_perk';
+      perk: string;
+      joinUrl?: string;
+    }>('/invites', {
+      method: 'POST',
+      token,
+      body: JSON.stringify(body),
     }),
 };

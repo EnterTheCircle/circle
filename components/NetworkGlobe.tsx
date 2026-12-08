@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   Dimensions,
   Image,
   PanResponder,
@@ -16,13 +17,20 @@ import {
   Person,
   Degree,
   getEgoNetwork,
+  getNeighbors,
   getPerson,
-  isGhostToSecond,
+  isIdentityHidden,
+  locationStateAbbr,
+  privacyPublicLine,
 } from '@/constants/mockData';
-import { Colors } from '@/constants/theme';
+import { Colors, Fonts } from '@/constants/theme';
 import { avatarSource } from '@/lib/avatars';
-import { First10kMedal } from '@/components/First10kMedal';
-
+import {
+  ORBIT_LAYER_RING,
+  isKnownPathPerson,
+  layerIsKnown,
+  orbitRingColor,
+} from '@/lib/orbitVisual';
 /** Default canvas size (mobile / when no size prop). Computed at call time so web resize/phone layout stays correct. */
 export function getDefaultGlobeSize() {
   const { width, height } = Dimensions.get('window');
@@ -40,17 +48,37 @@ export const ZOOM_FOR_DEGREE: Record<1 | 2 | 3, number> = {
   3: 0.82,
 };
 
-/** Wider default framing on web so orbits fill the pane. */
+/** Framing for the two product depths: Direct (1°) and In reach (1°+2°). */
 export const WEB_ZOOM_FOR_DEGREE: Record<1 | 2 | 3, number> = {
-  1: 1.12,
-  2: 0.92,
-  3: 0.74,
+  1: 1.06,
+  2: 0.84,
+  3: 0.84,
 };
 
+/** + / − snap targets — only 1st and 2nd matter on the orbit. */
+export const RING_ZOOM = {
+  direct: WEB_ZOOM_FOR_DEGREE[1],
+  reach: WEB_ZOOM_FOR_DEGREE[2],
+} as const;
+
 export function degreeFromZoom(zoom: number): Degree {
-  if (zoom >= 1.26) return 1;
-  if (zoom >= 0.96) return 2;
-  return 3;
+  return zoom >= 0.95 ? 1 : 2;
+}
+
+/** Extra zoom past Direct so overlapping faces can be separated by pinch. */
+export const ZOOM_INSPECT = 1.52;
+
+/** Snap continuous zoom onto Direct / In reach — keep inspect zoom when user pinched in. */
+export function snapZoomToRing(zoom: number): number {
+  if (zoom > RING_ZOOM.direct + 0.06) return Math.min(ZOOM_INSPECT, zoom);
+  return degreeFromZoom(zoom) === 1 ? RING_ZOOM.direct : RING_ZOOM.reach;
+}
+
+export function stepRingZoom(zoom: number, direction: 'in' | 'out'): number {
+  if (direction === 'out') return RING_ZOOM.reach;
+  // Second + tap from Direct → inspect for dense clusters
+  if (zoom >= RING_ZOOM.direct - 0.01) return ZOOM_INSPECT;
+  return RING_ZOOM.direct;
 }
 
 export function filterToMaxDegree(f: DegreeFilter): Degree {
@@ -58,6 +86,13 @@ export function filterToMaxDegree(f: DegreeFilter): Degree {
 }
 
 type Vec3 = { x: number; y: number; z: number };
+
+type ClusterMeta = {
+  count: number;
+  viaId: string;
+  viaName: string;
+  memberIds: string[];
+};
 
 type GlobeNode = {
   person: Person;
@@ -70,9 +105,50 @@ type GlobeNode = {
   anonymous?: boolean;
   /** Empty seat — show + invite affordance so orbits never look bare. */
   emptySlot?: boolean;
+  /** Collapsed long-tail: “+N via Name”. */
+  cluster?: ClusterMeta;
   viaId?: string;
   phase: number;
 };
+
+/** Prefer verified, named, useful professions — keep the orbit signal-rich. */
+function rankPerson(p: Person): number {
+  let s = 0;
+  if (p.verified) s += 4;
+  if (!p.confidential) s += 3;
+  if (p.photo) s += 1;
+  if (p.category) s += 1;
+  if (/lawyer|founder|designer|engineer|investor|coach|physician|chef|stylist/i.test(p.profession)) {
+    s += 2;
+  }
+  s += (hash(p.id) % 7) * 0.01;
+  return s;
+}
+
+function clusterPerson(viaId: string, viaName: string, members: Person[]): Person {
+  const count = members.length;
+  const knownPath =
+    isKnownPathPerson({ viaId, degree: 2 }) || members.some((m) => isKnownPathPerson(m));
+  return {
+    id: `cluster-${viaId}`,
+    name: knownPath ? `+${count} via ${viaName}` : `+${count} more`,
+    firstName: `+${count}`,
+    profession: knownPath ? `via ${viaName}` : 'In reach',
+    location: '',
+    interests: [],
+    bio: knownPath
+      ? `${count} more people through ${viaName}. Tap to expand.`
+      : `${count} more in reach. Tap to expand.`,
+    degree: 2,
+    // Never paint aggregates as Direct Circle — gray Known styling.
+    layer: 'known',
+    via: knownPath ? viaName : undefined,
+    viaId,
+    color: '#C4A574',
+    initials: `+${Math.min(count, 99)}`,
+    photo: '',
+  };
+}
 
 type Props = {
   maxDegree: Degree;
@@ -85,6 +161,8 @@ type Props = {
   onResetView?: () => void;
   /** Hide overlay Reset / zoom so the parent can own the toolbar (web). */
   hideChrome?: boolean;
+  /** Hide only In reach / Reset / My circle — parent can place them above the orbit. */
+  hideTopChrome?: boolean;
   /** Pixel size of the square globe canvas. */
   size?: number;
   /** Force phone orbit metrics even on web (narrow phone browsers). */
@@ -128,7 +206,7 @@ function camRotate(v: Vec3, yaw: number, pitch: number): Vec3 {
 function project(v: Vec3, zoom: number, size: number) {
   const cx = size / 2;
   const cy = size / 2;
-  const scale = FOV / (FOV / zoom + v.z + size * 0.28);
+  const scale = FOV / (FOV / zoom + v.z + size * 0.2);
   return {
     x: cx + v.x * scale,
     y: cy + v.y * scale,
@@ -163,120 +241,302 @@ function emptyPerson(id: string, degree: Degree): Person {
   };
 }
 
-function pushEmptySlots(
-  nodes: GlobeNode[],
-  ring: 1 | 2 | 3,
-  count: number,
-  startIndex: number,
-  totalSeats: number,
-  radius: number,
-  tilt: Vec3,
-  baseSize: number,
-  orbitSpeed: number,
-  angleOffset: number
+/** Shared orbit geometry — same look on website and phone (with margin so zoom doesn’t clip). */
+const ORBIT_TILT = {
+  1: { x: 0.42, y: 0.18, z: 0.08 },
+  2: { x: -0.55, y: 0.72, z: -0.2 },
+  3: { x: 0.25, y: -0.85, z: 0.35 },
+} as const;
+/** Fill more of the canvas — larger rings, less empty top/bottom margin. */
+const ORBIT_RING = { a: 0.44, b: 0.56, c: 0.66 } as const;
+
+const LAYER_RING = ORBIT_LAYER_RING;
+
+function layerRingColor(
+  person: { layer?: string; degree?: number; viaId?: string },
+  hot: boolean,
+  fallback: string,
+  opts?: { cluster?: boolean }
 ) {
-  for (let i = 0; i < count; i++) {
-    const seat = startIndex + i;
-    nodes.push({
-      person: emptyPerson(`empty-${ring}-${seat}`, ring),
-      ring,
-      radius,
-      baseAngle: (seat / totalSeats) * Math.PI * 2 + angleOffset,
-      orbitSpeed,
-      tilt,
-      baseSize,
-      emptySlot: true,
-      anonymous: true,
-      phase: seat * 0.37,
-    });
-  }
+  return orbitRingColor(person, {
+    hot,
+    cluster: opts?.cluster,
+    hotColor: Colors.accent,
+    fallback,
+  });
 }
 
-function buildNodes(focusId: string, size: number, compact = false): GlobeNode[] {
-  const { first, second } = getEgoNetwork(focusId, 3);
-  const a = stableSort(first);
-  const b = stableSort(second);
+/** Tiny angular kick — keep even spacing; avoid bunching. */
+function angleJitter(id: string, amp = 0.018) {
+  return ((hash(id) % 17) - 8) * amp;
+}
+
+function radiusJitter(id: string, size: number, amp = 0.006) {
+  return ((hash(id) % 9) - 4) * amp * size;
+}
+
+const CAP_DIRECT = 10;
+const CAP_SECOND_FACES = 12;
+const CAP_PER_VIA = 2;
+const CAP_EXPANDED_VIA = 8;
+
+function pickDirect(people: Person[], compact: boolean): Person[] {
+  const cap = compact ? 8 : CAP_DIRECT;
+  return [...people].sort((a, b) => rankPerson(b) - rankPerson(a)).slice(0, cap);
+}
+
+/** Round-robin faces across vias, then collapse leftovers into +N clusters. */
+function seatSecondDegree(
+  people: Person[],
+  expandedVia: string | null,
+  compact: boolean
+): { faces: Person[]; clusters: { viaId: string; viaName: string; members: Person[] }[] } {
+  const faceCap = compact ? 10 : CAP_SECOND_FACES;
+  const perVia = compact ? 2 : CAP_PER_VIA;
+
+  const byVia = new Map<string, Person[]>();
+  people.forEach((p) => {
+    const key = p.viaId || '_open';
+    const list = byVia.get(key) || [];
+    list.push(p);
+    byVia.set(key, list);
+  });
+
+  byVia.forEach((list, key) => {
+    list.sort((a, b) => rankPerson(b) - rankPerson(a));
+    byVia.set(key, list);
+  });
+
+  const faces: Person[] = [];
+  const taken = new Set<string>();
+  const viaKeys = [...byVia.keys()].sort((a, b) => a.localeCompare(b));
+
+  // Always expand one mutual fully when user opened its cluster.
+  if (expandedVia && byVia.has(expandedVia)) {
+    const expanded = (byVia.get(expandedVia) || []).slice(0, CAP_EXPANDED_VIA);
+    expanded.forEach((p) => {
+      faces.push(p);
+      taken.add(p.id);
+    });
+  }
+
+  // Diversity pass — one (then two) from each via.
+  for (let round = 0; round < perVia; round++) {
+    for (const key of viaKeys) {
+      if (faces.length >= faceCap) break;
+      const candidate = (byVia.get(key) || []).find((p) => !taken.has(p.id));
+      if (!candidate) continue;
+      faces.push(candidate);
+      taken.add(candidate.id);
+    }
+  }
+
+  // Fill remaining seats with global rank.
+  const leftoverRanked = people
+    .filter((p) => !taken.has(p.id))
+    .sort((a, b) => rankPerson(b) - rankPerson(a));
+  for (const p of leftoverRanked) {
+    if (faces.length >= faceCap) break;
+    faces.push(p);
+    taken.add(p.id);
+  }
+
+  const clusters: { viaId: string; viaName: string; members: Person[] }[] = [];
+  for (const key of viaKeys) {
+    if (key === expandedVia) continue;
+    const members = (byVia.get(key) || []).filter((p) => !taken.has(p.id));
+    if (members.length < 1) continue;
+    // Single leftover can still sit as a face if we have room.
+    if (members.length === 1 && faces.length < faceCap) {
+      faces.push(members[0]);
+      taken.add(members[0].id);
+      continue;
+    }
+    if (members.length === 0) continue;
+    const viaName =
+      members[0].via || getPerson(key)?.firstName || (key === '_open' ? 'your circle' : 'mutual');
+    clusters.push({ viaId: key, viaName, members });
+  }
+
+  return { faces, clusters };
+}
+
+/**
+ * Directs around the focused person — live / Known network only (no mock PEOPLE).
+ * When focusing someone else, replace the static ME stub with the live viewer
+ * (`mePerson`) so the signed-in user's real photo/name show in their orbit.
+ */
+function directsForFocus(focusId: string, mePerson?: Person): Person[] {
+  if (focusId === 'me') return getNeighbors('me');
+
+  const seen = new Set<string>();
+  const out: Person[] = [];
+  const add = (p: Person | undefined) => {
+    if (!p || p.id === focusId || seen.has(p.id)) return;
+    seen.add(p.id);
+    out.push(p);
+  };
+
+  getNeighbors(focusId).forEach(add);
+
+  if (mePerson) {
+    const withLiveYou = out.map((p) =>
+      p.id === 'me' || p.id === mePerson.id
+        ? { ...mePerson, id: mePerson.id || 'me', degree: 1 as const, layer: 'circle' as const }
+        : p
+    );
+    if (!withLiveYou.some((p) => p.id === 'me' || p.id === mePerson.id)) {
+      withLiveYou.unshift({
+        ...mePerson,
+        id: mePerson.id || 'me',
+        degree: 1,
+        layer: 'circle',
+      });
+    }
+    return withLiveYou;
+  }
+  return out;
+}
+
+/** Second-degree people through one Direct, excluding the ego Direct ring. */
+function secondDegreeThroughDirect(
+  directId: string,
+  focusId: string,
+  directIds: Set<string>
+): Person[] {
+  const seen = new Set<string>();
+  const out: Person[] = [];
+  const add = (p: Person | undefined) => {
+    if (!p || p.id === focusId || p.id === directId || directIds.has(p.id) || seen.has(p.id)) {
+      return;
+    }
+    seen.add(p.id);
+    out.push(p);
+  };
+
+  getNeighbors(directId).forEach(add);
+  return out;
+}
+
+function buildNodes(
+  focusId: string,
+  size: number,
+  compact = false,
+  /** When true (me + In reach), place +N badges beside each Direct — never individual 2° faces. */
+  showSecondBadges = true,
+  mePerson?: Person
+): GlobeNode[] {
+  const first = directsForFocus(focusId, mePerson);
   const nodes: GlobeNode[] = [];
-  // Desktop web only — phone web passes compact for phone-safe spacing.
-  const isWeb = Platform.OS === 'web' && !compact;
-  const nodeScale = isWeb ? Math.max(0.95, size / 480) : compact ? Math.min(1, size / 360) : 1;
+  const nodeScale = Math.max(0.92, Math.min(1.15, size / 480));
 
-  // Compact (phone): flatter tilt + wider rings so faces don't stack in the middle.
-  const r1 = size * (isWeb ? 0.4 : compact ? 0.42 : 0.34);
-  const r2 = size * (isWeb ? 0.545 : compact ? 0.58 : 0.46);
-  const r3 = size * (isWeb ? 0.68 : compact ? 0.72 : 0.56);
+  const r1 = size * ORBIT_RING.a;
+  const r3 = size * ORBIT_RING.c;
+  const tilt1 = ORBIT_TILT[1];
+  const tilt2 = ORBIT_TILT[2];
+  const tilt3 = ORBIT_TILT[3];
 
-  const tilt1 = compact ? { x: 0.18, y: 0.06, z: 0.03 } : { x: 0.42, y: 0.18, z: 0.08 };
-  const tilt2 = compact ? { x: -0.22, y: 0.28, z: -0.08 } : { x: -0.55, y: 0.72, z: -0.2 };
-  const tilt3 = compact ? { x: 0.12, y: -0.32, z: 0.1 } : { x: 0.25, y: -0.85, z: 0.35 };
+  const firstPeople = pickDirect(first, compact);
+  // Interleave people + empty invite seats around the full ring (no arc bunching).
+  const emptyDirect = compact ? 4 : 6;
+  const seats1 = Math.max(
+    firstPeople.length + emptyDirect,
+    Math.min(12, firstPeople.length + emptyDirect)
+  );
+  const directSeatCount = Math.max(seats1, 1);
+  const directPeopleSeats: number[] = [];
+  {
+    const used = new Set<number>();
+    const nPeople = firstPeople.length;
+    for (let i = 0; i < nPeople; i++) {
+      let seat =
+        nPeople >= directSeatCount
+          ? i
+          : Math.floor((i * directSeatCount) / Math.max(nPeople, 1));
+      seat = ((seat % directSeatCount) + directSeatCount) % directSeatCount;
+      while (used.has(seat)) seat = (seat + 1) % directSeatCount;
+      used.add(seat);
+      directPeopleSeats.push(seat);
+    }
+  }
 
-  const firstPeople = compact ? a.slice(0, 8) : a;
-  const seats1 = Math.max(isWeb ? 8 : firstPeople.length, firstPeople.length);
+  const directIds = new Set(firstPeople.map((p) => p.id));
+  const directAngles = new Map<string, number>();
+
   firstPeople.forEach((p, i) => {
+    const seat = directPeopleSeats[i] ?? i;
+    const baseAngle = (seat / directSeatCount) * Math.PI * 2 + angleJitter(p.id);
+    directAngles.set(p.id, baseAngle);
     nodes.push({
       person: p,
       ring: 1,
-      radius: r1,
-      baseAngle: (i / seats1) * Math.PI * 2 + 0.2,
-      orbitSpeed: 0.1 + (hash(p.id) % 5) * 0.006,
+      radius: r1 + radiusJitter(p.id, size),
+      baseAngle,
+      orbitSpeed: 0.045 + (hash(p.id) % 5) * 0.003,
       tilt: tilt1,
-      baseSize: (compact ? 30 : 34) * nodeScale,
+      baseSize: 34 * nodeScale,
       phase: hash(p.id) * 0.01,
       viaId: undefined,
     });
   });
-  pushEmptySlots(
-    nodes,
-    1,
-    compact ? Math.min(2, Math.max(0, 6 - firstPeople.length)) : seats1 - firstPeople.length,
-    firstPeople.length,
-    compact ? firstPeople.length + Math.min(2, Math.max(0, 6 - firstPeople.length)) : seats1,
-    r1,
-    tilt1,
-    (compact ? 22 : isWeb ? 28 : 26) * nodeScale,
-    0.08,
-    0.2
-  );
-
-  const secondPeople = compact ? b.slice(0, 6) : b;
-  const seats2 = Math.max(isWeb ? 12 : secondPeople.length, secondPeople.length);
-  secondPeople.forEach((p, i) => {
+  const takenSeats = new Set(directPeopleSeats);
+  let emptyIdx = 0;
+  for (let seat = 0; seat < directSeatCount; seat++) {
+    if (takenSeats.has(seat)) continue;
     nodes.push({
-      person: p,
-      ring: 2,
-      radius: r2,
-      baseAngle: (i / seats2) * Math.PI * 2 + 0.55,
-      orbitSpeed: -0.07 - (hash(p.id) % 4) * 0.005,
-      tilt: tilt2,
-      baseSize: (compact ? 18 : 22) * nodeScale,
-      phase: hash(p.id) * 0.01,
-      viaId: p.viaId,
+      person: emptyPerson(`empty-1-${seat}`, 1),
+      ring: 1,
+      radius: r1,
+      baseAngle: (seat / directSeatCount) * Math.PI * 2,
+      orbitSpeed: 0.035,
+      tilt: tilt1,
+      baseSize: 32 * nodeScale,
+      emptySlot: true,
+      anonymous: true,
+      phase: emptyIdx * 0.37,
     });
-  });
-  pushEmptySlots(
-    nodes,
-    2,
-    compact ? 0 : seats2 - secondPeople.length,
-    secondPeople.length,
-    seats2,
-    r2,
-    tilt2,
-    (isWeb ? 20 : 18) * nodeScale,
-    -0.05,
-    0.55
-  );
+    emptyIdx += 1;
+  }
 
-  // Outer ring: + invite seats — fewer on phone so the orbit breathes
-  const seats3 = isWeb ? 10 : compact ? 3 : 8;
+  // Two-level model: collapse every Direct’s 2° into one +N badge near that Direct.
+  // Never render individual second-degree faces on the overview.
+  if (showSecondBadges) {
+    firstPeople.forEach((direct) => {
+      const members = secondDegreeThroughDirect(direct.id, focusId, directIds);
+      if (members.length < 1) return;
+      const baseAngle = (directAngles.get(direct.id) ?? 0) + 0.14;
+      const person = clusterPerson(direct.id, direct.firstName, members);
+      nodes.push({
+        person,
+        ring: 2,
+        radius: r1 + size * 0.09,
+        baseAngle,
+        orbitSpeed: 0.045 + (hash(direct.id) % 5) * 0.003,
+        tilt: tilt2,
+        baseSize: 22 * nodeScale,
+        phase: hash(direct.id) * 0.01,
+        viaId: direct.id,
+        cluster: {
+          count: members.length,
+          viaId: direct.id,
+          viaName: direct.firstName,
+          memberIds: members.map((m) => m.id),
+        },
+      });
+    });
+  }
+
+  // Outer ring = invite seats only (not a 3rd-degree face ring).
+  const seats3 = compact ? 4 : 5;
   for (let i = 0; i < seats3; i++) {
     nodes.push({
       person: emptyPerson(`empty-3-${i}`, 3),
       ring: 3,
       radius: r3,
-      baseAngle: (i / seats3) * Math.PI * 2 + 0.9,
-      orbitSpeed: 0.04 + (i % 3) * 0.008,
+      baseAngle: (i / seats3) * Math.PI * 2,
+      orbitSpeed: 0.018 + (i % 3) * 0.004,
       tilt: tilt3,
-      baseSize: (isWeb ? 16 : 12) * nodeScale,
+      baseSize: 22 * nodeScale,
       emptySlot: true,
       anonymous: true,
       phase: i * 0.4,
@@ -285,8 +545,147 @@ function buildNodes(focusId: string, size: number, compact = false): GlobeNode[]
   return nodes;
 }
 
+type LodLevel = 'far' | 'mid' | 'near';
+
+function lodFromZoom(zoom: number): LodLevel {
+  if (zoom < 0.84) return 'far';
+  if (zoom < 0.98) return 'mid';
+  return 'near';
+}
+
+/** Keep zoom between In reach (out) and inspect (pinch in past Direct). */
 function clampZoom(z: number) {
-  return Math.max(0.7, Math.min(1.65, z));
+  return Math.max(RING_ZOOM.reach - 0.02, Math.min(ZOOM_INSPECT, z));
+}
+
+const MIN_NODE_GAP = 12;
+const MIN_HIT = 48;
+
+type RingNode = {
+  x: number;
+  y: number;
+  size: number;
+  visible: boolean;
+  ring: number;
+  emptySlot?: boolean;
+  asDot?: boolean;
+  cluster?: unknown;
+  person: { id: string };
+};
+
+/**
+ * Magnetic repulsion on each layer ring: push apart in angle-space, grow the
+ * ring slightly when crowded, then re-project so nodes stay on the ellipse.
+ */
+function magneticSeparateOnRings<T extends RingNode>(
+  nodes: T[],
+  cx: number,
+  cy: number,
+  breathe = 0
+): T[] {
+  const out = nodes.map((n) => ({ ...n }));
+  const byRing = new Map<number, number[]>();
+  out.forEach((n, i) => {
+    if (!n.visible) return;
+    const list = byRing.get(n.ring) || [];
+    list.push(i);
+    byRing.set(n.ring, list);
+  });
+
+  byRing.forEach((idxs) => {
+    type Polar = { i: number; ang: number; r: number; need: number; skip: boolean };
+    const polars: Polar[] = idxs.map((i) => {
+      const n = out[i];
+      const dx = n.x - cx;
+      const dy = n.y - cy;
+      const r = Math.hypot(dx, dy) || 1;
+      const skip = !!n.emptySlot || (!!n.asDot && !n.cluster);
+      return {
+        i,
+        ang: Math.atan2(dy, dx),
+        r,
+        need: skip ? 0 : n.size * 0.52 + MIN_NODE_GAP * 0.5,
+        skip,
+      };
+    });
+
+    const active = polars.filter((p) => !p.skip);
+    if (active.length < 2) {
+      // Still apply breathe grow for visual settle.
+      const grow = 1 + breathe * 0.045;
+      polars.forEach((p) => {
+        out[p.i].x = cx + Math.cos(p.ang) * p.r * grow;
+        out[p.i].y = cy + Math.sin(p.ang) * p.r * grow;
+      });
+      return;
+    }
+
+    let ringR = active.reduce((s, p) => s + p.r, 0) / active.length;
+    // Minimum chord length → required circumference; grow ring if packed.
+    const minArc = active.reduce((s, p) => s + p.need * 2, 0);
+    const needR = minArc / (Math.PI * 2);
+    if (needR > ringR) ringR = ringR + (needR - ringR) * 0.85;
+    ringR *= 1 + breathe * 0.05;
+
+    // Soft angular repulsion (wrap-aware), several damping passes.
+    for (let iter = 0; iter < 6; iter++) {
+      const damp = 0.55 - iter * 0.05;
+      for (let a = 0; a < active.length; a++) {
+        for (let b = a + 1; b < active.length; b++) {
+          const pa = active[a];
+          const pb = active[b];
+          let dAng = pb.ang - pa.ang;
+          while (dAng > Math.PI) dAng -= Math.PI * 2;
+          while (dAng < -Math.PI) dAng += Math.PI * 2;
+          const chord = Math.abs(dAng) * ringR;
+          const need = pa.need + pb.need;
+          if (chord >= need) continue;
+          const gap = need - chord;
+          const pushAng = (gap / Math.max(ringR, 1)) * damp * 0.5;
+          const sign = dAng >= 0 ? 1 : -1;
+          pa.ang -= sign * pushAng;
+          pb.ang += sign * pushAng;
+        }
+      }
+    }
+
+    // Re-seat everyone on the (possibly grown) ring.
+    const rTarget = ringR;
+    polars.forEach((p) => {
+      const r = p.skip ? p.r * (1 + breathe * 0.03) : rTarget;
+      out[p.i].x = cx + Math.cos(p.ang) * r;
+      out[p.i].y = cy + Math.sin(p.ang) * r;
+    });
+  });
+
+  return out;
+}
+
+/** Ease toward magnetic targets so nodes “settle” instead of popping. */
+function settleToward<T extends RingNode>(
+  targets: T[],
+  prev: Map<string, { x: number; y: number }>,
+  alpha: number
+): T[] {
+  return targets.map((n) => {
+    const id = n.person.id;
+    const p = prev.get(id);
+    if (!p || !n.visible) {
+      prev.set(id, { x: n.x, y: n.y });
+      return n;
+    }
+    const x = p.x + (n.x - p.x) * alpha;
+    const y = p.y + (n.y - p.y) * alpha;
+    prev.set(id, { x, y });
+    return { ...n, x, y };
+  });
+}
+
+/** Keep rings large in frame; only ease in slightly at tight zoom. */
+function radiusFitForZoom(zoom: number) {
+  const fit = Math.min(1.12, 1.08 / Math.max(zoom, 0.85));
+  if (degreeFromZoom(zoom) === 1) return Math.min(1.18, fit * 1.08);
+  return fit;
 }
 
 function quadPath(x1: number, y1: number, x2: number, y2: number, bend: number) {
@@ -305,6 +704,7 @@ export function NetworkGlobe({
   onOpenProfile,
   onResetView,
   hideChrome,
+  hideTopChrome = false,
   size: sizeProp,
   compact = false,
   onInvite,
@@ -313,96 +713,121 @@ export function NetworkGlobe({
 }: Props) {
   const size = sizeProp ?? getDefaultGlobeSize();
   const [tick, setTick] = useState(0);
+  const [expandedVia, setExpandedVia] = useState<string | null>(null);
+  // Locked camera — orbit view is fixed; only pinch changes framing.
   const yaw = useRef(0.55);
   const pitch = useRef(0.38);
-  const auto = useRef(true);
-  const slowed = useRef(false);
-  const drag = useRef({ x: 0, y: 0 });
   const pinch0 = useRef<number | null>(null);
   const pinchZ = useRef(zoom);
   const zoomRef = useRef(zoom);
   const tRef = useRef(0);
-  const mode = useRef<'none' | 'pan' | 'pinch'>('none');
+  const mode = useRef<'none' | 'pinch'>('none');
+  const guideCache = useRef<{ key: string; guides: any[] }>({ key: '', guides: [] });
+  const settlePos = useRef(new Map<string, { x: number; y: number }>());
+  const breatheRef = useRef(0);
+  const layoutKeyRef = useRef('');
   zoomRef.current = zoom;
 
   const focus =
     focusId === 'me' && mePerson
       ? mePerson
       : getPerson(focusId) || mePerson || ME;
-  const baseNodes = useMemo(() => buildNodes(focusId, size, compact), [focusId, size, compact]);
+  // Overview (me + In reach): +N badges. Focused person / Direct zoom: directs only.
+  const showSecondBadges = focusId === 'me' && degreeFromZoom(zoom) === 2;
+  const baseNodes = useMemo(
+    () => buildNodes(focusId, size, compact, showSecondBadges, mePerson),
+    [focusId, size, compact, showSecondBadges, mePerson]
+  );
+  const lod = lodFromZoom(zoom);
 
   useEffect(() => {
-    slowed.current = !!highlightId;
-  }, [highlightId]);
+    setExpandedVia(null);
+  }, [focusId]);
 
+  // Soft node drift + settle breathe via rAF (~30fps). Camera stays locked.
   useEffect(() => {
-    const id = setInterval(() => {
-      const spd = slowed.current ? 0.25 : 1;
-      tRef.current += 0.016 * spd;
-      if (auto.current && !slowed.current) yaw.current += 0.0015;
+    let raf = 0;
+    let alive = true;
+    let active = AppState.currentState === 'active';
+    let last = 0;
+    const sub = AppState.addEventListener('change', (s) => {
+      active = s === 'active';
+    });
+    const loop = (now: number) => {
+      if (!alive) return;
+      raf = requestAnimationFrame(loop);
+      if (!active) return;
+      if (now - last < 32) return;
+      const dt = Math.min(0.05, (now - last) / 1000 || 0.032);
+      last = now;
+      tRef.current += dt;
+      if (breatheRef.current > 0.002) {
+        breatheRef.current *= 0.9;
+      } else {
+        breatheRef.current = 0;
+      }
       setTick((x) => x + 1);
-    }, 40);
-    return () => clearInterval(id);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => {
+      alive = false;
+      sub.remove();
+      cancelAnimationFrame(raf);
+    };
   }, []);
 
   const pan = useMemo(
     () =>
       PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 2 || Math.abs(g.dy) > 2,
+        // Pinch-only — one-finger drag never tilts or spins the camera.
+        onStartShouldSetPanResponder: () => false,
+        onStartShouldSetPanResponderCapture: (e) => e.nativeEvent.touches.length >= 2,
+        onMoveShouldSetPanResponder: (e) => e.nativeEvent.touches.length >= 2,
+        onMoveShouldSetPanResponderCapture: (e) => e.nativeEvent.touches.length >= 2,
         onPanResponderGrant: (e) => {
-          auto.current = false;
-          if (e.nativeEvent.touches.length >= 2) {
-            mode.current = 'pinch';
-            const [a, b] = e.nativeEvent.touches;
-            pinch0.current = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
+          if (e.nativeEvent.touches.length < 2) return;
+          mode.current = 'pinch';
+          const [a, b] = e.nativeEvent.touches;
+          pinch0.current = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
+          pinchZ.current = zoomRef.current;
+        },
+        onPanResponderMove: (e) => {
+          const touches = e.nativeEvent.touches;
+          if (touches.length < 2) return;
+          mode.current = 'pinch';
+          const [a, b] = touches;
+          const d = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
+          if (!pinch0.current || pinch0.current < 8) {
+            pinch0.current = d;
             pinchZ.current = zoomRef.current;
           } else {
-            mode.current = 'pan';
-            pinch0.current = null;
+            onZoomChange(clampZoom(pinchZ.current * Math.pow(d / pinch0.current, 1.12)));
           }
-        },
-        onPanResponderMove: (e, g) => {
-          const touches = e.nativeEvent.touches;
-          if (touches.length >= 2) {
-            mode.current = 'pinch';
-            const [a, b] = touches;
-            const d = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
-            if (!pinch0.current || pinch0.current < 8) {
-              pinch0.current = d;
-              pinchZ.current = zoomRef.current;
-            } else onZoomChange(clampZoom(pinchZ.current * (d / pinch0.current)));
-            return;
-          }
-          if (mode.current === 'pinch') return;
-          yaw.current += (g.dx - drag.current.x) * 0.0055;
-          pitch.current = Math.max(
-            -0.7,
-            Math.min(0.85, pitch.current + (g.dy - drag.current.y) * 0.0045)
-          );
-          drag.current = { x: g.dx, y: g.dy };
-          setTick((x) => x + 1);
         },
         onPanResponderRelease: () => {
-          drag.current = { x: 0, y: 0 };
+          if (mode.current === 'pinch') {
+            onZoomChange(snapZoomToRing(zoomRef.current));
+          }
           pinch0.current = null;
           mode.current = 'none';
-          setTimeout(() => {
-            if (!slowed.current) auto.current = true;
-          }, 1100);
         },
       }),
     [onZoomChange]
   );
 
+  const ringDepth = degreeFromZoom(zoom);
+
   void tick;
   const t = tRef.current;
-  const floatX = Math.sin(t * 0.12) * 2.5;
-  const floatY = Math.cos(t * 0.1) * 2;
+  const floatX = Math.sin(t * 0.055) * 1.0;
+  const floatY = Math.cos(t * 0.045) * 0.8;
+  // Slight lift only — large rings already fill vertical space.
+  const orbitLiftY = ringDepth === 1 ? -size * 0.02 : 0;
   const cx = size / 2 + floatX;
-  const cy = size / 2 + floatY;
+  const cy = size / 2 + floatY + orbitLiftY;
   const breath = 1 + Math.sin(t * 0.95) * 0.028;
-  const coreSize = (48 + zoom * 14) * Math.max(0.9, size / 420) * breath;
+  const rFit = radiusFitForZoom(zoom);
+  const coreSize = (48 + zoom * 12) * Math.max(0.9, size / 420) * breath * Math.min(1, rFit + 0.08);
   const pulse = (Math.sin(t * 1.15) + 1) / 2;
   const exclusion = coreSize * 0.7;
 
@@ -421,18 +846,20 @@ export function NetworkGlobe({
 
   const projected = baseNodes.map((n) => {
     const angle = n.baseAngle + t * n.orbitSpeed;
-    const local = orbitPoint(angle, n.radius, n.tilt);
-    // micro float
-    local.x += Math.sin(t * 0.3 + n.phase) * 1.4;
-    local.y += Math.cos(t * 0.25 + n.phase) * 1.2;
+    const local = orbitPoint(angle, n.radius * rFit, n.tilt);
+    // Soft micro float (kept slow so the orbit doesn’t jitter)
+    local.x += Math.sin(t * 0.14 + n.phase) * 0.7;
+    local.y += Math.cos(t * 0.12 + n.phase) * 0.55;
     const world = camRotate(local, yaw.current, pitch.current);
     const p = project(world, zoom, size);
     const x = p.x + floatX;
-    const y = p.y + floatY;
+    const y = p.y + floatY + orbitLiftY;
+    // Product depth is only Direct (1) vs In reach (2). Outer seats follow in-reach.
+    const depthCap = Math.min(maxDegree, ringDepth) as Degree;
     const visible =
       n.ring === 1 ||
-      (n.ring === 2 && maxDegree >= 2) ||
-      (n.ring === 3 && maxDegree >= 3);
+      (n.ring === 2 && depthCap >= 2) ||
+      (n.ring === 3 && depthCap >= 2);
 
     const depthNorm = Math.max(-1, Math.min(1, -world.z / (size * 0.42)));
     const depthScale = 0.58 + ((depthNorm + 1) / 2) * 0.72;
@@ -443,8 +870,31 @@ export function NetworkGlobe({
     const occlude = Math.min(1, Math.max(0, 1 - dist / (exclusion + nodeSize * 0.5)) * 1.35);
     nodeSize *= 1 - occlude * 0.48;
 
-    const onPath = pathIds.has(n.person.id);
-    const dim = highlightId && !onPath && n.person.id !== focusId;
+    const onPath = pathIds.has(n.person.id) || (!!n.cluster && n.viaId && pathIds.has(n.viaId));
+    // Only dim for an explicit path highlight — ego focus must keep Directs fully visible.
+    // (Previously focusId !== 'me' dimmed every ring node because pathIds is only the center.)
+    const dim =
+      !!highlightId &&
+      !onPath &&
+      n.person.id !== focusId &&
+      !n.emptySlot &&
+      !(n.cluster && n.viaId === focusId);
+
+    // Zoom LOD — far view collapses outer faces to dots so the map stays readable.
+    const asDot =
+      !n.emptySlot &&
+      !n.cluster &&
+      ((lod === 'far' && n.ring >= 2) ||
+        (lod === 'far' && n.ring === 1 && world.z > 8) ||
+        (lod === 'mid' && n.ring === 2 && world.z > 20 && !onPath));
+
+    if (asDot) nodeSize = Math.min(nodeSize, lod === 'far' ? 9 : 12);
+    if (n.cluster) nodeSize = Math.max(nodeSize, lod === 'far' ? 18 : 26);
+
+    // Soft depth fade: outer rings + back hemisphere stay quieter so Direct stays sharp.
+    const ringFade = n.ring === 1 ? 1 : n.ring === 2 ? 0.72 : 0.55;
+    const backFade = 0.38 + ((depthNorm + 1) / 2) * 0.62;
+    const depthOpacity = Math.min(1, ringFade * backFade);
 
     return {
       ...n,
@@ -452,18 +902,28 @@ export function NetworkGlobe({
       y,
       world,
       depth: world.z,
-      size: Math.max(9, nodeSize),
+      size: Math.max(7, nodeSize),
       front: world.z < 12,
       visible,
       occlude: 1 - occlude * 0.9,
-      depthOpacity: 0.32 + ((depthNorm + 1) / 2) * 0.68,
+      depthOpacity,
       onPath,
       dim: !!dim,
+      asDot: !!asDot,
       zIndex: Math.round(30 - world.z),
     };
   });
 
-  const byId = Object.fromEntries(projected.map((n) => [n.person.id, n]));
+  // Magnetic ring separation + soft settle (breathe when the seating changes).
+  const layoutKey = `${focusId}|${expandedVia || ''}|${ringDepth}|${baseNodes.length}|${lod}`;
+  if (layoutKeyRef.current !== layoutKey) {
+    layoutKeyRef.current = layoutKey;
+    breatheRef.current = 1;
+  }
+  const breathe = breatheRef.current;
+  const magnet = magneticSeparateOnRings(projected, cx, cy, breathe);
+  const spaced = settleToward(magnet, settlePos.current, 0.22 + breathe * 0.35);
+  const byId = Object.fromEntries(spaced.map((n) => [n.person.id, n]));
 
   type Edge = {
     x1: number;
@@ -478,10 +938,15 @@ export function NetworkGlobe({
   };
   const edges: Edge[] = [];
 
-  projected.forEach((n) => {
+  const pathFocus = !!highlightId;
+  spaced.forEach((n) => {
     if (!n.visible || n.occlude < 0.12) return;
     if (n.ring === 1) {
-      const hot = !!(highlightId && n.onPath);
+      const hot = !!(pathFocus && n.onPath);
+      // Ambient edges stay whisper-thin; hot path edges carry the read.
+      const ambient = pathFocus
+        ? (n.dim ? 0.015 : 0.045) * n.occlude
+        : (n.dim ? 0.03 : 0.1 + n.depthOpacity * 0.1) * n.occlude;
       edges.push({
         x1: cx,
         y1: cy,
@@ -490,17 +955,20 @@ export function NetworkGlobe({
         ring: 1,
         hot,
         dim: n.dim,
-        o: (n.dim ? 0.04 : 0.16 + n.depthOpacity * 0.18) * n.occlude,
+        o: hot ? 0.98 * n.occlude : ambient,
         bend: 0.12,
       });
     }
-    if (n.ring === 2) {
+    if (n.ring === 2 && !n.asDot) {
       const via =
         (n.viaId && byId[n.viaId]) ||
-        projected.find((p) => p.ring === 1 && p.visible && p.front) ||
-        projected.find((p) => p.ring === 1 && p.visible);
+        spaced.find((p) => p.ring === 1 && p.visible && p.front) ||
+        spaced.find((p) => p.ring === 1 && p.visible);
       if (via?.visible) {
-        const hot = !!(highlightId && n.onPath && via.onPath);
+        const hot = !!(pathFocus && n.onPath && via.onPath);
+        if (pathFocus && !hot && !n.cluster) return;
+        const ambient =
+          (n.dim ? 0.012 : n.cluster ? 0.08 : 0.05) * n.occlude * n.depthOpacity;
         edges.push({
           x1: via.x,
           y1: via.y,
@@ -509,7 +977,7 @@ export function NetworkGlobe({
           ring: 2,
           hot,
           dim: n.dim,
-          o: (n.dim ? 0.03 : 0.1) * n.occlude * n.depthOpacity,
+          o: hot ? 0.92 * n.occlude : ambient,
           bend: 0.18,
         });
       }
@@ -534,63 +1002,111 @@ export function NetworkGlobe({
       });
   }
 
-  const sorted = [...projected].sort((a, b) => b.depth - a.depth);
+  const sorted = [...spaced].sort((a, b) => b.depth - a.depth);
+  // Only label the front-most confidential / cluster nodes — prevents stacked text.
+  const confidentialLabelIds = new Set(
+    sorted
+      .filter((n) => n.visible && isIdentityHidden(n.person) && !n.asDot && n.occlude > 0.4)
+      .sort((a, b) => a.depth - b.depth)
+      .slice(0, 1)
+      .map((n) => n.person.id)
+  );
+  const clusterLabelIds = new Set(
+    sorted
+      .filter((n) => n.visible && n.cluster && n.occlude > 0.35)
+      .sort((a, b) => a.depth - b.depth)
+      .slice(0, lod === 'far' ? 2 : 4)
+      .map((n) => n.person.id)
+  );
 
-  // Orbit guide ellipses (sampled)
-  const ringScale =
-    Platform.OS === 'web' && !compact
-      ? { a: 0.4, b: 0.545, c: 0.68 }
-      : compact
-        ? { a: 0.42, b: 0.58, c: 0.72 }
-        : { a: 0.34, b: 0.46, c: 0.56 };
-  const guides = (
-    [
-      { r: size * ringScale.a, tilt: { x: 0.42, y: 0.18, z: 0.08 }, show: true, color: 'rgba(167,139,250,0.4)' },
-      {
-        r: size * ringScale.b,
-        tilt: { x: -0.55, y: 0.72, z: -0.2 },
-        show: maxDegree >= 2,
-        color: 'rgba(34,211,238,0.28)',
-      },
-      {
-        r: size * ringScale.c,
-        tilt: { x: 0.25, y: -0.85, z: 0.35 },
-        show: maxDegree >= 3,
-        color: 'rgba(148,163,184,0.22)',
-      },
-    ] as const
-  ).map((g) => {
-    let minX = Infinity,
-      maxX = -Infinity,
-      minY = Infinity,
-      maxY = -Infinity;
-    for (let i = 0; i < 28; i++) {
-      const local = orbitPoint((i / 28) * Math.PI * 2, g.r, g.tilt);
-      const w = camRotate(local, yaw.current, pitch.current);
-      const pr = project(w, zoom, size);
-      minX = Math.min(minX, pr.x);
-      maxX = Math.max(maxX, pr.x);
-      minY = Math.min(minY, pr.y);
-      maxY = Math.max(maxY, pr.y);
-    }
-    return {
-      ...g,
-      ecx: (minX + maxX) / 2 + floatX,
-      ecy: (minY + maxY) / 2 + floatY,
-      rx: Math.max(6, (maxX - minX) / 2),
-      ry: Math.max(5, (maxY - minY) / 2),
+  // Orbit guide ellipses — quantized yaw so we don't resample every frame.
+  const guideKey = `${ringDepth}|${zoom.toFixed(2)}|${(yaw.current * 8).toFixed(0)}|${(pitch.current * 8).toFixed(0)}|${size}`;
+  if (guideCache.current.key !== guideKey) {
+    guideCache.current = {
+      key: guideKey,
+      guides: (
+        [
+          {
+            r: size * ORBIT_RING.a * rFit,
+            tilt: ORBIT_TILT[1],
+            show: true,
+            color: 'rgba(52,211,153,0.28)',
+            sw: 1.15,
+            dash: undefined as string | undefined,
+          },
+          {
+            r: size * ORBIT_RING.b * rFit,
+            tilt: ORBIT_TILT[2],
+            show: ringDepth >= 2,
+            color: 'rgba(156,163,175,0.26)',
+            sw: 1,
+            dash: '5 7',
+          },
+          {
+            r: size * ORBIT_RING.c * rFit,
+            tilt: ORBIT_TILT[3],
+            show: ringDepth >= 2,
+            color: 'rgba(156,163,175,0.14)',
+            sw: 0.85,
+            dash: '3 8',
+          },
+        ] as const
+      ).map((g) => {
+        let minX = Infinity,
+          maxX = -Infinity,
+          minY = Infinity,
+          maxY = -Infinity;
+        for (let i = 0; i < 12; i++) {
+          const local = orbitPoint((i / 12) * Math.PI * 2, g.r, g.tilt);
+          const w = camRotate(local, yaw.current, pitch.current);
+          const pr = project(w, zoom, size);
+          minX = Math.min(minX, pr.x);
+          maxX = Math.max(maxX, pr.x);
+          minY = Math.min(minY, pr.y);
+          maxY = Math.max(maxY, pr.y);
+        }
+        return {
+          ...g,
+          baseEcx: (minX + maxX) / 2,
+          baseEcy: (minY + maxY) / 2,
+          rx: Math.max(6, (maxX - minX) / 2),
+          ry: Math.max(5, (maxY - minY) / 2),
+        };
+      }),
     };
-  });
+  }
+  const guides = guideCache.current.guides.map((g) => ({
+    ...g,
+    ecx: g.baseEcx + floatX,
+    ecy: g.baseEcy + floatY + orbitLiftY,
+  }));
 
   const press = (person: Person) => {
     if (person.id === focusId) onOpenProfile(person);
     else onFocusPerson(person);
   };
 
+  const pressNode = (n: (typeof spaced)[number]) => {
+    if (n.emptySlot) {
+      onInvite?.();
+      return;
+    }
+    if (n.cluster) {
+      // +N badge → enter that Direct’s focused circle (two-level model).
+      const via = getPerson(n.cluster.viaId);
+      if (via) {
+        onFocusPerson(via);
+        onZoomChange(RING_ZOOM.direct);
+      }
+      return;
+    }
+    press(n.person);
+  };
+
   const reset = () => {
-    yaw.current = 0.55;
-    pitch.current = 0.38;
-    auto.current = true;
+    setExpandedVia(null);
+    settlePos.current.clear();
+    breatheRef.current = 1;
     onResetView?.();
     setTick((x) => x + 1);
   };
@@ -600,34 +1116,18 @@ export function NetworkGlobe({
       <Svg width={size} height={size} style={StyleSheet.absoluteFill}>
         <Defs>
           <RadialGradient id="void" cx="50%" cy="45%" r="55%">
-            <Stop offset="0%" stopColor="#7C3AED" stopOpacity="0.22" />
-            <Stop offset="40%" stopColor="#0891B2" stopOpacity="0.07" />
-            <Stop offset="100%" stopColor="#020617" stopOpacity="0" />
+            <Stop offset="0%" stopColor="#C4A574" stopOpacity="0.16" />
+            <Stop offset="40%" stopColor="#7EB8C9" stopOpacity="0.05" />
+            <Stop offset="100%" stopColor="#141210" stopOpacity="0" />
           </RadialGradient>
           <RadialGradient id="core" cx="50%" cy="50%" r="50%">
-            <Stop offset="0%" stopColor="#fff" stopOpacity="1" />
-            <Stop offset="45%" stopColor="#22D3EE" stopOpacity="0.45" />
-            <Stop offset="100%" stopColor="#8B5CF6" stopOpacity="0" />
+            <Stop offset="0%" stopColor="#F5ECDC" stopOpacity="1" />
+            <Stop offset="45%" stopColor="#C4A574" stopOpacity="0.4" />
+            <Stop offset="100%" stopColor="#141210" stopOpacity="0" />
           </RadialGradient>
         </Defs>
 
         <Circle cx={cx} cy={cy} r={size * 0.48} fill="url(#void)" />
-
-        {/* starfield */}
-        {Array.from({ length: 22 }).map((_, i) => {
-          const a = t * 0.08 + i * 0.9;
-          const rr = size * (0.12 + (i % 5) * 0.07);
-          return (
-            <Circle
-              key={`s-${i}`}
-              cx={cx + Math.cos(a) * rr}
-              cy={cy + Math.sin(a * 0.75) * rr * 0.62}
-              r={0.8 + (i % 3) * 0.4}
-              fill={i % 2 ? '#67E8F9' : '#C4B5FD'}
-              opacity={0.1 + (i % 4) * 0.04}
-            />
-          );
-        })}
 
         {guides.map((g, i) =>
           g.show ? (
@@ -638,9 +1138,10 @@ export function NetworkGlobe({
               rx={g.rx}
               ry={g.ry}
               stroke={g.color}
-              strokeWidth={i === 0 ? 1.35 : 1.1}
+              strokeWidth={g.sw}
+              strokeDasharray={g.dash}
               fill="none"
-              opacity={highlightId ? 0.35 : 0.9}
+              opacity={highlightId ? 0.22 : 0.85}
             />
           ) : null
         )}
@@ -649,23 +1150,23 @@ export function NetworkGlobe({
           <Path
             key={`e-${i}`}
             d={quadPath(e.x1, e.y1, e.x2, e.y2, e.bend)}
-            stroke={e.hot ? '#22D3EE' : e.ring === 1 ? '#A78BFA' : '#64748B'}
-            strokeWidth={e.hot ? 2.2 : e.ring === 1 ? 1.15 : 0.75}
+            stroke={e.hot ? Colors.accent : e.ring === 1 ? Colors.node1 : Colors.node3}
+            strokeWidth={e.hot ? (e.ring === 1 ? 3.1 : 2.6) : e.ring === 1 ? 1 : 0.65}
             fill="none"
-            opacity={e.hot ? 0.95 : e.o}
+            opacity={e.o}
             strokeLinecap="round"
           />
         ))}
 
         {particles.map((p, i) => (
-          <Circle key={`pt-${i}`} cx={p.x} cy={p.y} r={2.2} fill="#67E8F9" opacity={p.o} />
+          <Circle key={`pt-${i}`} cx={p.x} cy={p.y} r={2.2} fill={Colors.accent} opacity={p.o} />
         ))}
 
         <Circle
           cx={cx}
           cy={cy}
           r={coreSize * (0.92 + pulse * 0.28)}
-          stroke="#22D3EE"
+          stroke={Colors.accent}
           strokeWidth={1.5}
           fill="none"
           opacity={0.4 - pulse * 0.2}
@@ -674,10 +1175,10 @@ export function NetworkGlobe({
           cx={cx}
           cy={cy}
           r={coreSize * (1.15 + pulse * 0.4)}
-          stroke="#A78BFA"
+          stroke={Colors.cyan}
           strokeWidth={1}
           fill="none"
-          opacity={0.22 - pulse * 0.1}
+          opacity={0.18 - pulse * 0.08}
         />
         <Circle cx={cx} cy={cy} r={coreSize * 0.82} fill="url(#core)" opacity={0.5 + pulse * 0.1} />
       </Svg>
@@ -685,99 +1186,207 @@ export function NetworkGlobe({
       {sorted.map((n) => {
         if (!n.visible || n.occlude < 0.1) return null;
         const isEmpty = !!n.emptySlot;
-        const confidential = !!n.person.confidential;
-        const opacity = confidential
-          ? 1
-          : isEmpty
-            ? (0.5 + n.depthOpacity * 0.35) * n.occlude * (n.dim ? 0.25 : 1)
-            : (n.anonymous ? 0.28 : 0.45) * n.depthOpacity * n.occlude * (n.dim ? 0.22 : 1) +
-              (n.front && !n.anonymous && !n.dim ? 0.28 : 0);
-        const hot = !isEmpty && highlightId === n.person.id;
+        const isCluster = !!n.cluster;
+        const identityHidden = !isCluster && !isEmpty && isIdentityHidden(n.person);
+        const knownPath = !isEmpty && isKnownPathPerson(n.person);
+        const isKnownNode = knownPath && !isCluster;
+        const hot = !isEmpty && (highlightId === n.person.id || (isCluster && highlightId && n.cluster?.memberIds.includes(highlightId)));
+        const ringColor = layerRingColor(
+          n.person,
+          !!hot,
+          isCluster ? 'rgba(103,232,249,0.75)' : n.person.color,
+          { cluster: isCluster }
+        );
+        const showViaLabel =
+          isCluster &&
+          !!(n.person.via || n.cluster?.viaName) &&
+          (knownPath || isKnownPathPerson({ viaId: n.cluster?.viaId, degree: 2 }));
+        // Known (soft-add) nodes stay visibly darker than mutual Circle members.
+        const opacity = n.dim
+          ? 0.12 * n.occlude * n.depthOpacity
+          : isCluster
+            ? (0.7 + n.depthOpacity * 0.25) * n.occlude
+            : identityHidden
+              ? 0.9 * n.occlude * Math.max(0.7, n.depthOpacity)
+              : isKnownNode
+                ? (0.28 + n.depthOpacity * 0.22) * n.occlude
+              : isEmpty
+                ? (0.4 + n.depthOpacity * 0.28) * n.occlude
+                : n.asDot
+                  ? (0.4 + n.depthOpacity * 0.4) * n.occlude
+                  : (0.55 + n.depthOpacity * 0.4) * n.occlude + (n.front && n.ring === 1 ? 0.12 : 0);
+
         const showLabel =
           !isEmpty &&
-          (confidential
-            ? !compact && n.occlude > 0.35
-            : !n.anonymous &&
-              (hot ||
-                (!compact && n.ring === 1 && n.front && !highlightId && n.occlude > 0.75) ||
-                (compact && hot)));
-        const draw = confidential
-          ? Math.max(n.size, compact ? 32 : 44)
-          : compact
-            ? Math.min(n.size, n.ring === 1 ? 32 : 22)
-            : n.size;
+          !n.asDot &&
+          (isCluster
+            ? hot || clusterLabelIds.has(n.person.id)
+            : identityHidden
+              ? hot || confidentialLabelIds.has(n.person.id)
+              : hot ||
+                (n.ring === 1 && n.front && !highlightId && lod !== 'far' && n.occlude > 0.72));
+
+        const draw = isCluster
+          ? Math.max(n.size, lod === 'far' ? 22 : 30)
+          : isEmpty
+            ? Math.max(n.size * 1.18, 28)
+            : identityHidden
+              ? Math.max(n.size, 32)
+              : n.asDot
+                ? Math.max(7, Math.min(n.size, 11))
+                : n.size;
+        const hiddenLine = identityHidden ? privacyPublicLine(n.person) : '';
+        const hiddenRegion = identityHidden ? locationStateAbbr(n.person.location) : null;
+        const hit = Math.max(draw, isEmpty || n.asDot ? MIN_HIT - 4 : MIN_HIT);
 
         return (
           <View
             key={n.person.id}
             style={{
               position: 'absolute',
-              left: n.x - draw / 2,
-              top: n.y - draw / 2,
-              width: draw,
-              zIndex: Math.min(90, Math.max(1, n.zIndex)),
+              left: n.x - hit / 2,
+              top: n.y - hit / 2,
+              width: hit,
+              height: hit,
+              zIndex: Math.min(90, Math.max(1, n.zIndex + (isCluster ? 8 : 0))),
               alignItems: 'center',
+              justifyContent: 'center',
               opacity,
             }}
           >
             <Pressable
-              onPress={() => {
-                if (isEmpty) onInvite?.();
-                else if (!n.anonymous) press(n.person);
-              }}
+              onPress={() => pressNode(n)}
+              hitSlop={10}
               style={[
                 styles.node,
                 isEmpty && styles.emptyNode,
+                isCluster && styles.clusterNode,
+                n.asDot && styles.dotNode,
                 {
                   width: draw,
                   height: draw,
                   borderRadius: draw / 2,
                   borderColor: isEmpty
-                    ? 'rgba(167,139,250,0.55)'
-                    : confidential
-                      ? 'rgba(226,232,240,0.7)'
-                    : hot
-                      ? '#22D3EE'
-                      : n.onPath && highlightId
-                        ? '#A78BFA'
-                        : n.person.color,
-                  borderWidth: isEmpty ? 1.5 : confidential ? 2 : hot ? 2.6 : n.ring === 1 ? 2 : 1.2,
-                  // dashed can be flaky on some native builds — keep solid on phone
-                  ...(Platform.OS === 'web' && isEmpty ? { borderStyle: 'dashed' as const } : null),
-                  backgroundColor: confidential || isGhostToSecond(n.person) ? '#2A2A38' : '#0B1020',
-                  shadowColor: hot ? '#22D3EE' : n.person.color,
-                  shadowOpacity: isEmpty ? 0 : hot ? 0.8 : n.front ? 0.35 : 0.08,
-                  shadowRadius: hot ? 14 : 8,
+                    ? 'transparent'
+                    : identityHidden
+                      ? 'rgba(226,232,240,0.55)'
+                      : n.asDot
+                        ? layerIsKnown(n.person)
+                          ? 'rgba(156,163,175,0.55)'
+                          : 'rgba(52,211,153,0.45)'
+                        : ringColor,
+                  borderWidth: isEmpty ? 0 : n.asDot ? 1.2 : isCluster ? 1.8 : identityHidden ? 1.6 : hot ? 2.4 : n.ring === 1 ? 2 : 1.2,
+                  ...((Platform.OS === 'web' && isCluster) || isKnownNode
+                    ? { borderStyle: 'dashed' as const }
+                    : null),
+                  backgroundColor: isEmpty
+                    ? 'rgba(36, 32, 28, 0.35)'
+                    : isCluster
+                      ? 'rgba(8, 47, 73, 0.92)'
+                      : identityHidden
+                        ? '#1E1E2A'
+                        : isKnownNode
+                          ? 'rgba(18, 16, 14, 0.92)'
+                        : n.asDot
+                          ? n.person.color
+                          : Colors.bgElevated,
+                  shadowColor: hot
+                    ? Colors.accent
+                    : isCluster
+                      ? Colors.accent
+                      : layerIsKnown(n.person)
+                        ? LAYER_RING.known
+                        : LAYER_RING.circle,
+                  shadowOpacity: isEmpty || n.asDot ? 0 : hot ? 0.75 : isKnownNode ? 0.08 : n.front ? 0.28 : 0.06,
+                  shadowRadius: hot ? 12 : 6,
+                  overflow: isEmpty ? 'visible' : 'hidden',
                 },
               ]}
             >
               {isEmpty ? (
-                <Text
-                  style={{
-                    color: '#C4B5FD',
-                    fontSize: Math.max(14, n.size * 0.55),
-                    fontWeight: '500',
-                    lineHeight: Math.max(16, n.size * 0.6),
-                  }}
-                >
-                  +
+                <>
+                  <Svg
+                    width={draw}
+                    height={draw}
+                    style={StyleSheet.absoluteFill}
+                    pointerEvents="none"
+                  >
+                    <Circle
+                      cx={draw / 2}
+                      cy={draw / 2}
+                      r={Math.max(6, draw / 2 - 1.5)}
+                      fill="none"
+                      stroke="rgba(245, 236, 220, 0.42)"
+                      strokeWidth={1.35}
+                      strokeDasharray={`${Math.max(3, draw * 0.12)} ${Math.max(2.5, draw * 0.1)}`}
+                      strokeLinecap="round"
+                    />
+                  </Svg>
+                  <Text style={[styles.plusMark, { fontSize: Math.max(15, draw * 0.48) }]}>+</Text>
+                </>
+              ) : isCluster ? (
+                <Text style={[styles.clusterMark, { fontSize: Math.max(11, draw * 0.36) }]}>
+                  +{n.cluster!.count}
                 </Text>
-              ) : isGhostToSecond(n.person) || n.person.confidential ? (
-                <Text style={{ color: '#F8FAFC', fontSize: Math.max(16, draw * 0.42), fontWeight: '700' }}>
+              ) : n.asDot ? null : identityHidden ? (
+                <Text style={{ color: '#F8FAFC', fontSize: Math.max(14, draw * 0.4), fontWeight: '700' }}>
                   ?
                 </Text>
               ) : (
-                <Image source={avatarSource(n.person.photo)} style={styles.photo} />
+                <>
+                  <Image
+                    source={avatarSource(n.person.photo)}
+                    style={[styles.photo, isKnownNode && styles.photoKnown]}
+                  />
+                  {isKnownNode ? <View pointerEvents="none" style={styles.knownShade} /> : null}
+                </>
               )}
             </Pressable>
             {showLabel ? (
-              <Text style={[styles.nodeName, confidential && styles.nodeNameConfidential]} numberOfLines={2}>
-                {n.person.confidential
-                  ? n.person.profession
-                  : isGhostToSecond(n.person)
-                    ? 'Confidential'
-                    : n.person.firstName}
-              </Text>
+              <View style={styles.nodeLabelWrap}>
+                <Text
+                  style={[
+                    styles.nodeName,
+                    identityHidden && styles.nodeNameConfidential,
+                    isCluster && styles.nodeNameCluster,
+                    isKnownNode && styles.nodeNameKnown,
+                  ]}
+                  numberOfLines={isCluster ? 2 : identityHidden ? 2 : 1}
+                >
+                  {isCluster
+                    ? showViaLabel
+                      ? `via ${n.cluster!.viaName}`
+                      : `+${n.cluster!.count} more`
+                    : identityHidden
+                      ? hiddenLine
+                      : n.person.firstName}
+                </Text>
+                {!isCluster && identityHidden && hiddenRegion ? (
+                  <Text style={styles.nodeRole} numberOfLines={1}>
+                    Identity hidden
+                  </Text>
+                ) : !isCluster && !identityHidden && isKnownNode ? (
+                  <Text style={[styles.nodeRole, styles.nodeRoleKnown]} numberOfLines={1}>
+                    Known
+                  </Text>
+                ) : !isCluster &&
+                  !identityHidden &&
+                  knownPath &&
+                  n.ring >= 2 &&
+                  n.person.via ? (
+                  <Text style={styles.nodeRole} numberOfLines={1}>
+                    via {n.person.via}
+                  </Text>
+                ) : !isCluster &&
+                  !identityHidden &&
+                  n.ring === 1 &&
+                  n.person.showProfession !== false &&
+                  n.person.profession ? (
+                  <Text style={styles.nodeRole} numberOfLines={1}>
+                    {n.person.profession}
+                  </Text>
+                ) : null}
+              </View>
             ) : null}
           </View>
         );
@@ -806,36 +1415,58 @@ export function NetworkGlobe({
       <View style={[styles.centerLabel, { top: cy + coreSize / 2 + 8 }]} pointerEvents="none">
         <View style={styles.nameRow}>
           <Text style={styles.centerName}>{focus.firstName}</Text>
-          {focusId === 'me' && showFirst10k ? <First10kMedal size={18} /> : null}
         </View>
-        <Text style={styles.centerSub}>
-          {focusId === 'me' ? 'Your connections' : 'Tap again for profile'}
-        </Text>
       </View>
 
       {hideChrome ? null : (
         <>
-          <View style={styles.topControls}>
-            {focusId !== 'me' ? (
-              <Pressable style={styles.chipBtn} onPress={() => onFocusPerson(ME)}>
-                <Glyph name="home" size={13} color={Colors.accent} />
-                <Text style={styles.chipTxt}>My circle</Text>
+          {hideTopChrome ? null : (
+            <View style={styles.topControls}>
+              {focusId !== 'me' || expandedVia ? (
+                <Pressable
+                  style={styles.chipBtn}
+                  onPress={() => {
+                    setExpandedVia(null);
+                    if (focusId !== 'me') onFocusPerson(ME);
+                  }}
+                >
+                  <Glyph name="home" size={13} color={Colors.accent} />
+                  <Text style={styles.chipTxt}>My circle</Text>
+                </Pressable>
+              ) : (
+                <View style={styles.depthChip}>
+                  <Text style={styles.depthChipTxt}>{ringDepth === 1 ? 'Direct' : 'In reach'}</Text>
+                </View>
+              )}
+              <Pressable style={styles.chipBtn} onPress={reset}>
+                <Glyph name="locate" size={13} color={Colors.accent} />
+                <Text style={[styles.chipTxt, { color: Colors.accent }]}>Reset</Text>
               </Pressable>
-            ) : (
-              <View />
-            )}
-            <Pressable style={styles.chipBtn} onPress={reset}>
-              <Glyph name="locate" size={13} color={Colors.cyan} />
-              <Text style={[styles.chipTxt, { color: Colors.cyan }]}>Reset</Text>
-            </Pressable>
-          </View>
+            </View>
+          )}
 
           <View style={styles.zoomControls}>
-            <Pressable style={styles.zoomBtn} onPress={() => onZoomChange(clampZoom(zoom + 0.1))}>
-              <Glyph name="plus" size={18} color="#fff" />
+            <Pressable
+              style={[styles.zoomBtn, ringDepth === 1 && styles.zoomBtnOn]}
+              onPress={() => onZoomChange(stepRingZoom(zoom, 'in'))}
+              accessibilityLabel="Direct"
+            >
+              <Glyph
+                name="plus"
+                size={18}
+                color={ringDepth === 1 ? Colors.accent : Colors.text}
+              />
             </Pressable>
-            <Pressable style={styles.zoomBtn} onPress={() => onZoomChange(clampZoom(zoom - 0.1))}>
-              <Glyph name="minus" size={18} color="#fff" />
+            <Pressable
+              style={[styles.zoomBtn, ringDepth === 2 && styles.zoomBtnOn]}
+              onPress={() => onZoomChange(stepRingZoom(zoom, 'out'))}
+              accessibilityLabel="In reach"
+            >
+              <Glyph
+                name="minus"
+                size={18}
+                color={ringDepth === 2 ? Colors.accent : Colors.text}
+              />
             </Pressable>
           </View>
         </>
@@ -845,59 +1476,89 @@ export function NetworkGlobe({
 }
 
 const styles = StyleSheet.create({
-  wrap: { alignSelf: 'center' },
-  node: { overflow: 'hidden', backgroundColor: '#0B1020', alignItems: 'center', justifyContent: 'center' },
+  wrap: { alignSelf: 'center', overflow: 'visible' },
+  node: { overflow: 'hidden', backgroundColor: Colors.bgElevated, alignItems: 'center', justifyContent: 'center' },
   emptyNode: {
-    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    backgroundColor: 'transparent',
   },
+  clusterNode: {
+    overflow: 'visible',
+  },
+  dotNode: {
+    overflow: 'hidden',
+  },
+  plusMark: { color: 'rgba(245, 236, 220, 0.78)', fontWeight: '500' },
+  clusterMark: { color: Colors.cyan, fontWeight: '800', letterSpacing: -0.3 },
   core: {
     position: 'absolute',
-    borderColor: '#22D3EE',
-    borderWidth: 3,
-    shadowColor: '#22D3EE',
+    borderColor: Colors.accent,
+    borderWidth: 2.5,
+    shadowColor: Colors.accent,
   },
   photo: { width: '100%', height: '100%', borderRadius: 999 },
+  photoKnown: { opacity: 0.45 },
+  knownShade: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(10, 8, 6, 0.55)',
+    borderRadius: 999,
+  },
+  nodeLabelWrap: {
+    marginTop: 4,
+    alignItems: 'center',
+    width: 96,
+  },
   nodeName: {
-    marginTop: 3,
-    color: '#E5E7EB',
-    fontSize: 10,
-    fontWeight: '700',
-    width: 88,
+    color: 'rgba(245,236,220,0.92)',
+    fontFamily: Fonts.sansSemi,
+    fontSize: 11,
+    letterSpacing: 0.1,
+    width: 96,
     textAlign: 'center',
-    textShadowColor: '#000',
+    textShadowColor: 'rgba(2,6,23,0.9)',
+    textShadowRadius: 5,
+  },
+  nodeNameKnown: {
+    color: 'rgba(168, 162, 158, 0.88)',
+    fontFamily: Fonts.sansMedium,
+  },
+  nodeRole: {
+    marginTop: 1,
+    color: 'rgba(196,165,116,0.9)',
+    fontFamily: Fonts.sansMedium,
+    fontSize: 9,
+    letterSpacing: 0.15,
+    width: 96,
+    textAlign: 'center',
+  },
+  nodeRoleKnown: {
+    color: 'rgba(156, 163, 175, 0.85)',
+    fontFamily: Fonts.sansSemi,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    fontSize: 8,
+    textShadowColor: 'rgba(2,6,23,0.85)',
     textShadowRadius: 4,
   },
   nodeNameConfidential: {
     color: '#F8FAFC',
-    fontSize: 11,
-    width: 108,
-    lineHeight: 13,
+    fontSize: 10,
+    width: 100,
+    lineHeight: 12,
+  },
+  nodeNameCluster: {
+    color: Colors.cyan,
+    fontSize: 10,
+    width: 96,
+    lineHeight: 12,
   },
   centerLabel: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 220 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  centerName: { color: '#fff', fontSize: 16, fontWeight: '800' },
-  centerSub: { color: '#94A3B8', fontSize: 11, marginTop: 3 },
-  first10kBadge: {
-    marginTop: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: 'rgba(167,139,250,0.2)',
-    borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.55)',
-  },
-  first10kText: {
-    color: '#C4B5FD',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-  },
+  centerName: { color: Colors.text, fontSize: 16, fontWeight: '800', letterSpacing: -0.2 },
   topControls: {
     position: 'absolute',
-    top: 8,
-    left: 8,
-    right: 8,
+    top: 6,
+    left: 10,
+    right: 10,
     zIndex: 90,
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -906,23 +1567,40 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: 999,
-    backgroundColor: 'rgba(8,12,24,0.88)',
+    backgroundColor: Colors.bgElevated,
     borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.3)',
+    borderColor: 'rgba(196, 165, 116, 0.5)',
   },
   chipTxt: { color: Colors.accent, fontSize: 12, fontWeight: '700' },
-  zoomControls: { position: 'absolute', right: 8, bottom: 12, gap: 8, zIndex: 80 },
-  zoomBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    backgroundColor: 'rgba(8,12,24,0.9)',
+  depthChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: Colors.bgElevated,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.12)',
+    borderColor: 'rgba(196, 165, 116, 0.42)',
+  },
+  depthChipTxt: { color: Colors.accent, fontSize: 12, fontWeight: '700', letterSpacing: 0.2 },
+  zoomControls: { position: 'absolute', right: 14, bottom: 12, gap: 10, zIndex: 80 },
+  zoomBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: Colors.bgElevated,
+    borderWidth: 1,
+    borderColor: Colors.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.28,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+  },
+  zoomBtnOn: {
+    borderColor: 'rgba(196, 165, 116, 0.65)',
+    backgroundColor: Colors.accentSoft,
   },
 });

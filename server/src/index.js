@@ -543,6 +543,34 @@ app.post('/intros', async (req, res) => {
     const reason = String(req.body.reason || '');
     const targetConfidential = !!req.body.targetConfidential;
 
+    // Respect recipient / bridge privacy: allowIntroRequests === false blocks asks.
+    const gateIds = [toId, bridgeId].filter(Boolean);
+    if (gateIds.length) {
+      const { rows: privRows } = await query(
+        `SELECT user_id, privacy FROM profiles WHERE user_id = ANY($1::text[])`,
+        [gateIds]
+      );
+      for (const row of privRows) {
+        const priv =
+          row.privacy && typeof row.privacy === 'object'
+            ? row.privacy
+            : (() => {
+                try {
+                  return JSON.parse(row.privacy || '{}');
+                } catch {
+                  return {};
+                }
+              })();
+        if (priv.allowIntroRequests === false) {
+          return res.status(403).json({
+            ok: false,
+            code: 'INTROS_DISABLED',
+            error: 'This person is not accepting introduction requests.',
+          });
+        }
+      }
+    }
+
     // Rate limit: max 5 intro requests per user per rolling 5-day window
     const { rows: rateRows } = await query(
       `SELECT COUNT(*)::int AS cnt FROM intro_requests
@@ -761,14 +789,94 @@ app.put('/me/profile', async (req, res) => {
   const bio = String(req.body.bio ?? '');
   const photo = String(req.body.photo ?? '');
   const interests = Array.isArray(req.body.interests) ? req.body.interests : [];
-  await query(
-    `UPDATE profiles
-     SET name = $2, location = $3, profession = $4, company = $5, linkedin_handle = $6, pronouns = $7, bio = $8, photo = $9, interests = $10, updated_at = NOW()
-     WHERE user_id = $1`,
-    [user.id, name, location, profession, company, linkedinHandle, pronouns, bio, photo, JSON.stringify(interests)]
-  );
+  const privacy =
+    req.body.privacy && typeof req.body.privacy === 'object' ? req.body.privacy : null;
+
+  if (privacy) {
+    await query(
+      `UPDATE profiles
+       SET name = $2, location = $3, profession = $4, company = $5, linkedin_handle = $6,
+           pronouns = $7, bio = $8, photo = $9, interests = $10, privacy = $11::jsonb, updated_at = NOW()
+       WHERE user_id = $1`,
+      [
+        user.id,
+        name,
+        location,
+        profession,
+        company,
+        linkedinHandle,
+        pronouns,
+        bio,
+        photo,
+        JSON.stringify(interests),
+        JSON.stringify(privacy),
+      ]
+    );
+  } else {
+    await query(
+      `UPDATE profiles
+       SET name = $2, location = $3, profession = $4, company = $5, linkedin_handle = $6,
+           pronouns = $7, bio = $8, photo = $9, interests = $10, updated_at = NOW()
+       WHERE user_id = $1`,
+      [
+        user.id,
+        name,
+        location,
+        profession,
+        company,
+        linkedinHandle,
+        pronouns,
+        bio,
+        photo,
+        JSON.stringify(interests),
+      ]
+    );
+  }
   const { rows } = await query(`SELECT * FROM profiles WHERE user_id = $1`, [user.id]);
   res.json({ ok: true, profile: rows[0] });
+});
+
+/** Dedicated privacy update — merges into profiles.privacy JSON. */
+app.put('/me/privacy', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const incoming = req.body && typeof req.body === 'object' ? req.body : {};
+    const allowed = [
+      'showProfession',
+      'showInterests',
+      'allowFoFDiscovery',
+      'allowIntroRequests',
+      'shareProfessionalConnections',
+      'ghostToSecond',
+    ];
+    const patch = {};
+    for (const k of allowed) {
+      if (typeof incoming[k] === 'boolean') patch[k] = incoming[k];
+    }
+    const { rows: cur } = await query(`SELECT privacy FROM profiles WHERE user_id = $1`, [
+      user.id,
+    ]);
+    const prev =
+      cur[0]?.privacy && typeof cur[0].privacy === 'object'
+        ? cur[0].privacy
+        : (() => {
+            try {
+              return JSON.parse(cur[0]?.privacy || '{}');
+            } catch {
+              return {};
+            }
+          })();
+    const next = { ...prev, ...patch };
+    await query(
+      `UPDATE profiles SET privacy = $2::jsonb, updated_at = NOW() WHERE user_id = $1`,
+      [user.id, JSON.stringify(next)]
+    );
+    res.json({ ok: true, privacy: next });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Privacy update failed.' });
+  }
 });
 
 /** Match device contact emails to existing Circle users (for Know them). */
