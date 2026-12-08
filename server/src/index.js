@@ -21,12 +21,8 @@ import {
 } from './people.js';
 import { lookupLinkedInMatches } from './linkedin.js';
 import {
-  DEMO_OTP,
-  TEMP_OTP_BYPASS_CODE,
-  TEMP_OTP_BYPASS_ENABLED,
   checkTwilioVerify,
   hashOtpCode,
-  isTempOtpBypassCode,
   phoneDigits,
   sendOtp,
   sendSmsOtp,
@@ -232,6 +228,23 @@ app.post('/auth/signup', async (req, res) => {
     }
     if (phoneD.length < 10 || phoneD.length > 15) {
       return res.status(400).json({ ok: false, error: 'Enter a valid phone number.' });
+    }
+    // Require a completed SMS OTP for this phone before creating a new account.
+    {
+      const { rows: gates } = await query(
+        `SELECT phone FROM phone_otps
+         WHERE phone = $1 AND purpose = 'signup_verified' AND expires_at > NOW()
+         LIMIT 1`,
+        [phoneE164]
+      );
+      if (!gates.length) {
+        return res.status(403).json({
+          ok: false,
+          code: 'PHONE_NOT_VERIFIED',
+          error: 'Verify your phone with the SMS code before creating an account.',
+        });
+      }
+      await query(`DELETE FROM phone_otps WHERE phone = $1`, [phoneE164]);
     }
     // Internal handle only — client auto-builds from name+phone; never a signup form field.
     if (!/^[a-z0-9._]{3,20}$/.test(username)) {
@@ -983,29 +996,10 @@ async function handleOtpSend(req, res) {
       }
     }
 
-    let sent;
-    try {
-      sent = await sendOtp({ phoneE164, purpose });
-    } catch (err) {
-      // TEMPORARY — carrier block while A2P/TF pending: still open OTP challenge with 123456.
-      if (TEMP_OTP_BYPASS_ENABLED) {
-        console.warn(`[otp] TEMP bypass on send error: ${err.message}`);
-        sent = {
-          mode: 'temp_bypass',
-          code: TEMP_OTP_BYPASS_CODE,
-          demoCode: TEMP_OTP_BYPASS_CODE,
-          message:
-            'SMS delivery is blocked pending Twilio carrier verification. Temporary code: 123456.',
-        };
-      } else {
-        throw err;
-      }
-    }
+    const sent = await sendOtp({ phoneE164, purpose });
     const expires = new Date(Date.now() + 10 * 60 * 1000);
-    // Messages + sandbox + temp bypass: hash our generated code. Verify mode: Twilio holds the code.
-    const plainCode =
-      sent.code ||
-      (sent.mode === 'sandbox' || sent.mode === 'temp_bypass' ? DEMO_OTP : null);
+    // Messages API: hash our generated code. Verify mode: Twilio holds the code.
+    const plainCode = sent.code || null;
     const codeHash = plainCode ? hashOtpCode(plainCode, phoneE164) : null;
 
     await query(
@@ -1030,8 +1024,6 @@ async function handleOtpSend(req, res) {
       ok: true,
       message: sent.message,
       deliveredTo: email ? ['phone', 'email'] : ['phone'],
-      demoCode:
-        sent.mode === 'sandbox' || sent.mode === 'temp_bypass' ? DEMO_OTP : undefined,
       provider: sent.mode,
     });
   } catch (err) {
@@ -1064,14 +1056,7 @@ async function handleOtpVerify(req, res) {
     await query(`UPDATE phone_otps SET attempts = attempts + 1 WHERE phone = $1`, [phoneE164]);
 
     let approved = false;
-    // TEMPORARY — accept 123456 only when this challenge was issued as bypass/sandbox
-    // (SMS failed or Twilio unset). Never accept it against a real Twilio delivery.
-    if (
-      isTempOtpBypassCode(code) &&
-      (row.provider === 'temp_bypass' || row.provider === 'sandbox')
-    ) {
-      approved = true;
-    } else if (row.provider === 'twilio_verify') {
+    if (row.provider === 'twilio_verify') {
       approved = Boolean(await checkTwilioVerify({ phoneE164, code }));
     } else if (row.code_hash) {
       approved = hashOtpCode(code, phoneE164) === row.code_hash;
@@ -1085,6 +1070,21 @@ async function handleOtpVerify(req, res) {
     await query(`DELETE FROM phone_otps WHERE phone = $1`, [phoneE164]);
 
     if (purpose === 'signup') {
+      // Keep a short-lived marker so /auth/signup cannot skip SMS verification.
+      const gateExpires = new Date(Date.now() + 15 * 60 * 1000);
+      await query(
+        `INSERT INTO phone_otps (phone, purpose, code_hash, provider, attempts, email, expires_at)
+         VALUES ($1,'signup_verified',NULL,'twilio_verify',0,'',$2)
+         ON CONFLICT (phone) DO UPDATE SET
+           purpose = 'signup_verified',
+           code_hash = NULL,
+           provider = 'twilio_verify',
+           attempts = 0,
+           email = '',
+           expires_at = EXCLUDED.expires_at,
+           created_at = NOW()`,
+        [phoneE164, gateExpires.toISOString()]
+      );
       return res.json({ ok: true, purpose, verified: true });
     }
 

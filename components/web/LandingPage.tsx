@@ -385,9 +385,7 @@ export default function LandingPage() {
         setOtpCode('');
         setOtpError('');
         setOtpInfo(
-          otp.demoCode || otp.message
-            ? otp.message || `Temporary code: ${otp.demoCode}`
-            : `Code sent to ${maskPhone(phone)}${signupEmail.trim() ? ' and your email' : ''}.`
+          `Code sent to ${maskPhone(phone)}${signupEmail.trim() ? ' and your email' : ''}.`
         );
         setResendIn(OTP_RESEND_COOLDOWN_SEC);
         setPhase('otp');
@@ -413,9 +411,7 @@ export default function LandingPage() {
         setOtpCode('');
         setOtpError('');
         setOtpInfo(
-          otp.demoCode || otp.message
-            ? otp.message || `Temporary code: ${otp.demoCode}`
-            : `Code sent to ${maskPhone(email)}${onFileEmail ? ' and your email on file' : ''}.`
+          `Code sent to ${maskPhone(email)}${onFileEmail ? ' and your email on file' : ''}.`
         );
         setResendIn(OTP_RESEND_COOLDOWN_SEC);
         setPhase('otp');
@@ -511,9 +507,7 @@ export default function LandingPage() {
       }
       setOtpCode('');
       setOtpInfo(
-        otp.demoCode || otp.message
-          ? otp.message || `Temporary code: ${otp.demoCode}`
-          : `New code sent to ${maskPhone(targetPhone)}${onFileEmail ? ' and email' : ''}.`
+        `New code sent to ${maskPhone(targetPhone)}${onFileEmail ? ' and email' : ''}.`
       );
       setResendIn(OTP_RESEND_COOLDOWN_SEC);
     } finally {

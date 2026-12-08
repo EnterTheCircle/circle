@@ -22,8 +22,7 @@ export type OtpChallenge = {
 };
 
 /**
- * Start OTP. Always “sent” to phone; if email provided, also noted for dual delivery.
- * When SMS is blocked (temp bypass), `demoCode` / `message` tell the client what to show.
+ * Start OTP. Always sent to phone via Twilio; if email provided, also noted for dual delivery.
  */
 export async function sendPhoneOtp(
   phone: string,
