@@ -189,6 +189,17 @@ export const api = {
       token,
       body: JSON.stringify(body),
     }),
+  phraseMine: (token: string) =>
+    request<{
+      phrase: string;
+      secondsLeft: number;
+      bucket: number;
+      pending?: Record<string, unknown>[];
+    }>('/connect/phrase/mine', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({}),
+    }),
   phraseActivate: (
     body: { theirPhrase: string; myPhrase: string; myName: string },
     token?: string
@@ -199,9 +210,31 @@ export const api = {
       body: JSON.stringify(body),
     }),
   phraseConfirm: (body: { theirPhrase: string; myName: string }, token?: string) =>
-    request<{ pending: Record<string, unknown> }>('/connect/phrase/confirm', {
-      method: 'POST',
+    request<{ pending: Record<string, unknown>; peer?: { id: string; name: string } }>(
+      '/connect/phrase/confirm',
+      {
+        method: 'POST',
+        token,
+        body: JSON.stringify(body),
+      }
+    ),
+  inviteGet: (token: string) =>
+    request<{ invite: { token: string; createdAt: number; used: boolean } }>('/connect/invite', {
       token,
+    }),
+  inviteMint: (token: string) =>
+    request<{ invite: { token: string; createdAt: number; used: boolean } }>(
+      '/connect/invite/mint',
+      {
+        method: 'POST',
+        token,
+        body: JSON.stringify({}),
+      }
+    ),
+  inviteConsume: (body: { token: string }, authToken?: string) =>
+    request<{ peer: { id: string; name: string }; method: string }>('/connect/invite/consume', {
+      method: 'POST',
+      token: authToken,
       body: JSON.stringify(body),
     }),
   /** Send phone OTP (signup | login | recovery). */

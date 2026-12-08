@@ -29,6 +29,16 @@ import {
   smsProviderStatus,
   toE164,
 } from './sms.js';
+import {
+  activatePhrase,
+  confirmPhrase,
+  consumeInviteToken,
+  ensureConnectTables,
+  getActiveInviteToken,
+  listPendingForUser,
+  mintInviteToken,
+  registerLivePhrase,
+} from './connect.js';
 
 function publicJoinUrl(code) {
   const base = (process.env.PUBLIC_WEB_URL || 'https://enterthecircle.github.io/circle').replace(
@@ -1174,6 +1184,7 @@ async function boot() {
     process.exit(1);
   }
   await migrate();
+  await ensureConnectTables();
   try {
     const surya = await findSurya();
     if (!surya) {
@@ -1191,6 +1202,93 @@ async function boot() {
     console.log(`circle-api listening on ${PORT}`);
   });
 }
+
+/** Running phrase — register live claim for current 30s bucket. */
+app.post('/connect/phrase/mine', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const live = await registerLivePhrase(user);
+    const pending = await listPendingForUser(user.id);
+    res.json({ ok: true, ...live, pending });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not refresh phrase.' });
+  }
+});
+
+app.post('/connect/phrase/activate', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const result = await activatePhrase({
+      user,
+      theirPhrase: req.body.theirPhrase,
+      myPhrase: req.body.myPhrase,
+      myName: req.body.myName || user.name,
+    });
+    if (!result.ok) return res.status(result.status || 400).json({ ok: false, error: result.error });
+    res.json({ ok: true, pending: result.pending });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Phrase activate failed.' });
+  }
+});
+
+app.post('/connect/phrase/confirm', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const result = await confirmPhrase({
+      user,
+      theirPhrase: req.body.theirPhrase,
+      myName: req.body.myName || user.name,
+    });
+    if (!result.ok) return res.status(result.status || 400).json({ ok: false, error: result.error });
+    res.json({ ok: true, pending: result.pending, peer: result.peer });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Phrase confirm failed.' });
+  }
+});
+
+/** One-time invite token for link + QR (same burn/regenerate logic). */
+app.get('/connect/invite', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const invite = await getActiveInviteToken(user);
+    res.json({ ok: true, invite });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Invite lookup failed.' });
+  }
+});
+
+app.post('/connect/invite/mint', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const invite = await mintInviteToken(user);
+    res.json({ ok: true, invite });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Invite mint failed.' });
+  }
+});
+
+app.post('/connect/invite/consume', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const result = await consumeInviteToken({ user, token: req.body.token });
+    if (!result.ok) return res.status(result.status || 400).json({ ok: false, error: result.error });
+    res.json({ ok: true, peer: result.peer, method: result.method });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Invite redeem failed.' });
+  }
+});
 
 /**
  * Record an invite. Invites land in Known only — never create a Circle edge.
