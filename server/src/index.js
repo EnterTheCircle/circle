@@ -51,7 +51,8 @@ app.use(
     origin: ORIGIN === '*' ? true : ORIGIN.split(',').map((s) => s.trim()),
   })
 );
-app.use(express.json({ limit: '2mb' }));
+// Profile photos are often data-URLs; allow room for a compressed JPEG.
+app.use(express.json({ limit: '8mb' }));
 
 app.get('/health', (_req, res) => {
   res.json({ ok: true, service: 'circle-api' });
@@ -334,7 +335,7 @@ app.post('/auth/signup', async (req, res) => {
         'Member',
         'Building meaningful connections in the real world. Your circle is your world.',
         JSON.stringify([]),
-        `local:${(Buffer.from(name).reduce((a, b) => a + b, 0) % 8) + 1}`,
+        '', // no stock portrait — client shows neutral silhouette until they upload
       ]
     );
 
@@ -412,6 +413,19 @@ app.post('/auth/signup', async (req, res) => {
   }
 });
 
+/** Phone variants for lookup: E.164, full digits, and US national 10-digit. */
+function phoneLookupKeys(raw) {
+  const keyE164 = toE164(raw);
+  const keyD = phoneDigits(keyE164);
+  const national10 =
+    keyD.length === 11 && keyD.startsWith('1')
+      ? keyD.slice(1)
+      : keyD.length === 10
+        ? keyD
+        : '';
+  return { keyE164, keyD, national10 };
+}
+
 app.post('/auth/signin', async (req, res) => {
   try {
     const key = String(req.body.username || '')
@@ -419,14 +433,16 @@ app.post('/auth/signin', async (req, res) => {
       .toLowerCase()
       .replace(/^@/, '');
     const password = String(req.body.password || '');
-    const keyE164 = toE164(key);
-    const keyD = phoneDigits(keyE164);
+    const { keyE164, keyD, national10 } = phoneLookupKeys(key);
     const { rows } = await query(
       `SELECT * FROM users
        WHERE username = $1 OR email = $1
-          OR ($2 <> '' AND (phone = $2 OR phone = $3 OR credential = $2 OR credential = $3))
+          OR ($2 <> '' AND (
+                phone = $2 OR phone = $3 OR phone = $4
+             OR credential = $2 OR credential = $3 OR credential = $4
+          ))
        LIMIT 1`,
-      [key, keyE164, keyD]
+      [key, keyE164, keyD, national10 || null]
     );
     const user = rows[0];
     if (!user) return res.status(401).json({ ok: false, error: 'Incorrect phone number or password.' });
@@ -434,8 +450,12 @@ app.post('/auth/signin', async (req, res) => {
     if (hash !== user.password_hash) {
       return res.status(401).json({ ok: false, error: 'Incorrect phone number or password.' });
     }
+    // Heal bare 10-digit phones to E.164 so future OTP/login lookups are consistent.
+    if (keyE164 && phoneDigits(user.phone || '') !== phoneDigits(keyE164)) {
+      await query(`UPDATE users SET phone = $1 WHERE id = $2`, [keyE164, user.id]);
+    }
     const token = await createSession(user.id);
-    res.json({ ok: true, token, user: publicUser(user) });
+    res.json({ ok: true, token, user: publicUser({ ...user, phone: keyE164 || user.phone }) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ ok: false, error: 'Sign in failed.' });
@@ -842,9 +862,13 @@ async function handleOtpSend(req, res) {
     const email = String(req.body.email || '').trim().toLowerCase();
 
     if (purpose === 'login' || purpose === 'recovery') {
+      const national10 = d.length === 11 && d.startsWith('1') ? d.slice(1) : d.length === 10 ? d : '';
       const { rows } = await query(
-        `SELECT id FROM users WHERE phone = $1 OR phone = $2 OR credential = $1 OR credential = $2 LIMIT 1`,
-        [phoneE164, d]
+        `SELECT id FROM users
+         WHERE phone = $1 OR phone = $2 OR phone = $3
+            OR credential = $1 OR credential = $2 OR credential = $3
+         LIMIT 1`,
+        [phoneE164, d, national10 || null]
       );
       if (!rows.length) {
         return res.status(404).json({ ok: false, error: 'No account for that phone number.' });
@@ -957,9 +981,13 @@ async function handleOtpVerify(req, res) {
     }
 
     const d = phoneDigits(phoneE164);
+    const national10 = d.length === 11 && d.startsWith('1') ? d.slice(1) : d.length === 10 ? d : '';
     const users = await query(
-      `SELECT * FROM users WHERE phone = $1 OR phone = $2 OR credential = $1 OR credential = $2 LIMIT 1`,
-      [phoneE164, d]
+      `SELECT * FROM users
+       WHERE phone = $1 OR phone = $2 OR phone = $3
+          OR credential = $1 OR credential = $2 OR credential = $3
+       LIMIT 1`,
+      [phoneE164, d, national10 || null]
     );
     const user = users.rows[0];
     if (!user) {

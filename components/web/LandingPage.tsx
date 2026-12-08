@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
-  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -17,10 +16,11 @@ import { router } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AccountState, useApp } from '@/context/AppContext';
-import { CircleChannel } from '@/lib/circleAuth';
 import { LocationPicker } from '@/components/LocationPicker';
 import { Colors, Fonts, Radii } from '@/constants/theme';
 import {
+  CircleChannel,
+  getApiToken,
   checkOptionalEmail,
   checkPhone,
   findEmailForPhone,
@@ -38,12 +38,10 @@ import {
   verifyPhoneOtp,
 } from '@/lib/phoneOtp';
 import { defaultAvatar } from '@/constants/mockData';
-import { api, apiEnabled } from '@/lib/api';
+import { api } from '@/lib/api';
 
-import { Ionicons } from '@expo/vector-icons';
 import { CircleMark, Logo } from '@/components/Logo';
 import { BRAND } from '@/lib/brand';
-import { handleFromLinkedInUrl, linkedInProfileUrl } from '@/lib/linkedinHandle';
 /** Native driver is flaky for multi-prop web animations — callbacks never fire. */
 const NATIVE = Platform.OS !== 'web';
 
@@ -51,23 +49,6 @@ type Phase = 'landing' | 'story' | 'auth' | 'otp';
 /** Primary: phone + password. Recovery + one-time sign-on: OTP (no password-reset form). */
 type AuthMode = 'signin' | 'signup' | 'forgot' | 'otp_login';
 type OtpIntent = 'signup' | 'recovery' | 'login';
-/** Sign-up: LinkedIn match first, then account credentials. */
-type SignupStep = 'match' | 'account';
-
-type LinkedInCandidate = {
-  id: string;
-  name: string;
-  profession: string;
-  company?: string;
-  location: string;
-  interests: string[];
-  languages: string[];
-  headline: string;
-  photoUrl?: string;
-  linkedinUrl?: string;
-  rationale?: string;
-};
-
 const NODES = [
   { angle: 12, r: 0.48, size: 11 },
   { angle: 48, r: 0.56, size: 14 },
@@ -91,8 +72,8 @@ const STORY_STEPS = [
     glyph: '◎',
   },
   {
-    title: 'Import your profile',
-    body: 'Picture, hometown, languages, interests. Soft LinkedIn suggest — confirm before anything saves.',
+    title: 'Build your profile',
+    body: 'Add a photo, hometown, languages, interests.',
     glyph: '⌕',
   },
   {
@@ -108,23 +89,18 @@ const STORY_STEPS = [
 export default function LandingPage() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const { enterFromLanding, recognizeFounder, updateProfile, showToast } = useApp();
+  const { enterFromLanding, enterReturningUser, recognizeFounder, updateProfile } =
+    useApp();
   const [phase, setPhase] = useState<Phase>('landing');
   const [storyIndex, setStoryIndex] = useState(0);
   const [authMode, setAuthMode] = useState<AuthMode>('signin');
-  const [signupStep, setSignupStep] = useState<SignupStep>('match');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
-  const [profession, setProfession] = useState('');
-  const [company, setCompany] = useState('');
-  const [photo, setPhoto] = useState('');
-  const [interests, setInterests] = useState<string[]>([]);
-  const [languages, setLanguages] = useState<string[]>([]);
-  const [linkedinHandle, setLinkedinHandle] = useState('');
-  const [candidates, setCandidates] = useState<LinkedInCandidate[]>([]);
-  const [pickedId, setPickedId] = useState<string | null>(null);
-  const [lookupBusy, setLookupBusy] = useState(false);
-  const [lookupNote, setLookupNote] = useState('');
+  const [profession] = useState('');
+  const [company] = useState('');
+  const [photo] = useState('');
+  const [interests] = useState<string[]>([]);
+  const [languages] = useState<string[]>([]);
   const [phone, setPhone] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
   const [channel, setChannel] = useState<CircleChannel>('whatsapp');
@@ -287,7 +263,7 @@ export default function LandingPage() {
     displayName: string,
     handle: string,
     contactChannel: AccountState['contactChannel'] = 'email',
-    opts?: { username?: string; phone?: string }
+    opts?: { username?: string; phone?: string; returning?: boolean }
   ) => {
     const accountPhone = (opts?.phone || phone).trim();
     const account: AccountState = {
@@ -296,112 +272,53 @@ export default function LandingPage() {
       contactChannel,
       contactHandle: handle,
     };
-    updateProfile({
-      name: displayName,
-      photo: photo || defaultAvatar(displayName),
-      location: city.trim(),
-      profession: profession.trim(),
-      company: company.trim(),
-      interests,
-      languages: languages.length ? languages : ['English'],
-      ...(linkedinHandle ? { linkedinHandle } : {}),
-    });
-    await AsyncStorage.removeItem('circle.guide.v2');
-    await enterFromLanding(account);
-    if (opts?.username?.toLowerCase() === 'founder') recognizeFounder();
-    // Index: setup-profile → layers-intro → tabs (how-to retired).
-    router.replace('/');
-  };
-
-  const applyLinkedInCandidate = async (card: LinkedInCandidate) => {
-    setPickedId(card.id);
-    setLookupBusy(true);
-    setAuthError('');
-    try {
-      // Prefer richer public-knowledge fill from the chosen LinkedIn URL (OpenAI again — not a LinkedIn API).
-      let enriched = card;
-      if (apiEnabled && card.linkedinUrl) {
-        const res = await api.linkedInLookup({
-          firstName: (card.name.split(/\s+/)[0] || firstName).trim(),
-          lastName: (card.name.split(/\s+/).slice(1).join(' ') || lastName).trim(),
-          profession: card.profession || profession.trim(),
-          company: card.company,
-          location: card.location,
-        });
-        if (res.ok && (res.candidates || []).length) {
-          const same =
-            res.candidates.find(
-              (c) =>
-                handleFromLinkedInUrl(c.linkedinUrl || '') ===
-                handleFromLinkedInUrl(card.linkedinUrl || '')
-            ) || res.candidates[0];
-          if (same) enriched = same as LinkedInCandidate;
+    if (opts?.returning) {
+      // Returning sign-in: never overwrite the saved photo with an empty/default avatar.
+      updateProfile({ name: displayName });
+      // Skip make-this-you + Known/Circle explainer.
+      await enterReturningUser(account);
+      try {
+        const token = await getApiToken();
+        if (token) {
+          const me = await api.me(token);
+          if (me.ok && me.profile) {
+            const pr = me.profile;
+            const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+            const list = (v: unknown) =>
+              Array.isArray(v) && v.length ? (v as string[]) : undefined;
+            updateProfile({
+              name: str(pr.name) || displayName,
+              ...(str(pr.photo) ? { photo: str(pr.photo) } : {}),
+              ...(str(pr.location) ? { location: str(pr.location) } : {}),
+              ...(str(pr.profession) ? { profession: str(pr.profession) } : {}),
+              ...(str(pr.company) ? { company: str(pr.company) } : {}),
+              ...(str(pr.pronouns) ? { pronouns: str(pr.pronouns) } : {}),
+              ...(str(pr.bio) ? { bio: str(pr.bio) } : {}),
+              ...(list(pr.interests) ? { interests: list(pr.interests) } : {}),
+              ...(list(pr.languages) ? { languages: list(pr.languages) } : {}),
+              ...(str(pr.linkedinHandle) ? { linkedinHandle: str(pr.linkedinHandle) } : {}),
+            });
+          }
         }
+      } catch {
+        // Hydrate is best-effort; local profile stays as-is.
       }
-      const parts = enriched.name.trim().split(/\s+/).filter(Boolean);
-      if (parts[0]) setFirstName(parts[0]);
-      if (parts.length > 1) setLastName(parts.slice(1).join(' '));
-      setProfession(enriched.profession || enriched.headline || profession);
-      setCompany(enriched.company || '');
-      if (enriched.location) setCity(enriched.location);
-      setInterests(enriched.interests || []);
-      setLanguages(enriched.languages?.length ? enriched.languages : ['English']);
-      if (enriched.photoUrl) setPhoto(enriched.photoUrl);
-      const handle = handleFromLinkedInUrl(enriched.linkedinUrl || card.linkedinUrl || '');
-      if (handle) {
-        setLinkedinHandle(handle);
-        setChannel('linkedin');
-        setCredential(linkedInProfileUrl(handle));
-      }
-      setSignupStep('account');
-      showToast('Profile matched — finish account details');
-    } finally {
-      setLookupBusy(false);
-    }
-  };
-
-  const runLinkedInLookup = async () => {
-    if (lookupBusy) return;
-    if (!firstName.trim() || !lastName.trim()) {
-      setAuthError('Enter first and last name to search.');
-      return;
-    }
-    if (!profession.trim()) {
-      setAuthError('Add a profession.');
-      return;
-    }
-    if (!apiEnabled) {
-      setAuthError('Circle API is not configured — cannot look up LinkedIn matches.');
-      return;
-    }
-    setAuthError('');
-    setLookupBusy(true);
-    setLookupNote('');
-    setCandidates([]);
-    setPickedId(null);
-    try {
-      // Live path only: Circle API → OpenAI prompt (no LinkedIn API, no mock samples).
-      const res = await api.linkedInLookup({
-        firstName: firstName.trim(),
-        lastName: lastName.trim(),
+    } else {
+      updateProfile({
+        name: displayName,
+        photo: photo || defaultAvatar(displayName),
+        location: city.trim(),
         profession: profession.trim(),
-        location: city.trim() || undefined,
+        company: company.trim(),
+        interests,
+        languages: languages.length ? languages : ['English'],
       });
-      if (!res.ok) {
-        setAuthError(res.error || 'LinkedIn lookup failed.');
-        setLookupNote('');
-        return;
-      }
-      const list = (res.candidates || []) as LinkedInCandidate[];
-      if (!list.length) {
-        setAuthError('No matches found.');
-        return;
-      }
-      setCandidates(list);
-      setLookupNote('');
-    } finally {
-      setLookupBusy(false);
+      await AsyncStorage.removeItem('circle.guide.v2');
+      await enterFromLanding(account);
     }
+    if (opts?.username?.toLowerCase() === 'founder') recognizeFounder();
+    // Index routes: first-time → setup-profile; returning → tabs.
+    router.replace('/');
   };
 
   const submitAuth = async () => {
@@ -420,15 +337,11 @@ export default function LandingPage() {
           res.session.name,
           res.session.credential || res.session.email,
           res.session.channel || 'email',
-          { username: res.session.username, phone: res.session.phone }
+          { username: res.session.username, phone: res.session.phone, returning: true }
         );
         return;
       }
       if (authMode === 'signup') {
-        if (signupStep === 'match') {
-          setAuthError('Find your LinkedIn profile first, or skip to account setup.');
-          return;
-        }
         const fn = firstName.trim();
         const ln = lastName.trim();
         if (fn.length < 1 || ln.length < 1) {
@@ -453,15 +366,10 @@ export default function LandingPage() {
           setAuthError(emailError);
           return;
         }
-        const liCred =
-          channel === 'linkedin'
-            ? credential.trim() || (linkedinHandle ? linkedInProfileUrl(linkedinHandle) : '')
-            : credential.trim();
-        if (channel !== 'whatsapp' && channel !== 'imessage' && liCred.length < 2) {
+        if (channel !== 'whatsapp' && channel !== 'imessage' && credential.trim().length < 2) {
           setAuthError('Add how people should reach you.');
           return;
         }
-        if (channel === 'linkedin' && liCred) setCredential(liCred);
         const otp = await sendPhoneOtp(phone.trim(), {
           purpose: 'signup',
           email: signupEmail.trim() || undefined,
@@ -474,7 +382,9 @@ export default function LandingPage() {
         setOtpCode('');
         setOtpError('');
         setOtpInfo(
-          `Code sent to ${maskPhone(phone)}${signupEmail.trim() ? ' and your email' : ''}.`
+          otp.demoCode || otp.message
+            ? otp.message || `Temporary code: ${otp.demoCode}`
+            : `Code sent to ${maskPhone(phone)}${signupEmail.trim() ? ' and your email' : ''}.`
         );
         setResendIn(OTP_RESEND_COOLDOWN_SEC);
         setPhase('otp');
@@ -488,7 +398,7 @@ export default function LandingPage() {
         }
         const onFileEmail = await findEmailForPhone(email);
         const otp = await sendPhoneOtp(email.trim(), {
-          purpose: authMode === 'forgot' ? 'recovery' : 'login',
+          purpose: 'login',
           email: onFileEmail,
         });
         if (!otp.ok) {
@@ -496,11 +406,13 @@ export default function LandingPage() {
           return;
         }
         setPhone(email);
-        setOtpIntent(authMode === 'forgot' ? 'recovery' : 'login');
+        setOtpIntent('login');
         setOtpCode('');
         setOtpError('');
         setOtpInfo(
-          `Code sent to ${maskPhone(email)}${onFileEmail ? ' and your email on file' : ''}.`
+          otp.demoCode || otp.message
+            ? otp.message || `Temporary code: ${otp.demoCode}`
+            : `Code sent to ${maskPhone(email)}${onFileEmail ? ' and your email on file' : ''}.`
         );
         setResendIn(OTP_RESEND_COOLDOWN_SEC);
         setPhase('otp');
@@ -514,20 +426,15 @@ export default function LandingPage() {
   const completeSignupAfterOtp = async () => {
     const fn = firstName.trim();
     const ln = lastName.trim();
-    const nextChannel = channel === 'whatsapp' && linkedinHandle ? 'linkedin' : channel;
     const reachCredential =
-      nextChannel === 'whatsapp' || nextChannel === 'imessage'
-        ? phone.trim()
-        : nextChannel === 'linkedin' && linkedinHandle
-          ? linkedInProfileUrl(linkedinHandle)
-          : credential.trim();
+      channel === 'whatsapp' || channel === 'imessage' ? phone.trim() : credential.trim();
     const res = await signUp({
       firstName: fn,
       lastName: ln,
       password,
       phone: phone.trim(),
       email: signupEmail.trim(),
-      channel: nextChannel,
+      channel,
       credential: reachCredential,
       location: city.trim(),
     });
@@ -572,7 +479,11 @@ export default function LandingPage() {
         sessionRes.session.name,
         sessionRes.session.credential || sessionRes.session.email,
         sessionRes.session.channel || 'email',
-        { username: sessionRes.session.username, phone: sessionRes.session.phone || targetPhone }
+        {
+          username: sessionRes.session.username,
+          phone: sessionRes.session.phone || targetPhone,
+          returning: true,
+        }
       );
     } finally {
       setBusy(false);
@@ -588,7 +499,7 @@ export default function LandingPage() {
       const onFileEmail =
         otpIntent === 'signup' ? signupEmail.trim() || undefined : await findEmailForPhone(targetPhone);
       const otp = await sendPhoneOtp(targetPhone, {
-        purpose: otpIntent === 'signup' ? 'signup' : otpIntent === 'recovery' ? 'recovery' : 'login',
+        purpose: otpIntent === 'signup' ? 'signup' : 'login',
         email: onFileEmail,
       });
       if (!otp.ok) {
@@ -597,7 +508,9 @@ export default function LandingPage() {
       }
       setOtpCode('');
       setOtpInfo(
-        `New code sent to ${maskPhone(targetPhone)}${onFileEmail ? ' and email' : ''}.`
+        otp.demoCode || otp.message
+          ? otp.message || `Temporary code: ${otp.demoCode}`
+          : `New code sent to ${maskPhone(targetPhone)}${onFileEmail ? ' and email' : ''}.`
       );
       setResendIn(OTP_RESEND_COOLDOWN_SEC);
     } finally {
@@ -799,9 +712,7 @@ export default function LandingPage() {
           : 'Send code';
 
     const credentialHint =
-      channel === 'linkedin'
-        ? 'LinkedIn profile link'
-        : channel === 'whatsapp'
+      channel === 'whatsapp'
           ? 'WhatsApp number'
           : channel === 'imessage'
             ? 'iMessage number'
@@ -854,7 +765,6 @@ export default function LandingPage() {
               <Pressable
                 onPress={() => {
                   setAuthMode('signup');
-                  setSignupStep('match');
                   setAuthError('');
                 }}
                 style={[styles.authTab, authMode === 'signup' && styles.authTabOn]}
@@ -866,12 +776,8 @@ export default function LandingPage() {
             </View>
           ) : null}
 
-          {authMode === 'signup' && signupStep === 'match' ? (
-            <View style={styles.linkedinFirst}>
-              <View style={styles.linkedinFirstHeader}>
-                <Ionicons name="logo-linkedin" size={26} color={Colors.accent} />
-                <Text style={styles.linkedinFirstTitle}>LinkedIn</Text>
-              </View>
+          {authMode === 'signup' ? (
+            <>
               <View style={styles.nameRow}>
                 <TextInput
                   value={firstName}
@@ -879,6 +785,8 @@ export default function LandingPage() {
                   placeholder="First name"
                   placeholderTextColor={Colors.textMuted}
                   autoCapitalize="words"
+                  autoComplete="given-name"
+                  textContentType="givenName"
                   style={[styles.input, styles.nameInput]}
                 />
                 <TextInput
@@ -887,94 +795,11 @@ export default function LandingPage() {
                   placeholder="Last name"
                   placeholderTextColor={Colors.textMuted}
                   autoCapitalize="words"
+                  autoComplete="family-name"
+                  textContentType="familyName"
                   style={[styles.input, styles.nameInput]}
                 />
               </View>
-              <TextInput
-                value={profession}
-                onChangeText={setProfession}
-                placeholder="Profession"
-                placeholderTextColor={Colors.textMuted}
-                autoCapitalize="words"
-                style={styles.input}
-              />
-              <Pressable
-                onPress={() => void runLinkedInLookup()}
-                disabled={lookupBusy}
-                style={({ pressed }) => [
-                  styles.cta,
-                  styles.ctaFull,
-                  lookupBusy && styles.ctaDisabled,
-                  pressed && !lookupBusy && styles.ctaPressed,
-                ]}
-              >
-                <Text style={styles.ctaTxt}>{lookupBusy ? 'Searching…' : 'Find me'}</Text>
-              </Pressable>
-              {lookupNote ? <Text style={styles.fieldHint}>{lookupNote}</Text> : null}
-
-              {candidates.map((card) => {
-                const selected = pickedId === card.id;
-                const work = [card.profession || card.headline, card.company]
-                  .filter(Boolean)
-                  .join(' · ');
-                return (
-                  <View key={card.id} style={[styles.matchCard, selected && styles.matchCardOn]}>
-                    <View style={styles.matchCardTop}>
-                      {card.photoUrl ? (
-                        <Image source={{ uri: card.photoUrl }} style={styles.matchPhoto} />
-                      ) : (
-                        <View style={[styles.matchPhoto, styles.matchPhotoEmpty]}>
-                          <Text style={styles.matchPhotoTxt}>
-                            {(card.name[0] || '?').toUpperCase()}
-                          </Text>
-                        </View>
-                      )}
-                      <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={styles.matchName} numberOfLines={1}>
-                          {card.name}
-                        </Text>
-                        {work ? (
-                          <Text style={styles.matchRole} numberOfLines={1}>
-                            {work}
-                          </Text>
-                        ) : null}
-                        {card.location ? (
-                          <Text style={styles.matchMeta} numberOfLines={1}>
-                            {card.location}
-                          </Text>
-                        ) : null}
-                      </View>
-                    </View>
-                    <Pressable
-                      style={styles.matchYes}
-                      onPress={() => void applyLinkedInCandidate(card)}
-                      disabled={lookupBusy}
-                    >
-                      <Text style={styles.matchYesTxt}>
-                        {lookupBusy && pickedId === card.id ? '…' : 'This is me'}
-                      </Text>
-                    </Pressable>
-                  </View>
-                );
-              })}
-
-              <Pressable
-                onPress={() => {
-                  setSignupStep('account');
-                  setAuthError('');
-                }}
-                style={styles.linkBtn}
-              >
-                <Text style={styles.linkTxt}>Skip</Text>
-              </Pressable>
-            </View>
-          ) : null}
-
-          {authMode === 'signup' && signupStep === 'account' ? (
-            <>
-              {pickedId && linkedinHandle ? (
-                <Text style={styles.fieldHint}>in/{linkedinHandle}</Text>
-              ) : null}
               <TextInput
                 value={phone}
                 onChangeText={setPhoneMasked}
@@ -1012,7 +837,6 @@ export default function LandingPage() {
                     ['whatsapp', 'WhatsApp'],
                     ['imessage', 'iMessage'],
                     ['email', 'Email'],
-                    ['linkedin', 'LinkedIn'],
                     ['discord', 'Discord'],
                   ] as const
                 ).map(([key, label]) => (
@@ -1027,8 +851,7 @@ export default function LandingPage() {
                   </Pressable>
                 ))}
               </View>
-              {channel === 'whatsapp' || channel === 'imessage' ? null : channel ===
-                  'linkedin' && linkedinHandle ? null : (
+              {channel === 'whatsapp' || channel === 'imessage' ? null : (
                 <TextInput
                   value={credential}
                   onChangeText={setCredential}
@@ -1039,15 +862,6 @@ export default function LandingPage() {
                   style={styles.input}
                 />
               )}
-              <Pressable
-                onPress={() => {
-                  setSignupStep('match');
-                  setAuthError('');
-                }}
-                style={styles.linkBtn}
-              >
-                <Text style={styles.linkTxt}>Back</Text>
-              </Pressable>
             </>
           ) : null}
 
@@ -1065,7 +879,7 @@ export default function LandingPage() {
             />
           ) : null}
 
-          {(authMode === 'signin' || (authMode === 'signup' && signupStep === 'account')) ? (
+          {(authMode === 'signin' || authMode === 'signup') ? (
             <TextInput
               value={password}
               onChangeText={setPassword}
@@ -1080,20 +894,18 @@ export default function LandingPage() {
           {authError ? <Text style={styles.authError}>{authError}</Text> : null}
           {authInfo ? <Text style={styles.authInfo}>{authInfo}</Text> : null}
 
-          {authMode !== 'signup' || signupStep === 'account' ? (
-            <Pressable
-              onPress={submitAuth}
-              disabled={busy}
-              style={({ pressed }) => [
-                styles.cta,
-                styles.ctaFull,
-                busy && styles.ctaDisabled,
-                pressed && !busy && styles.ctaPressed,
-              ]}
-            >
-              <Text style={styles.ctaTxt}>{busy ? 'Please wait…' : cta}</Text>
-            </Pressable>
-          ) : null}
+          <Pressable
+            onPress={submitAuth}
+            disabled={busy}
+            style={({ pressed }) => [
+              styles.cta,
+              styles.ctaFull,
+              busy && styles.ctaDisabled,
+              pressed && !busy && styles.ctaPressed,
+            ]}
+          >
+            <Text style={styles.ctaTxt}>{busy ? 'Please wait…' : cta}</Text>
+          </Pressable>
 
           {authMode === 'signin' ? (
             <>
@@ -1647,71 +1459,6 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
     fontSize: 16,
   },
-  linkedinFirst: {
-    alignSelf: 'stretch',
-    gap: 10,
-    padding: 14,
-    borderRadius: Radii.lg,
-    borderWidth: 1,
-    borderColor: 'rgba(196,165,116,0.45)',
-    backgroundColor: Colors.accentSoft,
-  },
-  linkedinFirstHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  linkedinFirstTitle: {
-    color: Colors.text,
-    fontFamily: Fonts.sansSemi,
-    fontSize: 18,
-    letterSpacing: -0.2,
-  },
-  linkedinFirstBody: {
-    color: Colors.textSecondary,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  matchPrompt: {
-    alignSelf: 'stretch',
-    color: Colors.accent,
-    fontFamily: Fonts.sansSemi,
-    fontSize: 14,
-    marginTop: 4,
-  },
-  matchCard: {
-    alignSelf: 'stretch',
-    borderRadius: Radii.lg,
-    borderWidth: 1,
-    borderColor: Colors.borderStrong,
-    backgroundColor: Colors.bgElevated,
-    padding: 12,
-    gap: 10,
-  },
-  matchCardOn: {
-    borderColor: 'rgba(196,165,116,0.65)',
-    backgroundColor: Colors.accentSoft,
-  },
-  matchCardTop: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
-  matchPhoto: { width: 48, height: 48, borderRadius: 24 },
-  matchPhotoEmpty: {
-    backgroundColor: Colors.bgCard,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  matchPhotoTxt: { color: Colors.accent, fontFamily: Fonts.sansSemi, fontSize: 16 },
-  matchName: { color: Colors.text, fontFamily: Fonts.sansSemi, fontSize: 15 },
-  matchRole: { color: Colors.textSecondary, fontSize: 13, marginTop: 2 },
-  matchMeta: { color: Colors.textMuted, fontSize: 12, marginTop: 2 },
-  matchWhy: { color: Colors.textMuted, fontSize: 11, marginTop: 4, lineHeight: 15 },
-  matchYes: {
-    alignSelf: 'stretch',
-    backgroundColor: Colors.accent,
-    borderRadius: Radii.md,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  matchYesTxt: { color: Colors.bg, fontFamily: Fonts.sansSemi, fontSize: 14 },
   authTitle: {
     color: Colors.text,
     fontFamily: Fonts.serifBold,

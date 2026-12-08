@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -17,6 +18,7 @@ import {
   Person,
   SavedCategory,
   defaultAvatar,
+  hasRealPhoto,
   getPerson,
   isMockPersonId,
   personBridges,
@@ -449,12 +451,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             bio,
             interests: Array.isArray(parsed.interests) ? parsed.interests : [],
             languages: Array.isArray(parsed.languages) ? parsed.languages : [],
-            photo: parsed.photo || defaultAvatar(name),
+            photo: hasRealPhoto(parsed.photo) ? parsed.photo! : defaultAvatar(),
             first10k: false,
           };
           setProfile(next);
-          // Persist scrub so the old sample bio never comes back from storage.
-          if (bio !== (parsed.bio || '').trim()) {
+          // Persist scrub so stock portraits / sample bio never come back from storage.
+          const photoScrubbed = !hasRealPhoto(parsed.photo) && !!parsed.photo;
+          if (bio !== (parsed.bio || '').trim() || photoScrubbed) {
             await AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(next));
           }
         } else if (session?.name) {
@@ -469,7 +472,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             bio: '',
             interests: [],
             languages: [],
-            photo: defaultAvatar(name),
+            photo: defaultAvatar(),
             first10k: false,
           };
           setProfile(next);
@@ -671,15 +674,49 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showToast('Signed out');
   }, [persistOnboarding, showToast]);
 
+  const demoModeRef = useRef(false);
+  demoModeRef.current = demoMode;
+
   const updateProfile = useCallback((patch: Partial<ProfileState>) => {
+    // Sync only the fields being patched so a partial local profile never blanks the server copy.
+    if (apiEnabled && !demoModeRef.current) {
+      const keys = [
+        'name',
+        'location',
+        'profession',
+        'company',
+        'pronouns',
+        'bio',
+        'photo',
+        'interests',
+        'linkedinHandle',
+      ] as const;
+      const body: Record<string, unknown> = {};
+      for (const k of keys) {
+        const v = patch[k];
+        if (v === undefined) continue;
+        body[k] = k === 'bio' ? scrubProfileBio(v as string) : v;
+      }
+      if (Object.keys(body).length) {
+        void (async () => {
+          try {
+            const token = await getApiToken();
+            if (token) await api.updateProfile(token, body);
+          } catch {
+            // Local save already happened; server sync is best-effort.
+          }
+        })();
+      }
+    }
     setProfile((p) => {
       const next = {
         ...p,
         ...patch,
         bio: patch.bio !== undefined ? scrubProfileBio(patch.bio) : scrubProfileBio(p.bio),
       };
-      if (patch.name && !patch.photo && (!p.photo || p.photo.includes('dicebear.com'))) {
-        next.photo = defaultAvatar(patch.name);
+      // Never invent stock portraits — keep empty so UI shows the neutral silhouette.
+      if (patch.name && !patch.photo && (!p.photo || p.photo.includes('dicebear.com') || p.photo.startsWith('local:'))) {
+        next.photo = defaultAvatar();
       }
       void AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(next));
       return next;
@@ -838,7 +875,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const bridgeId = chosen?.id || person.viaId || undefined;
       const bridge = bridgeId ? getPerson(bridgeId) : undefined;
       if (isKnownLayer(person) || isKnownLayer(bridge)) {
-        showToast('Add them to Circle first — Known people can’t bridge intros');
+        showToast('Add to my Circle first — then ask for an intro');
         return false;
       }
       if (isIntroRateLimited()) {
@@ -888,7 +925,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const askHerToIntroduce = useCallback(
     async (bridge: Person, target: Person) => {
       if (isKnownLayer(bridge)) {
-        showToast('Add them to Circle first — Known people can’t bridge intros');
+        showToast('Add to my Circle first — then ask for an intro');
         return;
       }
       const draft: IntroRequest = {

@@ -3,7 +3,6 @@
  *
  * Requires EXPO_PUBLIC_API_URL → Render `/auth/otp/send` + `/auth/otp/verify`.
  * SMS credentials live on the **server** (Render), never as EXPO_PUBLIC_* / EAS client secrets.
- * No client-side sandbox / fixed 123456 path — production Twilio only.
  */
 
 import { api, apiEnabled } from '@/lib/api';
@@ -24,12 +23,20 @@ export type OtpChallenge = {
 
 /**
  * Start OTP. Always “sent” to phone; if email provided, also noted for dual delivery.
+ * When SMS is blocked (temp bypass), `demoCode` / `message` tell the client what to show.
  */
 export async function sendPhoneOtp(
   phone: string,
   opts?: { purpose?: OtpPurpose; email?: string }
 ): Promise<
-  | { ok: true; challenge: OtpChallenge; deliveredTo: string[] }
+  | {
+      ok: true;
+      challenge: OtpChallenge;
+      deliveredTo: string[];
+      demoCode?: string;
+      message?: string;
+      provider?: string;
+    }
   | { ok: false; error: string }
 > {
   const trimmed = phone.trim();
@@ -60,6 +67,9 @@ export async function sendPhoneOtp(
       attempts: 0,
     },
     deliveredTo: res.deliveredTo || (email ? ['phone', 'email'] : ['phone']),
+    demoCode: res.demoCode,
+    message: res.message,
+    provider: res.provider,
   };
 }
 

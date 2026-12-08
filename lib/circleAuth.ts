@@ -11,7 +11,7 @@ const SESSION_KEY = 'circle.auth.session.v1';
 const TOKEN_KEY = 'circle.auth.token.v1';
 const RESETS_KEY = 'circle.auth.resets.v1';
 
-export type CircleChannel = 'whatsapp' | 'linkedin' | 'email' | 'imessage' | 'discord';
+export type CircleChannel = 'whatsapp' | 'email' | 'imessage' | 'discord';
 
 export type CircleUser = {
   id: string;
@@ -180,12 +180,6 @@ export function suggestUsername(firstName: string, lastName: string, phone: stri
 
 function checkCredential(channel: CircleChannel, raw: string): string | null {
   const value = raw.trim();
-  if (channel === 'linkedin') {
-    if (!/^https?:\/\/.+/i.test(value) && !/linkedin\.com\//i.test(value)) {
-      return 'Paste a LinkedIn profile link.';
-    }
-    return null;
-  }
   if (channel === 'whatsapp' || channel === 'imessage') {
     if (normalizePhoneDigits(value).length < 10) return 'Enter a phone number.';
     return null;
@@ -352,7 +346,19 @@ export async function signIn(input: {
   const keyDigits = normalizePhoneDigits(raw);
 
   if (apiEnabled) {
-    const res = await api.signin({ username: keyDigits.length >= 10 ? keyDigits : key, password: input.password });
+    // Prefer E.164 so server lookup matches signup-stored phones (+1…), not bare 10-digit.
+    const e164 =
+      keyDigits.length === 10
+        ? `+1${keyDigits}`
+        : keyDigits.length === 11 && keyDigits.startsWith('1')
+          ? `+${keyDigits}`
+          : keyDigits.length >= 10
+            ? `+${keyDigits}`
+            : key;
+    const res = await api.signin({
+      username: keyDigits.length >= 10 ? e164 : key,
+      password: input.password,
+    });
     if (!res.ok) return { ok: false, error: res.error };
     const session = sessionFromApiUser(res.user, res.token);
     await setSession(session);
