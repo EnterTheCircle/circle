@@ -40,12 +40,9 @@ import {
   registerLivePhrase,
 } from './connect.js';
 
+/** App deep link only — no public website. */
 function publicJoinUrl(code) {
-  const base = (process.env.PUBLIC_WEB_URL || 'https://enterthecircle.github.io/circle').replace(
-    /\/$/,
-    ''
-  );
-  return `${base}/?join=${encodeURIComponent(String(code || '').trim())}`;
+  return `mycircle://join/${encodeURIComponent(String(code || '').trim())}`;
 }
 
 const app = express();
@@ -608,6 +605,14 @@ app.post('/intros', async (req, res) => {
       });
     }
 
+    // ask_bridge requires a bridge — never create a silent orphan intro.
+    if (kind === 'ask_bridge' && !bridgeId) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Pick who should introduce you — a bridge is required.',
+      });
+    }
+
     const id = newId('intro');
 
     await query(
@@ -630,7 +635,7 @@ app.post('/intros', async (req, res) => {
       ]
     );
 
-    // Notify the right person
+    // Notify the right person.
     const notifyUserId =
       kind === 'ask_her_circle' || kind === 'offer_help' || kind === 'introduce_her'
         ? bridgeId || toId
@@ -674,9 +679,14 @@ app.get('/me/intros', async (req, res) => {
       [user.id]
     );
     const intros = rows.map((r) => {
+      let viewerRole = 'requester';
+      if (r.bridge_id === user.id) viewerRole = 'bridge';
+      else if (r.kind === 'offer_help' && r.to_id === user.id) viewerRole = 'bridge';
+      else if (r.to_id === user.id) viewerRole = 'target';
+      else if (r.from_id === user.id || r.user_id === user.id) viewerRole = 'requester';
+
       let type = 'sent';
-      if (r.bridge_id === user.id || (r.kind === 'offer_help' && r.to_id === user.id)) type = 'received';
-      if (r.status === 'awaiting_target' && r.to_id === user.id) type = 'received';
+      if (viewerRole === 'bridge' || viewerRole === 'target') type = 'received';
       return {
         id: r.id,
         type,
@@ -692,6 +702,7 @@ app.get('/me/intros', async (req, res) => {
         status: r.status,
         channelRevealed: r.channel_revealed,
         targetConfidential: r.target_confidential,
+        viewerRole,
       };
     });
     res.json({ ok: true, intros });

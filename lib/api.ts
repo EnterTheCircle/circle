@@ -124,6 +124,7 @@ export const api = {
         person_id?: string;
         unread?: boolean;
         action?: string;
+        ask_id?: string;
       }[];
     }>('/me/notifications', { token }),
   personCircle: (token: string, personId: string) =>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -6,9 +6,9 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Avatar, PrimaryButton } from '@/components/ui';
 import {
   ME,
-  buildBridgeIntroMessage,
   channelLabel,
   getPerson,
+  isActionableReceivedIntro,
   openPreferredChannel,
 } from '@/constants/mockData';
 import { Colors, Radii, Spacing } from '@/constants/theme';
@@ -25,14 +25,14 @@ export default function IntroductionsScreen() {
 function IntroductionsNative() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { intros, respondIntro, showToast, profile } = useApp();
+  const { intros, respondIntro, showToast, profile, refreshIntros } = useApp();
   const [tab, setTab] = useState<'received' | 'sent'>('received');
 
-  const list = intros.filter((i) => i.type === tab);
+  useEffect(() => {
+    void refreshIntros();
+  }, [refreshIntros]);
 
-  const approveAndHandoff = async (item: (typeof intros)[number]) => {
-    await respondIntro(item.id, 'accept');
-  };
+  const list = intros.filter((i) => i.type === tab);
 
   const messageTarget = async (toId: string, toName: string) => {
     const target = getPerson(toId);
@@ -55,7 +55,7 @@ function IntroductionsNative() {
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
       <Text style={styles.title}>Introductions</Text>
-      <Text style={styles.sub}>Approve in MyCircle · message in their preferred app.</Text>
+      <Text style={styles.sub}>Approve here. Message there.</Text>
 
       <View style={styles.tabs}>
         {(['received', 'sent'] as const).map((t) => (
@@ -75,7 +75,7 @@ function IntroductionsNative() {
         {list.map((item) => {
           const person = getPerson(item.toId);
           const statusColor =
-            item.status === 'accepted'
+            item.status === 'accepted' || item.status === 'channel_open'
               ? Colors.success
               : item.status === 'declined'
                 ? Colors.danger
@@ -83,6 +83,20 @@ function IntroductionsNative() {
           const preferred = person?.contactChannel
             ? channelLabel(person.contactChannel)
             : null;
+          const isTarget = item.viewerRole === 'target';
+          const isBridge = item.viewerRole === 'bridge' || (!item.viewerRole && !isTarget);
+          const canAct = tab === 'received' && isActionableReceivedIntro(item);
+          const waitingAsBridge =
+            tab === 'received' &&
+            item.status === 'awaiting_target' &&
+            item.viewerRole === 'bridge';
+
+          const roleLine =
+            tab === 'received'
+              ? isTarget
+                ? `Share contact with ${item.fromName} · via ${item.bridgeName || item.mutual}`
+                : `You’re the bridge · to ${item.toName}`
+              : `You → ${item.toName}`;
 
           return (
             <View key={item.id} style={styles.card}>
@@ -105,41 +119,60 @@ function IntroductionsNative() {
                       ? `${item.fromName} wants an intro to ${item.toName}`
                       : `Waiting on ${item.mutual}`}
                   </Text>
-                  <Text style={styles.mutual}>
-                    {tab === 'received'
-                      ? `You’re the bridge · to ${item.toName}`
-                      : `You → ${item.toName}`}
-                  </Text>
+                  <Text style={styles.mutual}>{roleLine}</Text>
                   {preferred ? (
-                    <Text style={styles.channel}>{item.toName.split(' ')[0]} prefers {preferred}</Text>
+                    <Text style={styles.channel}>
+                      {item.toName.split(' ')[0]} prefers {preferred}
+                    </Text>
                   ) : null}
                 </View>
                 <View style={[styles.status, { borderColor: statusColor + '66' }]}>
                   <Text style={[styles.statusText, { color: statusColor }]}>
-                    {item.status.toUpperCase()}
+                    {item.status === 'awaiting_target' && isBridge
+                      ? 'WAITING ON THEM'
+                      : item.status.toUpperCase()}
                   </Text>
                 </View>
               </View>
 
-              <Text style={styles.reason}>{item.reason}</Text>
+              {item.reason ? <Text style={styles.reason}>{item.reason}</Text> : null}
+              {item.bridgeName || item.createdAt ? (
+                <Text style={styles.context}>
+                  {[
+                    item.bridgeName || null,
+                    item.createdAt
+                      ? new Date(item.createdAt).toLocaleDateString(undefined, {
+                          month: 'short',
+                          year: 'numeric',
+                        })
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+              ) : null}
 
-              {tab === 'received' &&
-              (item.status === 'pending' || item.status === 'awaiting_target') ? (
-                <View style={styles.actions}>
+              {canAct ? (
+                <View style={styles.actionsCol}>
                   <PrimaryButton
                     title={item.status === 'awaiting_target' ? 'Share contact' : 'Approve'}
-                    onPress={() => approveAndHandoff(item)}
-                    style={{ flex: 1 }}
+                    onPress={() => void respondIntro(item.id, 'accept')}
                   />
-                  <PrimaryButton
-                    title="Decline"
-                    variant="danger"
+                  <Pressable
                     onPress={() => void respondIntro(item.id, 'decline')}
-                    style={{ flex: 1 }}
-                  />
+                    hitSlop={8}
+                    style={styles.quietDismiss}
+                  >
+                    <Text style={styles.quietDismissTxt}>Dismiss</Text>
+                  </Pressable>
                 </View>
               ) : (
                 <View style={styles.actions}>
+                  {waitingAsBridge ? (
+                    <Text style={styles.waitingNote}>
+                      Approved — waiting on {item.toName} to share contact.
+                    </Text>
+                  ) : null}
                   {(item.status === 'accepted' || item.status === 'channel_open') && preferred ? (
                     <PrimaryButton
                       title={preferred}
@@ -161,9 +194,7 @@ function IntroductionsNative() {
 
         {list.length === 0 ? (
           <Text style={styles.empty}>
-            {tab === 'received'
-              ? 'No intro requests for you to bridge yet.'
-              : 'Nothing sent yet — Discover someone and Ask their mutual.'}
+            {tab === 'received' ? 'Nothing to approve.' : 'Nothing sent yet.'}
           </Text>
         ) : null}
       </ScrollView>
@@ -172,7 +203,7 @@ function IntroductionsNative() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#020617', paddingHorizontal: Spacing.lg },
+  screen: { flex: 1, backgroundColor: Colors.bg, paddingHorizontal: Spacing.lg },
   title: { color: Colors.text, fontSize: 26, fontWeight: '800' },
   sub: { color: Colors.textMuted, marginTop: 4, marginBottom: 14 },
   tabs: {
@@ -210,6 +241,17 @@ const styles = StyleSheet.create({
   },
   statusText: { fontSize: 9, fontWeight: '800', letterSpacing: 0.5 },
   reason: { color: Colors.textSecondary, marginTop: 12, lineHeight: 20, fontSize: 14 },
-  actions: { flexDirection: 'row', gap: 8, marginTop: 14 },
+  context: { color: Colors.textMuted, marginTop: 8, fontSize: 12, lineHeight: 16 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
+  actionsCol: { marginTop: 14, gap: 8 },
+  quietDismiss: { alignItems: 'center', paddingVertical: 6 },
+  quietDismissTxt: { color: Colors.textMuted, fontSize: 13, fontWeight: '600' },
+  waitingNote: {
+    color: Colors.textMuted,
+    fontSize: 12,
+    lineHeight: 16,
+    width: '100%',
+    marginBottom: 4,
+  },
   empty: { color: Colors.textMuted, textAlign: 'center', marginTop: 48, lineHeight: 20 },
 });

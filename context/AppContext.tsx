@@ -20,6 +20,7 @@ import {
   defaultAvatar,
   hasRealPhoto,
   getPerson,
+  isActionableReceivedIntro,
   isMockPersonId,
   personBridges,
   setCircleMode,
@@ -30,7 +31,6 @@ import type { ConnectionMethod, ConnectionRecord, InviteRewardState } from '@/li
 import { inviteeIsActive, isKnownLayer } from '@/lib/circleLayers';
 import { recordIntent, vagueRetentionCopy } from '@/lib/intentSignals';
 import { getApiToken, getSession, signOut as authSignOut } from '@/lib/circleAuth';
-import { notifyIntroRequest } from '@/lib/introNotifications';
 import { api, apiEnabled } from '@/lib/api';
 import { claimLiveWord, getIdentityId, normalizeWord } from '@/lib/identityCode';
 import { loadFiveContactPreviews } from '@/lib/deviceContacts';
@@ -970,6 +970,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         targetConfidential: !!person.confidential || person.degree === 2,
         createdAt: now,
       };
+      if (!bridgeId) {
+        showToast('Pick who should introduce you');
+        return false;
+      }
       void pushIntro(draft, {
         kind: 'ask_bridge',
         toId: personId,
@@ -979,12 +983,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         reason: cleanReason,
         targetConfidential: draft.targetConfidential,
       });
-      void notifyIntroRequest({
-        fromName: draft.fromName,
-        bridgeName: mutual,
-        toName: draft.toName,
-        reason: cleanReason,
-      });
+      // Bridge is notified server-side — don't local-push on the requester device.
       showToast(`Intro requested · waiting on ${mutual.split(' ')[0]}`);
       return true;
     },
@@ -1439,11 +1438,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const pendingIntroCount = useMemo(
-    () =>
-      intros.filter(
-        (i) =>
-          i.type === 'received' && (i.status === 'pending' || i.status === 'awaiting_target')
-      ).length,
+    () => intros.filter(isActionableReceivedIntro).length,
     [intros]
   );
 

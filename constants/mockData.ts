@@ -1,7 +1,7 @@
 import { Linking } from 'react-native';
-import { defaultAvatar, FOUNDER_PHOTO } from '@/lib/avatars';
+import { defaultAvatar, hasRealPhoto, isGeneratedPhoto } from '@/lib/avatars';
 
-export { defaultAvatar };
+export { defaultAvatar, hasRealPhoto, isGeneratedPhoto };
 
 export type Degree = 0 | 1 | 2 | 3;
 
@@ -113,6 +113,8 @@ export type IntroStatus =
   | 'accepted'
   | 'declined';
 
+export type IntroViewerRole = 'requester' | 'bridge' | 'target';
+
 export type IntroRequest = {
   id: string;
   type: 'received' | 'sent';
@@ -134,6 +136,8 @@ export type IntroRequest = {
   targetConfidential?: boolean;
   /** Epoch ms when the intro request was sent (used for 5-per-5-day rate limit). */
   createdAt?: number;
+  /** Server-assigned role for the current viewer (bridge vs target vs requester). */
+  viewerRole?: IntroViewerRole;
 };
 
 export type AppNotification = {
@@ -143,9 +147,21 @@ export type AppNotification = {
   time: string;
   personId?: string;
   unread: boolean;
-  action?: 'connect';
+  action?: 'connect' | 'intro';
   askId?: string;
 };
+
+/** Actionable received intros for the current viewer (badge + Approve / Share). */
+export function isActionableReceivedIntro(i: IntroRequest): boolean {
+  if (i.type !== 'received') return false;
+  if (i.status === 'pending') {
+    return i.viewerRole !== 'target';
+  }
+  if (i.status === 'awaiting_target') {
+    return i.viewerRole === 'target';
+  }
+  return false;
+}
 
 export const ME: Person = {
   id: 'me',
@@ -173,7 +189,7 @@ export const FOUNDER: Person = {
   degree: 1,
   color: '#A78BFA',
   initials: 'FA',
-  photo: FOUNDER_PHOTO,
+  photo: defaultAvatar(),
   verified: true,
 };
 

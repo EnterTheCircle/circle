@@ -40,7 +40,11 @@ export default function NotificationsScreen() {
           time: n.time_label || 'Recently',
           personId: n.person_id,
           unread: !!n.unread,
-          action: n.action === 'connect' ? ('connect' as const) : undefined,
+          action:
+            n.action === 'connect' || n.action === 'intro'
+              ? (n.action as 'connect' | 'intro')
+              : undefined,
+          askId: n.ask_id || undefined,
         }))
       );
       void refreshNetwork();
@@ -85,7 +89,14 @@ export default function NotificationsScreen() {
                     : n.body}
                 </Text>
               </View>
-              {n.action === 'connect' ? (
+              {n.action === 'intro' ? (
+                <Pressable
+                  onPress={() => router.push('/(tabs)/introductions')}
+                  style={styles.action}
+                >
+                  <Text style={styles.actionTxt}>Intros</Text>
+                </Pressable>
+              ) : n.action === 'connect' ? (
                 <Pressable onPress={() => router.push('/connect')} style={styles.action}>
                   <Text style={styles.actionTxt}>Open</Text>
                 </Pressable>

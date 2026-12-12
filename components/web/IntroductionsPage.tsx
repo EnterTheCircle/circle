@@ -6,6 +6,7 @@ import {
   IntroRequest,
   channelLabel,
   getPerson,
+  isActionableReceivedIntro,
   openPreferredChannel,
 } from '@/constants/mockData';
 import { Colors, Radii } from '@/constants/theme';
@@ -34,7 +35,9 @@ function headline(item: IntroRequest, tab: 'received' | 'sent') {
 }
 
 function statusLabel(item: IntroRequest) {
-  if (item.status === 'awaiting_target') return 'WAITING ON THEM';
+  if (item.status === 'awaiting_target') {
+    return item.viewerRole === 'target' ? 'SHARE CONTACT' : 'WAITING ON THEM';
+  }
   if (item.status === 'channel_open') return 'CONTACT SHARED';
   return item.status.toUpperCase();
 }
@@ -99,8 +102,21 @@ export default function IntroductionsWeb() {
                   ? Colors.cyan
                   : Colors.warning;
 
-          const bridgePending = tab === 'received' && item.status === 'pending';
-          const targetPending = tab === 'received' && item.status === 'awaiting_target';
+          const canAct = tab === 'received' && isActionableReceivedIntro(item);
+          const waitingAsBridge =
+            tab === 'received' &&
+            item.status === 'awaiting_target' &&
+            item.viewerRole === 'bridge';
+          const roleHint =
+            tab === 'received' && item.viewerRole === 'target'
+              ? `Share contact with ${item.fromName}`
+              : tab === 'received' && item.viewerRole === 'bridge'
+                ? `You’re the bridge · to ${item.toName}`
+                : item.kind === 'offer_help'
+                  ? item.reason || 'Offer to help'
+                  : item.targetConfidential
+                    ? 'Profile stays confidential until they share contact'
+                    : `Via ${item.bridgeName || item.mutual}`;
 
           return (
             <View key={item.id} style={styles.card}>
@@ -117,35 +133,34 @@ export default function IntroductionsWeb() {
                 )}
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={styles.cardTitle}>{headline(item, tab)}</Text>
-                  <Text style={styles.mutual}>
-                    {item.kind === 'offer_help'
-                      ? item.reason || 'Offer to help'
-                      : item.targetConfidential
-                        ? 'Profile stays confidential until they share contact'
-                        : `Via ${item.bridgeName || item.mutual}`}
-                  </Text>
+                  <Text style={styles.mutual}>{roleHint}</Text>
                 </View>
                 <View style={[styles.status, { borderColor: statusColor + '66' }]}>
                   <Text style={[styles.statusText, { color: statusColor }]}>{statusLabel(item)}</Text>
                 </View>
               </View>
 
-              {bridgePending || targetPending ? (
-                <View style={styles.actions}>
+              {canAct ? (
+                <View style={styles.actionsCol}>
                   <PrimaryButton
-                    title={targetPending ? 'Share contact' : 'Approve'}
+                    title={item.status === 'awaiting_target' ? 'Share contact' : 'Approve'}
                     onPress={() => void respondIntro(item.id, 'accept')}
-                    style={{ flex: 1 }}
                   />
-                  <PrimaryButton
-                    title="Decline"
-                    variant="danger"
+                  <Pressable
                     onPress={() => void respondIntro(item.id, 'decline')}
-                    style={{ flex: 1 }}
-                  />
+                    hitSlop={8}
+                    style={styles.quietDismiss}
+                  >
+                    <Text style={styles.quietDismissTxt}>Dismiss</Text>
+                  </Pressable>
                 </View>
               ) : (
                 <View style={styles.actions}>
+                  {waitingAsBridge ? (
+                    <Text style={styles.foot}>
+                      Approved — waiting on {item.toName} to share contact.
+                    </Text>
+                  ) : null}
                   {item.status === 'channel_open' ? (
                     <PrimaryButton
                       title="Open contact"
@@ -232,6 +247,9 @@ const styles = StyleSheet.create({
   },
   statusText: { fontSize: 9, fontWeight: '800', letterSpacing: 0.5 },
   actions: { flexDirection: 'row', gap: 8, marginTop: 16 },
+  actionsCol: { marginTop: 16, gap: 8 },
+  quietDismiss: { alignItems: 'center', paddingVertical: 6 },
+  quietDismissTxt: { color: Colors.textMuted, fontSize: 13, fontWeight: '600' },
   foot: { color: Colors.textMuted, fontSize: 12, marginTop: 12, lineHeight: 17 },
   empty: { color: Colors.textMuted, marginTop: 24 },
 });

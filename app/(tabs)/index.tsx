@@ -43,6 +43,7 @@ function CircleNative() {
     isSaved,
     rememberPerson,
     requestIntro,
+    askHerToIntroduce,
     profile,
     demoMode,
     startTour,
@@ -197,13 +198,30 @@ function CircleNative() {
               if (preview.id !== 'me') rememberPerson(preview.id);
             }}
             onIntro={() => {
-              // Direct / bridge: open their orbit to pick who to ask them to introduce.
-              if (preview.degree === 1 || preview.layer === 'known') {
+              // Known soft-add: stay on orbit / add flow — don't fake an intro.
+              if (preview.layer === 'known') {
                 setFocusId(preview.id);
                 setPreview(null);
                 return;
               }
-              requestIntro(preview.id, '');
+              // Direct: drill into their neighborhood to pick who to ask them to introduce.
+              if (preview.degree === 1) {
+                setFocusId(preview.id);
+                setPreview(null);
+                return;
+              }
+              // FoF / drilled neighbor: ask the bridge (focus or via) for an intro.
+              const bridgeId = preview.viaId || (focusId !== 'me' ? focusId : undefined);
+              const bridge = bridgeId ? getPerson(bridgeId) : undefined;
+              if (bridge && focusId !== 'me' && bridgeId === focusId) {
+                void askHerToIntroduce(bridge, preview);
+              } else {
+                requestIntro(
+                  preview.id,
+                  '',
+                  bridgeId ? { id: bridgeId, name: preview.via || bridge?.name } : undefined
+                );
+              }
               setPreview(null);
               router.push('/(tabs)/introductions');
             }}

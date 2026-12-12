@@ -308,11 +308,19 @@ function buildGraph(
     );
     edges.push({ a: core.id, b: 'me', strength: 1, kind: 1 });
 
+    // Neighbors look like this Direct's ring (sim degree 1) but stay person.degree 2
+    // so Orbit "Ask for intro" requests an intro instead of re-drilling.
     const theirs = liveDrillNeighbors(egoId, egoPerson.firstName || 'Friend');
     theirs.forEach((p, i) => {
       const ang = (i / Math.max(theirs.length, 1)) * Math.PI * 2 - Math.PI / 2;
       addNode(
-        { ...p, degree: 1, layer: p.layer === 'known' ? 'known' : 'circle' },
+        {
+          ...p,
+          degree: 2,
+          viaId: egoId,
+          via: egoPerson.firstName,
+          layer: p.layer === 'known' ? 'known' : 'circle',
+        },
         1,
         {
           viaName: egoPerson.firstName,
@@ -691,17 +699,22 @@ export function ForceNetworkGraph({
         onMoveShouldSetPanResponderCapture: (e, g) =>
           e.nativeEvent.touches.length >= 2 || Math.abs(g.dx) + Math.abs(g.dy) > 14,
         onPanResponderGrant: (e) => {
-          asleepRef.current = false;
           camAnimRef.current = null;
           panOrigin.current = { ...camRef.current };
           if (e.nativeEvent.touches.length >= 2) {
             const [a, b] = e.nativeEvent.touches;
             pinchActiveRef.current = true;
-            pinch0.current = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
-            // Freeze world focus (x/y) for the whole pinch — scale only around screen center.
-            pinchCam.current = { ...camRef.current };
+            pinch0.current = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY) || 1;
+            // Freeze world focus — pinch must never translate the camera.
+            pinchCam.current = {
+              x: camRef.current.x,
+              y: camRef.current.y,
+              scale: camRef.current.scale,
+            };
           } else {
             clearPinch();
+            // One-finger pan may wake the sim; pinch must not.
+            asleepRef.current = false;
           }
         },
         onPanResponderMove: (e, g) => {
@@ -713,7 +726,7 @@ export function ForceNetworkGraph({
             camAnimRef.current = null;
             // Ignore tiny spans — noisy ratio when fingers are nearly together.
             if (!pinch0.current || pinch0.current < 24 || !pinchCam.current) {
-              pinch0.current = d;
+              pinch0.current = Math.max(d, 1);
               pinchCam.current = {
                 x: camRef.current.x,
                 y: camRef.current.y,
@@ -732,7 +745,7 @@ export function ForceNetworkGraph({
             const cur = camRef.current.scale;
             nextScale = Math.min(cur * (1 + MAX_STEP), Math.max(cur * (1 - MAX_STEP), nextScale));
             nextScale = Math.min(SCALE_MAX, Math.max(SCALE_MIN, nextScale));
-            // Scale only — never apply gesture dx/dy during pinch (that caused the drift).
+            // Scale only — lock x/y for the entire pinch gesture.
             setCam({
               x: pinchCam.current.x,
               y: pinchCam.current.y,
@@ -740,17 +753,17 @@ export function ForceNetworkGraph({
             });
             return;
           }
-          // After a pinch in this gesture, ignore 1-finger moves: RN still reports
-          // accumulated dx/dy from the pinch, which would shove the graph aside.
+          // After a pinch in this gesture, ignore leftover dx/dy (would shove the graph).
           if (pinchActiveRef.current) {
             return;
           }
+          asleepRef.current = false;
           const origin = panOrigin.current || camRef.current;
           const s = origin.scale || 1;
           setCam({
             x: origin.x - g.dx / s,
             y: origin.y - g.dy / s,
-            scale: s,
+            scale: origin.scale,
           });
         },
         onPanResponderRelease: () => {
@@ -809,12 +822,13 @@ export function ForceNetworkGraph({
         style={{
           width: world,
           height: world,
+          // Top-left origin is required: RN's default center origin makes scale
+          // shove the camera focus sideways when zooming (looks like "push away").
+          transformOrigin: 'top left',
           transform: [
-            { translateX: vw / 2 },
-            { translateY: vh / 2 },
+            { translateX: vw / 2 - cam.x * cam.scale },
+            { translateY: vh / 2 - cam.y * cam.scale },
             { scale: cam.scale },
-            { translateX: -cam.x },
-            { translateY: -cam.y },
           ],
         }}
       >
