@@ -1,32 +1,29 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import {
-  DegreeFilter,
-  NetworkGlobe,
-  ZOOM_FOR_DEGREE,
-  filterToMaxDegree,
-  getDefaultGlobeSize,
-} from '@/components/NetworkGlobe';
+import { ForceNetworkGraph } from '@/components/ForceNetworkGraph';
 import { ProfilePreview } from '@/components/ProfilePreview';
 import { Logo } from '@/components/Logo';
 import { Avatar } from '@/components/ui';
-import { NETWORK_STATS, Person, getPerson, initialsFromName } from '@/constants/mockData';
-import { Colors, Radii, Spacing } from '@/constants/theme';
+import {
+  Person,
+  activeCircle,
+  getPerson,
+  initialsFromName,
+  reachThroughCircle,
+} from '@/constants/mockData';
+import { Colors, Fonts, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import CircleWeb from '@/components/web/CirclePage';
+import { EmptyStateCoach } from '@/components/EmptyStateCoach';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
 
-const TAB_CLEARANCE = 132;
-const FILTERS: { key: DegreeFilter; label: string }[] = [
-  { key: 1, label: 'Yours' },
-  { key: 2, label: 'Through' },
-  { key: 3, label: '3rd' },
-  { key: 'all', label: 'All' },
-];
+/** Room above the floating tab bar for orbit edge. */
+const TAB_CLEARANCE = 96;
+const HEADER_BLOCK = 52;
 
 export default function CircleScreen() {
   const narrowWeb = useIsNarrowWeb();
@@ -39,21 +36,64 @@ function CircleNative() {
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
   const router = useRouter();
-  const { unreadCount, isSaved, rememberPerson, requestIntro, profile } = useApp();
-  // Phone web starts on "Yours" only — All rings is too dense on a 390px screen.
-  const [filter, setFilter] = useState<DegreeFilter>(Platform.OS === 'web' ? 1 : 'all');
-  const [zoom, setZoom] = useState(Platform.OS === 'web' ? ZOOM_FOR_DEGREE[1] : ZOOM_FOR_DEGREE[3]);
+  const params = useLocalSearchParams<{ focus?: string }>();
+  const {
+    unreadCount,
+    pendingIntroCount,
+    isSaved,
+    rememberPerson,
+    requestIntro,
+    profile,
+    demoMode,
+    startTour,
+  } = useApp();
   const [focusId, setFocusId] = useState('me');
   const [preview, setPreview] = useState<Person | null>(null);
 
-  const maxDegree = filterToMaxDegree(filter);
-  const bottomPad = Math.max(insets.bottom, 10) + TAB_CLEARANCE;
-  // Fit the orbit to the live viewport (critical on phone web — module defaults can be desktop-sized).
-  const globeSize = Math.floor(
-    Math.min(winW - 16, Math.max(300, winH - insets.top - bottomPad - 110), 460)
-  ) || getDefaultGlobeSize();
+  // Discover "Ask …" lands here with ?focus=<personId> to center their orbit.
+  useEffect(() => {
+    const raw = params.focus;
+    const id = Array.isArray(raw) ? raw[0] : raw;
+    if (!id || id === 'me') return;
+    if (!getPerson(id)) return;
+    setFocusId(id);
+    setPreview(null);
+  }, [params.focus]);
 
-  const handleZoomChange = useCallback((next: number) => setZoom(next), []);
+  const bottomClear = Math.max(insets.bottom, 8) + TAB_CLEARANCE;
+  const forceGraphW = Math.floor(winW);
+  const forceGraphH = Math.max(
+    360,
+    Math.floor(winH - insets.top - HEADER_BLOCK - bottomClear + 8)
+  );
+
+  const reachCount = useMemo(
+    () => activeCircle().length + reachThroughCircle().length,
+    [demoMode]
+  );
+
+  const statusLine = useMemo(() => {
+    if (preview) {
+      const role = preview.showProfession === false ? null : preview.profession;
+      return role ? `${role} · ${preview.firstName}` : `Path · ${preview.firstName}`;
+    }
+    if (focusId !== 'me') {
+      const name = getPerson(focusId)?.firstName;
+      return name ? `${name}'s circle` : null;
+    }
+    if (pendingIntroCount > 0) {
+      return pendingIntroCount === 1
+        ? '1 intro waiting'
+        : `${pendingIntroCount} intros waiting`;
+    }
+    if (unreadCount > 0) {
+      return unreadCount === 1 ? '1 new update' : `${unreadCount} new updates`;
+    }
+    if (reachCount > 0) {
+      return `${reachCount} people in reach`;
+    }
+    return null;
+  }, [preview, focusId, pendingIntroCount, unreadCount, reachCount]);
 
   const mePerson = useMemo<Person>(() => {
     const name = profile.name?.trim() || 'You';
@@ -61,7 +101,8 @@ function CircleNative() {
       id: 'me',
       name,
       firstName: name.split(/\s+/)[0] || 'You',
-      profession: profile.profession || 'Member',
+      profession:
+        [profile.profession, profile.company].filter((s) => s?.trim()).join(' · ') || 'Member',
       location: profile.location || '',
       interests: profile.interests || [],
       bio: profile.bio || '',
@@ -72,28 +113,29 @@ function CircleNative() {
     };
   }, [profile]);
 
-  const applyFilter = (f: DegreeFilter) => {
-    setFilter(f);
-    if (f !== 'all') setZoom(Platform.OS === 'web' ? Math.min(ZOOM_FOR_DEGREE[f], 1.2) : ZOOM_FOR_DEGREE[f]);
-    else setZoom(Platform.OS === 'web' ? 0.7 : ZOOM_FOR_DEGREE[3]);
-  };
-
   return (
-    <View style={[styles.screen, { paddingTop: insets.top + 4 }]}>
+    <View style={[styles.screen, { paddingTop: insets.top + 2 }]}>
+      {/* Ember field — warm lamplight, not cool neon. */}
       <LinearGradient
-        colors={['#020617', '#050510', '#020617']}
+        colors={['#1A1612', Colors.bg, '#12100E']}
+        locations={[0, 0.45, 1]}
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
       <LinearGradient
-        colors={['rgba(124,58,237,0.12)', 'transparent', 'rgba(8,145,178,0.08)']}
+        colors={['rgba(196,165,116,0.1)', 'transparent', 'rgba(126,184,201,0.04)']}
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
-
-      <View style={styles.topRow}>
-        <Logo />
+      <View style={styles.header}>
+        <View style={styles.headerBrand}>
+          <Logo stacked size={38} />
+          {statusLine ? <Text style={styles.status}>{statusLine}</Text> : null}
+        </View>
         <View style={styles.topActions}>
+          <Pressable style={styles.iconBtn} onPress={startTour} hitSlop={8}>
+            <Text style={styles.tourMark}>?</Text>
+          </Pressable>
           <Pressable style={styles.bell} onPress={() => router.push('/notifications')}>
             <Ionicons name="notifications-outline" size={20} color={Colors.text} />
             {unreadCount > 0 ? (
@@ -113,97 +155,118 @@ function CircleNative() {
         </View>
       </View>
 
-      <Text style={styles.reach}>
-        {preview
-          ? `Path · ${preview.firstName}`
-          : focusId === 'me'
-            ? `${NETWORK_STATS.extended} people in your universe`
-            : `${getPerson(focusId)?.firstName}'s orbit`}
-      </Text>
+      {focusId === 'me' && !preview ? <EmptyStateCoach /> : null}
 
-      <View style={styles.globeArea}>
-        <NetworkGlobe
-          compact
-          hideChrome={Platform.OS === 'web'}
-          size={globeSize}
-          maxDegree={maxDegree}
-          zoom={zoom}
-          onZoomChange={handleZoomChange}
+      <View
+        style={[
+          styles.globeArea,
+          { paddingBottom: preview ? 0 : bottomClear - 28 },
+        ]}
+      >
+        <ForceNetworkGraph
+          width={forceGraphW}
+          height={forceGraphH}
           focusId={focusId}
           highlightId={preview?.id}
           mePerson={mePerson}
-          showFirst10k={profile.first10k}
           onInvite={() => router.push('/connect')}
           onFocusPerson={(p) => {
             setPreview(null);
-            setFocusId(p.id);
-            if (p.id !== 'me' && filter === 1) applyFilter(2);
+            setFocusId(p.id === 'me' || p.degree === 0 ? 'me' : p.id);
           }}
           onOpenProfile={(p) => setPreview(p)}
-          onResetView={() => {
-            setZoom(ZOOM_FOR_DEGREE[3]);
-            setFilter('all');
-          }}
         />
       </View>
 
       {preview ? (
-        <ProfilePreview
-          person={preview}
-          saved={isSaved(preview.id)}
-          bottomInset={bottomPad - 24}
-          onClose={() => setPreview(null)}
-          onView={() => {
-            if (preview.id === 'me') router.push('/(tabs)/profile');
-            else router.push(`/person/${preview.id}`);
-            setPreview(null);
-          }}
-          onSave={() => {
-            if (preview.id !== 'me') rememberPerson(preview.id);
-          }}
-          onIntro={() => {
-            requestIntro(preview.id, '');
-            setPreview(null);
-          }}
-        />
-      ) : (
-        <View style={[styles.legendBlock, { paddingBottom: bottomPad }]}>
-          <View style={styles.segment}>
-            {FILTERS.map((f) => {
-              const active = filter === f.key;
-              return (
-                <Pressable
-                  key={String(f.key)}
-                  onPress={() => applyFilter(f.key)}
-                  style={[styles.segmentItem, active && styles.segmentItemActive]}
-                >
-                  <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
-                    {f.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <Text style={styles.hint}>Drag to rotate · pinch to zoom · tap twice for profile</Text>
+        <View
+          style={[styles.previewDock, { bottom: Math.max(insets.bottom, 8) + 88 }]}
+          pointerEvents="box-none"
+        >
+          <ProfilePreview
+            person={preview}
+            saved={isSaved(preview.id)}
+            bottomInset={0}
+            onClose={() => setPreview(null)}
+            onView={() => {
+              if (preview.id === 'me') router.push('/(tabs)/profile');
+              else router.push(`/person/${preview.id}`);
+              setPreview(null);
+            }}
+            onSave={() => {
+              if (preview.id !== 'me') rememberPerson(preview.id);
+            }}
+            onIntro={() => {
+              // Direct / bridge: open their orbit to pick who to ask them to introduce.
+              if (preview.degree === 1 || preview.layer === 'known') {
+                setFocusId(preview.id);
+                setPreview(null);
+                return;
+              }
+              requestIntro(preview.id, '');
+              setPreview(null);
+              router.push('/(tabs)/introductions');
+            }}
+            onAddToCircle={() => {
+              router.push({
+                pathname: '/connect',
+                params: { personId: preview.id, intent: 'circle' },
+              });
+              setPreview(null);
+            }}
+          />
         </View>
-      )}
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#020617', paddingHorizontal: Spacing.lg },
-  topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  topActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  bell: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+  screen: { flex: 1, backgroundColor: Colors.bg, paddingHorizontal: Spacing.sm },
+  previewDock: {
+    position: 'absolute',
+    left: Spacing.sm,
+    right: Spacing.sm,
+    zIndex: 35,
+  },
+  header: {
+    minHeight: 72,
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    marginBottom: 4,
+  },
+  headerBrand: {
+    alignItems: 'center',
+    paddingHorizontal: 56,
+  },
+  topActions: {
+    position: 'absolute',
+    right: 4,
+    top: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  iconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     borderWidth: 1,
     borderColor: Colors.border,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(15,23,42,0.8)',
+    backgroundColor: Colors.bgCard,
+  },
+  tourMark: { color: Colors.accent, fontSize: 15, fontWeight: '800' },
+  bell: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.bgCard,
   },
   dot: {
     position: 'absolute',
@@ -217,25 +280,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 3,
   },
-  dotText: { color: '#fff', fontSize: 9, fontWeight: '700' },
-  reach: { color: '#64748B', fontSize: 12, marginTop: 6, marginBottom: 0 },
-  globeArea: { flex: 1, justifyContent: 'center', minHeight: 280, marginTop: 4, overflow: 'hidden' },
-  legendBlock: { alignItems: 'center' },
-  segment: {
-    flexDirection: 'row',
-    backgroundColor: 'rgba(15,23,42,0.92)',
-    borderRadius: Radii.full,
-    borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.25)',
-    padding: 3,
+  dotText: { color: Colors.bg, fontSize: 9, fontWeight: '700' },
+  status: {
+    color: Colors.textMuted,
+    fontFamily: Fonts.sansMedium,
+    fontSize: 12,
+    letterSpacing: 0.2,
+    marginTop: 8,
+    textAlign: 'center',
   },
-  segmentItem: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: Radii.full },
-  segmentItemActive: {
-    backgroundColor: 'rgba(167,139,250,0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.45)',
+  globeArea: {
+    flex: 1,
+    justifyContent: 'flex-start',
+    alignItems: 'stretch',
+    overflow: 'visible',
+    marginTop: 0,
   },
-  segmentText: { color: '#64748B', fontSize: 13, fontWeight: '700' },
-  segmentTextActive: { color: '#C4B5FD' },
-  hint: { color: '#475569', fontSize: 10, marginTop: 10, letterSpacing: 0.3 },
 });
