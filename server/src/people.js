@@ -182,6 +182,11 @@ export async function linkUsers(a, b) {
      ON CONFLICT (user_id, person_id) DO NOTHING`,
     [id2, b, a]
   );
+  // Circle supersedes soft Known — drop both directions so orbit isn't split.
+  await query(`DELETE FROM known_links WHERE (user_id = $1 AND person_id = $2) OR (user_id = $2 AND person_id = $1)`, [
+    a,
+    b,
+  ]);
 }
 
 /** Remove mutual Circle edges both ways. */
@@ -245,7 +250,13 @@ export async function findUserByFirstName(firstName) {
 export async function backfillFounderConnections() {
   const surya = await findSurya();
   if (!surya) return { linked: 0, suryaId: null, missing: true };
-  const { rows } = await query(`SELECT id FROM users WHERE id <> $1`, [surya.id]);
+  const { rows } = await query(
+    `SELECT id FROM users
+     WHERE id <> $1
+       AND COALESCE(phone, '') NOT IN ('+12125551001', '+12125551002', '2125551001', '2125551002')
+       AND LOWER(COALESCE(username, '')) NOT IN ('arjunsim1001', 'nimishtester1002')`,
+    [surya.id]
+  );
   let linked = 0;
   for (const r of rows) {
     await linkUsers(r.id, surya.id);
@@ -254,7 +265,54 @@ export async function backfillFounderConnections() {
   return { linked, suryaId: surya.id };
 }
 
+/** If someone lists `userId`, list them back (and the reverse). */
+export async function healEdgesForUser(userId) {
+  if (!userId) return;
+  const { rows } = await query(
+    `SELECT user_id AS other
+     FROM connections
+     WHERE person_id = $1
+       AND NOT EXISTS (
+         SELECT 1 FROM connections mine
+         WHERE mine.user_id = $1 AND mine.person_id = connections.user_id
+       )`,
+    [userId]
+  );
+  for (const r of rows) {
+    await query(
+      `INSERT INTO connections (id, user_id, person_id) VALUES ($1,$2,$3)
+       ON CONFLICT (user_id, person_id) DO NOTHING`,
+      [newId('c'), userId, r.other]
+    );
+    await query(`DELETE FROM known_links WHERE (user_id = $1 AND person_id = $2) OR (user_id = $2 AND person_id = $1)`, [
+      userId,
+      r.other,
+    ]);
+  }
+}
+
+/** Repair one-way Circle rows so both people see the same edge. */
+export async function healConnectionSymmetry() {
+  const { rows } = await query(
+    `SELECT c.user_id, c.person_id
+     FROM connections c
+     WHERE NOT EXISTS (
+       SELECT 1 FROM connections r
+       WHERE r.user_id = c.person_id AND r.person_id = c.user_id
+     )`
+  );
+  for (const r of rows) {
+    await query(
+      `INSERT INTO connections (id, user_id, person_id) VALUES ($1,$2,$3)
+       ON CONFLICT (user_id, person_id) DO NOTHING`,
+      [newId('c'), r.person_id, r.user_id]
+    );
+  }
+  return { healed: rows.length };
+}
+
 export async function networkForUser(userId, username) {
+  await healEdgesForUser(userId);
   const first = await query(
     `SELECT u.id, u.username, u.name, u.first_name, u.last_name, u.channel, u.credential,
             COALESCE(p.location, '') AS location,

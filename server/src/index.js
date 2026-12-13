@@ -18,6 +18,8 @@ import {
   findSurya,
   findUserByFirstName,
   knownForUser,
+  healConnectionSymmetry,
+  healEdgesForUser,
   linkUsers,
   networkForUser,
   rowToPerson,
@@ -43,6 +45,13 @@ import {
   mintInviteToken,
   registerLivePhrase,
 } from './connect.js';
+import {
+  ensureNoteTables,
+  getThread,
+  listThreads,
+  openThread,
+  sendMessage,
+} from './notes.js';
 
 /** App deep link only — no public website. */
 function publicJoinUrl(code) {
@@ -517,7 +526,8 @@ app.get('/me/network', async (req, res) => {
     // Do NOT backfill founder Circle here — that blocked Known→Circle tests with Surya.
     // New signups still auto-link once in /auth/signup.
     const network = await networkForUser(user.id, user.username);
-    const known = await knownForUser(user.id);
+    const circleIds = new Set((network.first || []).map((p) => p.id));
+    const known = (await knownForUser(user.id)).filter((p) => !circleIds.has(p.id));
     res.json({ ok: true, ...network, known });
   } catch (err) {
     console.error(err);
@@ -527,16 +537,14 @@ app.get('/me/network', async (req, res) => {
 
 /**
  * Founder QA: wire simulator accounts for intro / phrase tests.
- * Body: { bridge: "Misha", peer: "Nimish" }
- * - Unlinks Surya ↔ bridge (so bridge can Known→Circle Surya)
- * - Soft-Known: bridge → Surya
- * - Circle: bridge ↔ peer
+ * Body: { bridge: "Arjun", peer: "Nimish" }
+ * Graph: Surya ↔ bridge ↔ peer. Never unlink Surya ↔ bridge (TestFlight orbit).
  */
 app.post('/founder/qa-wire', async (req, res) => {
   try {
     const founder = await requireFounder(req, res);
     if (!founder) return;
-    const bridgeName = String(req.body.bridge || req.body.misha || 'Misha').trim();
+    const bridgeName = String(req.body.bridge || req.body.misha || 'Arjun').trim();
     const peerName = String(req.body.peer || req.body.nimish || 'Nimish').trim();
     const surya = await findSurya();
     if (!surya) return res.status(404).json({ ok: false, error: 'Surya account not found.' });
@@ -548,10 +556,9 @@ app.post('/founder/qa-wire', async (req, res) => {
     if (!peer) {
       return res.status(404).json({ ok: false, error: `No account with first name “${peerName}”.` });
     }
-    await unlinkUsers(surya.id, bridge.id);
-    await addKnownLink(bridge.id, surya.id);
+    await linkUsers(surya.id, bridge.id);
     await linkUsers(bridge.id, peer.id);
-    // Peer should not also be auto-forced onto Surya for this test graph.
+    // Peer should stay FoF on Surya’s orbit (through the bridge), not Direct.
     await unlinkUsers(surya.id, peer.id);
 
     res.json({
@@ -559,9 +566,9 @@ app.post('/founder/qa-wire', async (req, res) => {
       surya: { id: surya.id, name: surya.name },
       bridge: { id: bridge.id, name: bridge.name },
       peer: { id: peer.id, name: peer.name },
-      known: `${bridge.first_name || bridgeName} → Known → ${surya.name}`,
-      circle: `${bridge.first_name || bridgeName} ↔ Circle ↔ ${peer.first_name || peerName}`,
-      note: 'Pull-to-refresh / reopen app on the bridge sim to load Known + Circle.',
+      known: 'none',
+      circle: `${surya.name} ↔ ${bridge.first_name || bridgeName} ↔ ${peer.first_name || peerName}`,
+      note: 'Pull-to-refresh / reopen the app on TestFlight and both sims.',
     });
   } catch (err) {
     console.error('qa-wire', err);
@@ -638,9 +645,9 @@ app.post('/founder/qa-arjun-sims', async (req, res) => {
     arjun = (await query(`SELECT * FROM users WHERE id = $1`, [arjun.id])).rows[0];
     nimish = (await query(`SELECT * FROM users WHERE id = $1`, [nimish.id])).rows[0];
 
-    await unlinkUsers(surya.id, arjun.id);
+    // Keep Surya ↔ Arjun Circle (TestFlight + phrase). Nimish stays FoF through Arjun.
+    await linkUsers(surya.id, arjun.id);
     await unlinkUsers(surya.id, nimish.id);
-    await addKnownLink(arjun.id, surya.id);
     await linkUsers(arjun.id, nimish.id);
 
     res.json({
@@ -658,8 +665,8 @@ app.post('/founder/qa-arjun-sims', async (req, res) => {
         phone: NIMISH_PHONE,
         username: nimish.username,
       },
-      known: 'Arjun → Known → Surya',
-      circle: 'Arjun ↔ Circle ↔ Nimish',
+      known: 'none',
+      circle: 'Surya ↔ Arjun ↔ Nimish',
       logins: {
         arjun: { phone: '(212) 555-1001', password: PASS },
         nimish: { phone: '(212) 555-1002', password: PASS },
@@ -680,12 +687,16 @@ app.get('/people/:id/circle', async (req, res) => {
     if (!personId) return res.status(400).json({ ok: false, error: 'Missing person.' });
 
     const link = await query(
-      `SELECT 1 FROM connections WHERE user_id = $1 AND person_id = $2 LIMIT 1`,
+      `SELECT 1 FROM connections
+       WHERE (user_id = $1 AND person_id = $2) OR (user_id = $2 AND person_id = $1)
+       LIMIT 1`,
       [user.id, personId]
     );
     if (!link.rows.length && !isFounderUsername(user.username)) {
       return res.status(403).json({ ok: false, error: 'Only available for people in your circle.' });
     }
+    await healEdgesForUser(user.id);
+    await healEdgesForUser(personId);
 
     const { rows } = await query(
       `SELECT u.id, u.username, u.name, u.first_name, u.last_name, u.channel, u.credential,
@@ -864,6 +875,7 @@ app.get('/me/intros', async (req, res) => {
         channelRevealed: r.channel_revealed,
         targetConfidential: r.target_confidential,
         viewerRole,
+        createdAt: r.created_at ? new Date(r.created_at).getTime() : undefined,
       };
     });
     res.json({ ok: true, intros });
@@ -984,6 +996,9 @@ app.put('/me/profile', async (req, res) => {
   const bio = String(req.body.bio ?? '');
   const photo = String(req.body.photo ?? '');
   const interests = Array.isArray(req.body.interests) ? req.body.interests : [];
+  const openTo = req.body.openTo != null || req.body.open_to != null
+    ? String(req.body.openTo ?? req.body.open_to ?? '').trim().slice(0, 160)
+    : null;
   const privacy =
     req.body.privacy && typeof req.body.privacy === 'object' ? req.body.privacy : null;
 
@@ -991,7 +1006,8 @@ app.put('/me/profile', async (req, res) => {
     await query(
       `UPDATE profiles
        SET name = $2, location = $3, profession = $4, company = $5, linkedin_handle = $6,
-           pronouns = $7, bio = $8, photo = $9, interests = $10, privacy = $11::jsonb, updated_at = NOW()
+           pronouns = $7, bio = $8, photo = $9, interests = $10, privacy = $11::jsonb,
+           open_to = COALESCE($12, open_to), updated_at = NOW()
        WHERE user_id = $1`,
       [
         user.id,
@@ -1005,13 +1021,15 @@ app.put('/me/profile', async (req, res) => {
         photo,
         JSON.stringify(interests),
         JSON.stringify(privacy),
+        openTo,
       ]
     );
   } else {
     await query(
       `UPDATE profiles
        SET name = $2, location = $3, profession = $4, company = $5, linkedin_handle = $6,
-           pronouns = $7, bio = $8, photo = $9, interests = $10, updated_at = NOW()
+           pronouns = $7, bio = $8, photo = $9, interests = $10,
+           open_to = COALESCE($11, open_to), updated_at = NOW()
        WHERE user_id = $1`,
       [
         user.id,
@@ -1024,6 +1042,7 @@ app.put('/me/profile', async (req, res) => {
         bio,
         photo,
         JSON.stringify(interests),
+        openTo,
       ]
     );
   }
@@ -1044,6 +1063,7 @@ app.put('/me/privacy', async (req, res) => {
       'allowIntroRequests',
       'shareProfessionalConnections',
       'ghostToSecond',
+      'allowWrites',
     ];
     const patch = {};
     for (const k of allowed) {
@@ -1145,6 +1165,20 @@ app.get('/me/notifications', async (req, res) => {
     [user.id]
   );
   res.json({ ok: true, notifications: rows });
+});
+
+app.post('/me/notifications/read', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    await query(`UPDATE notifications SET unread = FALSE WHERE user_id = $1 AND unread = TRUE`, [
+      user.id,
+    ]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not mark notifications read.' });
+  }
 });
 
 app.get('/auth/otp/status', (_req, res) => {
@@ -1357,12 +1391,17 @@ async function boot() {
   }
   await migrate();
   await ensureConnectTables();
+  await ensureNoteTables();
+  await healConnectionSymmetry().catch((err) => console.warn('heal connections', err));
   try {
     const surya = await findSurya();
     if (!surya) {
       console.warn('Surya Khanna account not found — skip circle backfill (will not create one)');
     } else {
       const result = await backfillFounderConnections();
+      const nimish = await findUserByFirstName('Nimish');
+      // Keep Nimish as FoF through Arjun on Surya's orbit — not a Direct via founder backfill.
+      if (nimish?.id) await unlinkUsers(surya.id, nimish.id);
       console.log(
         `using existing Surya (${surya.username || surya.name}); circle links backfilled: ${result.linked}`
       );
@@ -1459,6 +1498,61 @@ app.post('/connect/invite/consume', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ ok: false, error: 'Invite redeem failed.' });
+  }
+});
+
+app.get('/notes', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const threads = await listThreads(user.id);
+    res.json({ ok: true, threads });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Notes failed.' });
+  }
+});
+
+app.post('/notes', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const peerId = String(req.body.peerId || '');
+    const introId = req.body.introId ? String(req.body.introId) : '';
+    const result = await openThread(user.id, peerId, introId);
+    if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
+    res.json({ ok: true, thread: result.thread });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not open note.' });
+  }
+});
+
+app.get('/notes/:id', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const thread = await getThread(user.id, req.params.id);
+    if (!thread) return res.status(404).json({ ok: false, error: 'Not found' });
+    res.json({ ok: true, thread });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Note failed.' });
+  }
+});
+
+app.post('/notes/:id/messages', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const result = await sendMessage(user.id, req.params.id, req.body.body || '');
+    if (!result.ok) {
+      return res.status(400).json({ ok: false, error: result.error, code: result.code });
+    }
+    res.json({ ok: true, thread: result.thread });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not send.' });
   }
 });
 
