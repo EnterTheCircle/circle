@@ -8,7 +8,9 @@ import { PrimaryButton } from '@/components/ui';
 import { Colors, Fonts, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { getMyRunningPhrase } from '@/lib/connectMethods';
-import { listMyPendingActivations, submitPeerPhrase } from '@/lib/phraseConnect';
+import { getApiToken, getSession } from '@/lib/circleAuth';
+import { apiEnabled } from '@/lib/api';
+import { submitPeerPhrase, type PhrasePending } from '@/lib/phraseConnect';
 
 export default function ConnectPhraseScreen() {
   const insets = useSafeAreaInsets();
@@ -19,16 +21,45 @@ export default function ConnectPhraseScreen() {
   const [their, setTheir] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [activatedUntil, setActivatedUntil] = useState<number | null>(null);
-  const [pendingCount, setPendingCount] = useState(0);
+  const [signedIn, setSignedIn] = useState(true);
+  const [outgoing, setOutgoing] = useState<PhrasePending | null>(null);
+  const [incoming, setIncoming] = useState<PhrasePending | null>(null);
 
   const tick = useCallback(async () => {
+    if (apiEnabled) {
+      const token = await getApiToken();
+      setSignedIn(Boolean(token));
+      if (!token) {
+        setPhrase('Sign in required');
+        setOutgoing(null);
+        setIncoming(null);
+        return;
+      }
+    }
+
+    const session = await getSession();
+    const myId = session?.userId || '';
     const live = await getMyRunningPhrase();
     setPhrase(live.phrase);
     setLeft(live.secondsLeft);
-    const pending = await listMyPendingActivations();
-    setPendingCount(pending.length);
-    if (pending[0]) setActivatedUntil(pending[0].expiresAt);
+
+    const pending = (live.pending || []).filter((p) => p.status === 'pending');
+    const outHit =
+      pending.find((p) => myId && p.activatorId === myId) ||
+      pending.find((p) => !myId && p.activatorPhrase) ||
+      null;
+    const inHit =
+      pending.find(
+        (p) => myId && (p as PhrasePending & { peerId?: string }).peerId === myId
+      ) || null;
+
+    setOutgoing(outHit);
+    setIncoming(inHit && inHit.id !== outHit?.id ? inHit : null);
+
+    // Help the peer finish: prefill frozen words they must enter.
+    if (inHit?.activatorPhrase) {
+      setTheir((prev) => (prev.trim() ? prev : inHit.activatorPhrase));
+    }
   }, []);
 
   useEffect(() => {
@@ -37,48 +68,62 @@ export default function ConnectPhraseScreen() {
     return () => clearInterval(t);
   }, [tick]);
 
-  const submit = async () => {
+  const finishConnected = async (peerName: string, peerId?: string) => {
+    const id = peerId || peerName;
+    addConnection(id, {
+      method: 'phrase',
+      howWeMet: 'Running phrase',
+      name: peerName,
+    });
+    void refreshNetwork();
+    showToast(`In Circle with ${peerName}`);
+    router.push({
+      pathname: '/connect-success',
+      params: { name: peerName, method: 'Running phrase' },
+    });
+  };
+
+  const submit = async (overridePhrase?: string) => {
     if (busy) return;
+    const typed = (overridePhrase ?? their).trim();
+    if (!typed) return;
     setBusy(true);
     setError('');
     try {
+      if (apiEnabled) {
+        const token = await getApiToken();
+        if (!token) {
+          const msg = 'Sign in to use phrase.';
+          setError(msg);
+          showToast(msg);
+          return;
+        }
+      }
       const res = await submitPeerPhrase({
-        theirPhrase: their,
+        theirPhrase: typed,
         myName: profile.name?.trim() || 'You',
       });
       if (!res.ok) {
         setError(res.error);
+        showToast(res.error);
         return;
       }
       if (res.mode === 'connected') {
-        const peerId = res.peerId || res.peerName;
-        addConnection(peerId, {
-          method: 'phrase',
-          howWeMet: 'Running phrase',
-          name: res.peerName,
-        });
-        void refreshNetwork();
-        showToast(`Connected with ${res.peerName}`);
-        router.push({
-          pathname: '/connect-success',
-          params: { name: res.peerName, method: 'Running phrase' },
-        });
+        await finishConnected(res.peerName, res.peerId);
         return;
       }
-      // Activated — waiting on them for up to 2 hours
-      setActivatedUntil(res.expiresAt);
       setTheir('');
-      showToast('You’re set — they have 2 hours to enter your phrase');
+      showToast('Waiting — show them your frozen phrase below');
       await tick();
     } finally {
       setBusy(false);
     }
   };
 
-  const hoursLeft =
-    activatedUntil && activatedUntil > Date.now()
-      ? Math.max(0, Math.ceil((activatedUntil - Date.now()) / (60 * 60 * 1000)))
-      : null;
+  const hoursLeft = (expiresAt?: number) => {
+    if (!expiresAt || expiresAt <= Date.now()) return null;
+    return Math.max(1, Math.ceil((expiresAt - Date.now()) / (60 * 60 * 1000)));
+  };
 
   return (
     <KeyboardScreen
@@ -96,23 +141,53 @@ export default function ConnectPhraseScreen() {
 
       <Text style={styles.title}>Phrase</Text>
       <Text style={styles.sub}>
-        Enter theirs once. They have 2 hours to enter yours — one use, then you’re in Circle.
+        1) Type their live words → Continue.{'\n'}
+        2) They type your frozen words (below) within 2 hours → Circle.
       </Text>
 
+      {!signedIn ? (
+        <View style={styles.waitCard}>
+          <Text style={styles.waitTitle}>Sign in required</Text>
+          <Text style={styles.waitBody}>Both people must be signed in.</Text>
+        </View>
+      ) : null}
+
       <View style={styles.phraseCard}>
-        <Text style={styles.label}>YOUR PHRASE · {left}s</Text>
+        <Text style={styles.label}>YOUR LIVE PHRASE · {left}s</Text>
         <Text style={styles.phrase}>{phrase}</Text>
         <View style={styles.track}>
           <View style={[styles.fill, { width: `${(left / 30) * 100}%` }]} />
         </View>
       </View>
 
-      {pendingCount > 0 && hoursLeft != null ? (
+      {outgoing ? (
         <View style={styles.waitCard}>
-          <Text style={styles.waitTitle}>Waiting on them</Text>
-          <Text style={styles.waitBody}>
-            Your side is active. They have about {hoursLeft}h to enter your phrase.
+          <Text style={styles.waitTitle}>
+            Waiting on {outgoing.peerName || 'them'} · {hoursLeft(outgoing.expiresAt) ?? '—'}h left
           </Text>
+          <Text style={styles.waitBody}>They must type these exact words:</Text>
+          <Text style={styles.frozen} selectable>
+            {outgoing.activatorPhrase}
+          </Text>
+          <Text style={styles.waitBody}>Show them this card — live phrase above will keep changing.</Text>
+        </View>
+      ) : null}
+
+      {incoming ? (
+        <View style={[styles.waitCard, styles.incomingCard]}>
+          <Text style={styles.waitTitle}>
+            {incoming.activatorName || 'Someone'} entered your phrase
+          </Text>
+          <Text style={styles.waitBody}>Type their frozen words to add them to Circle:</Text>
+          <Text style={styles.frozen} selectable>
+            {incoming.activatorPhrase}
+          </Text>
+          <PrimaryButton
+            title="Confirm & add to Circle"
+            onPress={() => void submit(incoming.activatorPhrase)}
+            disabled={busy}
+            style={{ marginTop: 8 }}
+          />
         </View>
       ) : null}
 
@@ -142,7 +217,7 @@ const styles = StyleSheet.create({
   back: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
   backText: { color: Colors.text, marginLeft: 2, fontFamily: Fonts.sansMedium },
   title: { ...Typography.title },
-  sub: { ...Typography.bodySm, marginTop: 8, marginBottom: 18 },
+  sub: { ...Typography.bodySm, marginTop: 8, marginBottom: 18, lineHeight: 20 },
   phraseCard: {
     backgroundColor: Colors.bgElevated,
     borderRadius: Radii.xl,
@@ -174,9 +249,20 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(196,165,116,0.4)',
     padding: 14,
     marginBottom: 16,
+    gap: 6,
+  },
+  incomingCard: {
+    backgroundColor: 'rgba(103, 232, 249, 0.12)',
+    borderColor: 'rgba(103, 232, 249, 0.35)',
   },
   waitTitle: { color: Colors.accent, fontFamily: Fonts.sansSemi, fontSize: 14 },
-  waitBody: { ...Typography.meta, marginTop: 4, color: Colors.textSecondary },
+  waitBody: { ...Typography.meta, color: Colors.textSecondary },
+  frozen: {
+    color: Colors.text,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 22,
+    marginVertical: 4,
+  },
   or: { ...Typography.label, marginBottom: 10 },
   input: {
     borderWidth: 1,

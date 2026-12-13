@@ -287,7 +287,8 @@ function rowToPending(r) {
 export async function listPendingForUser(userId) {
   const { rows } = await query(
     `SELECT * FROM phrase_pending
-     WHERE activator_id = $1 AND status = 'pending' AND expires_at > NOW()
+     WHERE status = 'pending' AND expires_at > NOW()
+       AND (activator_id = $1 OR peer_id = $1)
      ORDER BY activated_at DESC`,
     [userId]
   );

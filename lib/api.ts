@@ -211,7 +211,7 @@ export const api = {
       phrase: string;
       secondsLeft: number;
       bucket: number;
-      pending?: Record<string, unknown>[];
+      pending?: import('@/lib/phraseConnect').PhrasePending[];
     }>('/connect/phrase/mine', {
       method: 'POST',
       token,

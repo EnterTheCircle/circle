@@ -22,8 +22,11 @@ export type PhrasePending = {
   activatorName: string;
   /** Activator's phrase frozen at activation — peer must type this. */
   activatorPhrase: string;
+  /** Peer who was matched (owner of the live phrase that was entered). */
+  peerId?: string;
   /** Peer live phrase that was entered to start the window. */
   peerPhrase: string;
+  peerName?: string;
   activatedAt: number;
   expiresAt: number;
   status: 'pending' | 'connected' | 'expired';

@@ -165,13 +165,17 @@ export async function getMyRunningPhrase() {
     if (token) {
       const res = await api.phraseMine(token);
       if (res.ok && res.phrase) {
-        return { phrase: res.phrase, secondsLeft: res.secondsLeft ?? secondsLeft() };
+        return {
+          phrase: res.phrase,
+          secondsLeft: res.secondsLeft ?? secondsLeft(),
+          pending: (res.pending || []) as import('@/lib/phraseConnect').PhrasePending[],
+        };
       }
     }
   }
   const id = await getIdentityId();
   const live = await claimLiveWord(id);
-  return { phrase: live.word, secondsLeft: live.secondsLeft };
+  return { phrase: live.word, secondsLeft: live.secondsLeft, pending: [] as import('@/lib/phraseConnect').PhrasePending[] };
 }
 
 type PhraseRetryState = { bucket: number; retriesUsed: number };

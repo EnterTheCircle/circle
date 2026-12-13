@@ -81,7 +81,10 @@ export default function ConnectQrScreen() {
       </Pressable>
 
       <Text style={styles.title}>QR code</Text>
-      <Text style={styles.sub}>They scan to add you. One use — then it changes.</Text>
+      <Text style={styles.sub}>
+        On two simulators, type the code below into the other phone — camera scan needs a real
+        device. One use, then it changes.
+      </Text>
 
       <View style={styles.card}>
         <View style={styles.qrFrame}>
@@ -98,9 +101,13 @@ export default function ConnectQrScreen() {
           )}
         </View>
         <Text style={styles.token} selectable>
-          {invite?.token || '…'}
+          {invite?.token || 'Loading…'}
         </Text>
-        <Text style={styles.hint}>Show this screen. Code expires after one scan.</Text>
+        <Text style={styles.hint}>
+          {invite?.token
+            ? 'Copy or type this code on their Enter field.'
+            : 'Sign in required to mint a code.'}
+        </Text>
         <PrimaryButton
           title={busy ? 'Working…' : 'New code'}
           variant="secondary"
@@ -121,7 +128,7 @@ export default function ConnectQrScreen() {
         style={styles.input}
       />
       <PrimaryButton
-        title="Add"
+        title={busy ? 'Adding…' : 'Add'}
         onPress={() => void redeem(entered.trim())}
         disabled={busy || !entered.trim()}
       />
