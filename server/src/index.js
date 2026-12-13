@@ -457,7 +457,7 @@ function phoneLookupKeys(raw) {
 
 app.post('/auth/signin', async (req, res) => {
   try {
-    const key = String(req.body.username || '')
+    const key = String(req.body.username || req.body.phone || '')
       .trim()
       .toLowerCase()
       .replace(/^@/, '');
@@ -480,7 +480,12 @@ app.post('/auth/signin', async (req, res) => {
       return res.status(401).json({ ok: false, error: 'Incorrect phone number or password.' });
     }
     // Heal bare 10-digit phones to E.164 so future OTP/login lookups are consistent.
-    if (keyE164 && phoneDigits(user.phone || '') !== phoneDigits(keyE164)) {
+    // Never "heal" from a username like nimishtester1002 → digits "1002" → "+1002".
+    if (
+      keyE164 &&
+      phoneDigits(keyE164).length >= 10 &&
+      phoneDigits(user.phone || '') !== phoneDigits(keyE164)
+    ) {
       await query(`UPDATE users SET phone = $1 WHERE id = $2`, [keyE164, user.id]);
     }
     const token = await createSession(user.id);
@@ -556,11 +561,113 @@ app.post('/founder/qa-wire', async (req, res) => {
       peer: { id: peer.id, name: peer.name },
       known: `${bridge.first_name || bridgeName} → Known → ${surya.name}`,
       circle: `${bridge.first_name || bridgeName} ↔ Circle ↔ ${peer.first_name || peerName}`,
-      note: 'Pull-to-refresh / reopen app on Misha’s sim to load Known + Circle.',
+      note: 'Pull-to-refresh / reopen app on the bridge sim to load Known + Circle.',
     });
   } catch (err) {
     console.error('qa-wire', err);
     res.status(500).json({ ok: false, error: err.message || 'QA wire failed.' });
+  }
+});
+
+/**
+ * Founder QA: turn the sim “Misha” account into Arjun, heal Nimish phone, set passwords, re-wire.
+ * Avoids confusion with the real-life Misha tester.
+ */
+app.post('/founder/qa-arjun-sims', async (req, res) => {
+  try {
+    const founder = await requireFounder(req, res);
+    if (!founder) return;
+    const surya = await findSurya();
+    if (!surya) return res.status(404).json({ ok: false, error: 'Surya account not found.' });
+
+    const ARJUN_PHONE = '+12125551001';
+    const NIMISH_PHONE = '+12125551002';
+    const PASS = String(req.body.password || 'circle-test-1');
+
+    // Prefer the recent sim Misha Khan; fall back to any Misha.
+    let arjun =
+      (await query(
+        `SELECT * FROM users
+         WHERE LOWER(name) = 'misha khan' OR LOWER(username) = 'mishakhan0565'
+         ORDER BY created_at DESC LIMIT 1`
+      )).rows[0] || (await findUserByFirstName('Misha')) || (await findUserByFirstName('Arjun'));
+
+    if (!arjun) {
+      return res.status(404).json({ ok: false, error: 'No Misha/Arjun sim account to rename.' });
+    }
+
+    const arjunName = 'Arjun Sim';
+    const arjunUser = 'arjunsim1001';
+    await query(
+      `UPDATE users SET
+         first_name = 'Arjun',
+         last_name = 'Sim',
+         name = $1,
+         username = $2,
+         phone = $3,
+         password_hash = $4,
+         credential = $3,
+         channel = 'imessage'
+       WHERE id = $5`,
+      [arjunName, arjunUser, ARJUN_PHONE, hashPassword(PASS, arjun.id), arjun.id]
+    );
+    await query(
+      `UPDATE profiles SET name = $1 WHERE user_id = $2`,
+      [arjunName, arjun.id]
+    );
+
+    let nimish = await findUserByFirstName('Nimish');
+    if (!nimish) {
+      return res.status(404).json({ ok: false, error: 'Nimish account missing — create it first.' });
+    }
+    await query(
+      `UPDATE users SET
+         phone = $1,
+         password_hash = $2,
+         credential = $1,
+         channel = 'imessage',
+         first_name = 'Nimish',
+         last_name = 'Sim',
+         name = 'Nimish Sim'
+       WHERE id = $3`,
+      [NIMISH_PHONE, hashPassword(PASS, nimish.id), nimish.id]
+    );
+    await query(`UPDATE profiles SET name = 'Nimish Sim' WHERE user_id = $1`, [nimish.id]);
+
+    // Refresh rows
+    arjun = (await query(`SELECT * FROM users WHERE id = $1`, [arjun.id])).rows[0];
+    nimish = (await query(`SELECT * FROM users WHERE id = $1`, [nimish.id])).rows[0];
+
+    await unlinkUsers(surya.id, arjun.id);
+    await unlinkUsers(surya.id, nimish.id);
+    await addKnownLink(arjun.id, surya.id);
+    await linkUsers(arjun.id, nimish.id);
+
+    res.json({
+      ok: true,
+      password: PASS,
+      arjun: {
+        id: arjun.id,
+        name: arjun.name,
+        phone: ARJUN_PHONE,
+        username: arjunUser,
+      },
+      nimish: {
+        id: nimish.id,
+        name: 'Nimish Sim',
+        phone: NIMISH_PHONE,
+        username: nimish.username,
+      },
+      known: 'Arjun → Known → Surya',
+      circle: 'Arjun ↔ Circle ↔ Nimish',
+      logins: {
+        arjun: { phone: '(212) 555-1001', password: PASS },
+        nimish: { phone: '(212) 555-1002', password: PASS },
+      },
+    });
+  } catch (err) {
+    console.error('qa-arjun-sims', err);
+    res.status(500).json({ ok: false, error: err.message || 'QA arjun setup failed.' });
   }
 });
 
