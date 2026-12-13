@@ -1,20 +1,16 @@
 /**
- * Deliberate Circle connection methods (sandbox-ready).
+ * Deliberate Circle connection methods.
  *
- * Product rule: these four paths are the ONLY ways to add someone to Circle.
- * Intros never auto-add. No one-click follows.
+ * Product rule: phrase + QR are the ways to add someone to Circle.
+ * Known is contacts-only (soft). Intros never auto-add.
  *
- * 1. One-time invite link (burn after use + regenerate)
- * 2. Phone tap / BLE advertise-and-scan (mutual confirmation) — sandbox when native BLE unavailable
- * 3. Running phrase (live ~30s rotate; activate → 2h peer confirm; one typo retry)
- * 4. Single-use QR (same burn/regenerate logic as the link)
- *
- * Production later: move token mint/consume + BLE handshake to the API.
+ * - Phrase: activate → peer confirms within 2h (one-use)
+ * - QR: scanner adds; token burns and regenerates
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { claimLiveWord, getIdentityId, normalizeWord, secondsLeft } from '@/lib/identityCode';
-import { publicJoinUrl } from '@/lib/joinUrl';
+import { appJoinUrl } from '@/lib/joinUrl';
 import { api, apiEnabled } from '@/lib/api';
 import { getApiToken } from '@/lib/circleAuth';
 
@@ -159,7 +155,7 @@ export function inviteJoinPath(token: string) {
 }
 
 export function inviteDisplayUrl(token: string) {
-  return publicJoinUrl(token);
+  return appJoinUrl(token);
 }
 
 /** Live phrase + countdown (30s bucket). Registers on server when API is on. */

@@ -1,34 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import QRCode from 'react-native-qrcode-svg';
 import { KeyboardScreen } from '@/components/KeyboardScreen';
 import { PrimaryButton } from '@/components/ui';
-import { Colors, Radii, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import {
   consumeInvite,
   getActiveInvite,
   regenerateInvite,
-  tokenMatrix,
   type InviteToken,
 } from '@/lib/connectMethods';
-
-function QrMatrix({ token }: { token: string }) {
-  const matrix = useMemo(() => tokenMatrix(token, 21), [token]);
-  return (
-    <View style={styles.qr}>
-      {matrix.map((row, y) => (
-        <View key={y} style={styles.qrRow}>
-          {row.map((on, x) => (
-            <View key={`${y}-${x}`} style={[styles.qrCell, on && styles.qrCellOn]} />
-          ))}
-        </View>
-      ))}
-    </View>
-  );
-}
 
 export default function ConnectQrScreen() {
   const insets = useSafeAreaInsets();
@@ -65,8 +50,9 @@ export default function ConnectQrScreen() {
         showToast(res.error);
         return;
       }
-      setInvite(await getActiveInvite());
-      const peerName = res.peer?.name || 'QR peer';
+      // Owner's code burns server-side; pull a fresh one for this device if we were showing ours.
+      setInvite(await regenerateInvite());
+      const peerName = res.peer?.name || 'Peer';
       if (res.peer?.id) {
         addConnection(res.peer.id, { method: 'qr', howWeMet: 'QR code', name: peerName });
         void refreshNetwork();
@@ -91,20 +77,30 @@ export default function ConnectQrScreen() {
     >
       <Pressable onPress={() => router.back()} style={styles.back}>
         <Ionicons name="chevron-back" size={22} color={Colors.text} />
-        <Text style={styles.backText}>Methods</Text>
+        <Text style={styles.backText}>Back</Text>
       </Pressable>
 
       <Text style={styles.title}>QR code</Text>
-      <Text style={styles.sub}>
-        They scan to add you. One use — then this code changes.
-      </Text>
+      <Text style={styles.sub}>They scan to add you. One use — then it changes.</Text>
 
       <View style={styles.card}>
-        {invite ? <QrMatrix token={invite.token} /> : null}
+        <View style={styles.qrFrame}>
+          {invite?.token ? (
+            <QRCode
+              value={invite.token}
+              size={196}
+              backgroundColor="#F5ECDC"
+              color="#141210"
+              ecl="M"
+            />
+          ) : (
+            <View style={styles.qrPlaceholder} />
+          )}
+        </View>
         <Text style={styles.token} selectable>
           {invite?.token || '…'}
         </Text>
-        <Text style={styles.hint}>Show this screen. Don’t share the code as a link.</Text>
+        <Text style={styles.hint}>Show this screen. Code expires after one scan.</Text>
         <PrimaryButton
           title={busy ? 'Working…' : 'New code'}
           variant="secondary"
@@ -121,6 +117,7 @@ export default function ConnectQrScreen() {
         placeholder="Code from their screen"
         placeholderTextColor={Colors.textMuted}
         autoCapitalize="none"
+        autoCorrect={false}
         style={styles.input}
       />
       <PrimaryButton
@@ -135,30 +132,49 @@ export default function ConnectQrScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   back: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
-  backText: { color: Colors.text, marginLeft: 2, fontWeight: '500' },
-  title: { color: Colors.text, fontSize: 26, fontWeight: '800' },
-  sub: { color: Colors.textSecondary, marginTop: 8, marginBottom: 18, lineHeight: 21 },
+  backText: { color: Colors.text, marginLeft: 2, fontFamily: Fonts.sansMedium },
+  title: { color: Colors.text, fontSize: 26, fontFamily: Fonts.sansSemi, letterSpacing: -0.4 },
+  sub: {
+    color: Colors.textSecondary,
+    marginTop: 8,
+    marginBottom: 18,
+    lineHeight: 21,
+    fontFamily: Fonts.sans,
+  },
   card: {
     backgroundColor: Colors.bgElevated,
     borderRadius: Radii.xl,
     borderWidth: 1,
     borderColor: Colors.borderStrong,
-    padding: 16,
+    padding: 20,
     marginBottom: 22,
     alignItems: 'center',
   },
-  token: { color: Colors.text, fontSize: 14, fontWeight: '600', marginTop: 12 },
+  qrFrame: {
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: '#F5ECDC',
+  },
+  qrPlaceholder: { width: 196, height: 196, backgroundColor: 'rgba(20,18,16,0.06)' },
+  token: {
+    color: Colors.text,
+    fontSize: 13,
+    fontFamily: Fonts.sansSemi,
+    marginTop: 14,
+    letterSpacing: 0.3,
+  },
   hint: {
     color: Colors.textMuted,
     fontSize: 12,
     lineHeight: 16,
     textAlign: 'center',
-    marginTop: 10,
+    marginTop: 8,
+    fontFamily: Fonts.sans,
   },
   or: {
     color: Colors.textMuted,
     fontSize: 11,
-    fontWeight: '800',
+    fontFamily: Fonts.sansSemi,
     letterSpacing: 1.2,
     marginBottom: 10,
   },
@@ -172,14 +188,6 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     fontSize: 16,
     alignSelf: 'stretch',
+    fontFamily: Fonts.sans,
   },
-  qr: { gap: 2 },
-  qrRow: { flexDirection: 'row', gap: 2 },
-  qrCell: {
-    width: 10,
-    height: 10,
-    borderRadius: 1,
-    backgroundColor: 'rgba(245,236,220,0.08)',
-  },
-  qrCellOn: { backgroundColor: Colors.text },
 });

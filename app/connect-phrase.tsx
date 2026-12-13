@@ -91,7 +91,7 @@ export default function ConnectPhraseScreen() {
     >
       <Pressable onPress={() => router.back()} style={styles.back}>
         <Ionicons name="chevron-back" size={22} color={Colors.text} />
-        <Text style={styles.backText}>Methods</Text>
+        <Text style={styles.backText}>Back</Text>
       </Pressable>
 
       <Text style={styles.title}>Phrase</Text>
