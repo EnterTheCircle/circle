@@ -91,7 +91,7 @@ function CircleNative() {
       return unreadCount === 1 ? '1 new update' : `${unreadCount} new updates`;
     }
     if (reachCount > 0) {
-      return `${reachCount} people in reach`;
+      return reachCount === 1 ? '1 person in reach' : `${reachCount} people in reach`;
     }
     return null;
   }, [preview, focusId, pendingIntroCount, unreadCount, reachCount]);

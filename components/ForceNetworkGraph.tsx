@@ -49,6 +49,8 @@ type SimNode = {
   vy: number;
   r: number;
   viaName?: string;
+  /** Empty invite seat — dotted + ring; opens Add. */
+  empty?: boolean;
   /** During re-center: only these move; others stay frozen. */
   active?: boolean;
 };
@@ -57,7 +59,8 @@ type SimEdge = {
   a: string;
   b: string;
   strength: number;
-  kind: 1 | 2;
+  /** 1 = Circle, 2 = Known/soft, 3 = empty invite spoke */
+  kind: 1 | 2 | 3;
 };
 
 type Cam = { x: number; y: number; scale: number };
@@ -144,34 +147,40 @@ function seedPerson(
   };
 }
 
-function liveRootPeople(): { directs: Person[]; known: Person[]; seeded: boolean } {
+/** Live network only — never inject demo seeds into a shipping Orbit. */
+function liveRootPeople(): { directs: Person[]; known: Person[] } {
   const circle = activeCircle();
-  const directs = circle.filter((p) => !layerIsKnown(p));
-  const known = circle.filter((p) => layerIsKnown(p));
-  if (directs.length > 0 || known.length > 0) {
-    return { directs, known, seeded: false };
-  }
   return {
-    directs: SEED_DIRECT.map((r) => seedPerson(r, 1, { layer: 'circle' })),
-    known: SEED_KNOWN.map((r) => seedPerson(r, 1, { layer: 'known' })),
-    seeded: true,
+    directs: circle.filter((p) => !layerIsKnown(p)),
+    known: circle.filter((p) => layerIsKnown(p)),
   };
 }
 
 function liveDrillNeighbors(egoId: string, egoFirstName: string): Person[] {
-  const viaLive = reachThroughCircle().filter(
-    (p) => p.viaId === egoId || p.via === egoFirstName
-  );
-  if (viaLive.length > 0) {
-    return viaLive.map((p) => ({
+  return reachThroughCircle()
+    .filter((p) => p.viaId === egoId || p.via === egoFirstName)
+    .map((p) => ({
       ...p,
       degree: 1 as const,
       layer: (p.layer === 'known' ? 'known' : 'circle') as 'circle' | 'known',
     }));
-  }
-  return SEED_SECOND.filter((s) => s.via === egoId).map((s) =>
-    seedPerson(s, 1, { viaName: egoFirstName })
-  );
+}
+
+function emptySeatPerson(i: number): Person {
+  return {
+    id: `empty-seat-${i}`,
+    name: 'Add',
+    firstName: 'Add',
+    profession: '',
+    location: '',
+    interests: [],
+    bio: '',
+    degree: 1,
+    color: '#9CA3AF',
+    initials: '+',
+    photo: '',
+    layer: 'known',
+  };
 }
 
 function hash(id: string) {
@@ -334,7 +343,7 @@ function buildGraph(
     return { nodes, edges, egoName: egoPerson.firstName };
   }
 
-  // —— Root: Circle Directs (green) + Known (gray) only ——
+  // —— Root: Circle Directs (green) + Known (gray) + empty invite seats ——
   const settled = placeSettledRoot(rootDirects, rootKnown, cx, cy);
   const core = addNode({ ...you, id: 'me' }, 0, { x: cx, y: cy });
   rootDirects.forEach((p) => {
@@ -357,6 +366,28 @@ function buildGraph(
     n.z = 0.45;
     edges.push({ a: core.id, b: p.id, strength: 0.55, kind: 2 });
   });
+
+  // Empty dotted seats with faint spokes — tap opens Add (Known / Circle).
+  const filled = rootDirects.length + rootKnown.length;
+  const emptyCount = Math.max(3, Math.min(6, 8 - filled));
+  const R_EMPTY = 155;
+  const emptyBias = Math.PI / 5;
+  for (let i = 0; i < emptyCount; i++) {
+    const ang =
+      (i / Math.max(emptyCount, 1)) * Math.PI * 2 - Math.PI / 2 + emptyBias;
+    const seat = emptySeatPerson(i);
+    const n = addNode(seat, 1, {
+      x: cx + Math.cos(ang) * R_EMPTY,
+      y: cy + Math.sin(ang) * R_EMPTY,
+    });
+    n.empty = true;
+    n.r = 28;
+    n.z = 0.2;
+    n.vx = 0;
+    n.vy = 0;
+    edges.push({ a: core.id, b: seat.id, strength: 0.2, kind: 3 });
+  }
+
   return { nodes, edges, egoName: you.firstName || 'You' };
 }
 
@@ -369,6 +400,7 @@ export function ForceNetworkGraph({
   mePerson,
   onFocusPerson,
   onOpenProfile,
+  onInvite,
   includeReach = true,
 }: Props) {
   const vw = Math.max(280, Math.floor(width ?? size));
@@ -608,6 +640,7 @@ export function ForceNetworkGraph({
 
       for (let i = 0; i < nodes.length; i++) {
         const a = nodes[i];
+        if (a.empty) continue;
         // Weak center gravity — core only; leaves don't constantly crawl.
         if (a.degree === 0) {
           a.vx += (cx - a.x) * 0.012 * soft;
@@ -616,6 +649,7 @@ export function ForceNetworkGraph({
 
         for (let j = i + 1; j < nodes.length; j++) {
           const b = nodes[j];
+          if (b.empty) continue;
           const dx = b.x - a.x;
           const dy = b.y - a.y;
           const dist = Math.hypot(dx, dy) || 0.01;
@@ -634,9 +668,10 @@ export function ForceNetworkGraph({
       }
 
       edges.forEach((e) => {
+        if (e.kind === 3) return; // empty seats stay put
         const a = nodes.find((n) => n.id === e.a);
         const b = nodes.find((n) => n.id === e.b);
-        if (!a || !b) return;
+        if (!a || !b || a.empty || b.empty) return;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const dist = Math.hypot(dx, dy) || 0.01;
@@ -656,6 +691,11 @@ export function ForceNetworkGraph({
       const damp = holding ? 0.72 : 0.94;
       let maxV = 0;
       nodes.forEach((n) => {
+        if (n.empty) {
+          n.vx = 0;
+          n.vy = 0;
+          return;
+        }
         n.vx *= damp;
         n.vy *= damp;
         n.vx = Math.max(-V_CAP, Math.min(V_CAP, n.vx));
@@ -858,22 +898,25 @@ export function ForceNetworkGraph({
             }
             const hot = !!highlightId && (a.id === highlightId || b.id === highlightId);
             const isDirect = e.kind === 1;
+            const isEmptySpoke = e.kind === 3;
             const bend = (isDirect ? 0.05 : 0.1) + Math.sin(t * 0.35 + i) * 0.015;
             return (
               <Path
                 key={`fe-${i}`}
-                d={quadPath(a.x, a.y, b.x, b.y, bend)}
+                d={quadPath(a.x, a.y, b.x, b.y, isEmptySpoke ? 0.04 : bend)}
                 stroke={
                   hot
                     ? Colors.accent
-                    : isDirect
-                      ? ORBIT_LAYER_RING.circle
-                      : 'rgba(156,163,175,0.85)'
+                    : isEmptySpoke
+                      ? 'rgba(196,165,116,0.35)'
+                      : isDirect
+                        ? ORBIT_LAYER_RING.circle
+                        : 'rgba(156,163,175,0.85)'
                 }
-                strokeWidth={hot ? 2.4 : isDirect ? 1.7 : 0.95}
-                strokeDasharray={isDirect ? undefined : '4 6'}
+                strokeWidth={hot ? 2.4 : isEmptySpoke ? 1 : isDirect ? 1.7 : 0.95}
+                strokeDasharray={isDirect ? undefined : isEmptySpoke ? '2 8' : '4 6'}
                 fill="none"
-                opacity={hot ? 0.95 : isDirect ? 0.5 : 0.2}
+                opacity={hot ? 0.95 : isEmptySpoke ? 0.28 : isDirect ? 0.5 : 0.2}
                 strokeLinecap="round"
               />
             );
@@ -881,6 +924,46 @@ export function ForceNetworkGraph({
         </Svg>
 
         {sorted.map((n) => {
+          if (n.empty) {
+            const draw = 36;
+            const hit = 48;
+            return (
+              <Pressable
+                key={n.id}
+                onPress={() => onInvite?.()}
+                hitSlop={12}
+                accessibilityRole="button"
+                accessibilityLabel="Add someone"
+                style={{
+                  position: 'absolute',
+                  left: n.x - hit / 2,
+                  top: n.y - hit / 2,
+                  width: hit,
+                  height: hit,
+                  zIndex: 6,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  opacity: 0.7,
+                }}
+              >
+                <View
+                  pointerEvents="none"
+                  style={[
+                    styles.node,
+                    styles.emptySeat,
+                    {
+                      width: draw,
+                      height: draw,
+                      borderRadius: draw / 2,
+                    },
+                  ]}
+                >
+                  <Text style={styles.emptyPlus}>+</Text>
+                </View>
+              </Pressable>
+            );
+          }
+
           const isKnown = n.person.layer === 'known';
           const isCircleDirect = n.degree === 1 && !isKnown;
           const isSecond = n.degree === 2;
@@ -1000,6 +1083,18 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  emptySeat: {
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(196,165,116,0.55)',
+    backgroundColor: 'rgba(28,25,22,0.35)',
+  },
+  emptyPlus: {
+    color: 'rgba(196,165,116,0.85)',
+    fontSize: 22,
+    fontWeight: '300',
+    marginTop: -1,
   },
   photo: { width: '100%', height: '100%', borderRadius: 999 },
   photoDim: { opacity: 0.72 },
