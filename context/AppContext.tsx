@@ -340,6 +340,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setLiveNetwork({ first, second });
     setNetworkFirst(first);
     setNetworkSecond(second);
+    // Server Known (soft) — merge so QA/seeded Known survives across devices.
+    const serverKnown = ((res.known || []) as Person[])
+      .filter((p) => !isMockPersonId(p.id))
+      .map((p) => ({ ...p, degree: 1 as const, layer: 'known' as const }));
+    if (serverKnown.length) {
+      setKnownPeople((prev) => {
+        const byId = new Map(prev.map((p) => [p.id, p]));
+        for (const p of serverKnown) byId.set(p.id, { ...byId.get(p.id), ...p });
+        const next = Array.from(byId.values());
+        setKnownNetwork(next);
+        void AsyncStorage.setItem(KNOWN_KEY, JSON.stringify(next));
+        return next;
+      });
+    }
   }, [demoMode]);
 
   useEffect(() => {

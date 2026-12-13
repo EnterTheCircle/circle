@@ -113,7 +113,23 @@ export const api = {
     request<{
       first: import('@/constants/mockData').Person[];
       second: import('@/constants/mockData').Person[];
+      known?: import('@/constants/mockData').Person[];
     }>('/me/network', { token }),
+  founderQaWire: (
+    token: string,
+    body: { bridge?: string; peer?: string; misha?: string; nimish?: string }
+  ) =>
+    request<{
+      surya: { id: string; name: string };
+      bridge: { id: string; name: string };
+      peer: { id: string; name: string };
+      known: string;
+      circle: string;
+    }>('/founder/qa-wire', {
+      method: 'POST',
+      token,
+      body: JSON.stringify(body),
+    }),
   notifications: (token: string) =>
     request<{
       notifications: {

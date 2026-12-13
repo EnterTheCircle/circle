@@ -106,12 +106,20 @@ export default function ConnectContactsScreen() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return contacts;
-    return contacts.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.emails.some((e) => e.includes(q)) ||
-        c.phones.some((p) => p.includes(q.replace(/\D/g, '')))
-    );
+    // Digits-only phone match; empty digits must NOT match every contact
+    // (`'555'.includes('')` is always true in JS — that broke name search).
+    const digits = q.replace(/\D/g, '');
+    return contacts.filter((c) => {
+      if (c.name.toLowerCase().includes(q)) return true;
+      if (c.emails.some((e) => e.toLowerCase().includes(q))) return true;
+      if (
+        digits.length >= 2 &&
+        c.phones.some((p) => p.replace(/\D/g, '').includes(digits))
+      ) {
+        return true;
+      }
+      return false;
+    });
   }, [contacts, query]);
 
   const openChooser = (c: DeviceContact) => {
@@ -207,10 +215,19 @@ export default function ConnectContactsScreen() {
         <TextInput
           value={query}
           onChangeText={setQuery}
-          placeholder="Search"
+          placeholder="Search name or number"
           placeholderTextColor={Colors.textMuted}
           style={styles.searchInput}
+          autoCorrect={false}
+          autoCapitalize="none"
+          clearButtonMode="while-editing"
+          returnKeyType="search"
         />
+        {query.length > 0 && Platform.OS !== 'ios' ? (
+          <Pressable onPress={() => setQuery('')} hitSlop={8}>
+            <Ionicons name="close-circle" size={16} color={Colors.textMuted} />
+          </Pressable>
+        ) : null}
       </View>
 
       {loading ? (
@@ -262,7 +279,7 @@ export default function ConnectContactsScreen() {
                   </Text>
                 </View>
                 <Text style={styles.actionHint}>
-                  {already ? '✓' : onApp ? ADD_COPY.knowThem : ADD_COPY.sendInvite}
+                  {already ? '✓' : onApp ? ADD_COPY.rowAdd : ADD_COPY.sendInvite}
                 </Text>
               </Pressable>
             );

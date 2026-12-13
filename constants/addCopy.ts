@@ -15,8 +15,9 @@ export const ADD_COPY = {
   circleSection: 'Circle — both confirmed',
   addToCircleBlurb: 'Confirm together with a phrase or QR.',
 
-  sendInvite: 'Invite to download',
+  sendInvite: 'Invite',
   sendInviteBlurb: 'They’re not on Circle yet. Share the App Store link.',
+  rowAdd: 'Add',
 
   makeMutual: 'Add to Circle',
   makeMutualBlurb: 'Confirm together to move Known → Circle.',

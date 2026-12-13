@@ -184,6 +184,63 @@ export async function linkUsers(a, b) {
   );
 }
 
+/** Remove mutual Circle edges both ways. */
+export async function unlinkUsers(a, b) {
+  if (!a || !b || a === b) return;
+  await query(`DELETE FROM connections WHERE user_id = $1 AND person_id = $2`, [a, b]);
+  await query(`DELETE FROM connections WHERE user_id = $1 AND person_id = $2`, [b, a]);
+}
+
+/** One-way soft Known (viewer → person). Does not create a Circle edge. */
+export async function addKnownLink(viewerId, personId) {
+  if (!viewerId || !personId || viewerId === personId) return;
+  await query(
+    `INSERT INTO known_links (id, user_id, person_id) VALUES ($1,$2,$3)
+     ON CONFLICT (user_id, person_id) DO NOTHING`,
+    [newId('k'), viewerId, personId]
+  );
+}
+
+export async function knownForUser(userId) {
+  const { rows } = await query(
+    `SELECT u.id, u.username, u.name, u.first_name, u.last_name, u.channel, u.credential,
+            COALESCE(p.location, '') AS location,
+            COALESCE(p.profession, 'Member') AS profession,
+            COALESCE(p.bio, '') AS bio,
+            COALESCE(p.photo, '') AS photo,
+            COALESCE(p.interests, '[]'::jsonb) AS interests,
+            COALESCE(p.privacy, '{}'::jsonb) AS privacy
+     FROM known_links k
+     JOIN users u ON u.id = k.person_id
+     LEFT JOIN profiles p ON p.user_id = u.id
+     WHERE k.user_id = $1
+     ORDER BY k.created_at ASC`,
+    [userId]
+  );
+  return rows
+    .map((r) => {
+      const person = rowToPerson(r, 1, undefined);
+      if (!person) return null;
+      return { ...person, layer: 'known', source: 'contacts' };
+    })
+    .filter(Boolean);
+}
+
+/** Most recent account whose first_name matches (case-insensitive). */
+export async function findUserByFirstName(firstName) {
+  const name = String(firstName || '').trim();
+  if (!name) return null;
+  const { rows } = await query(
+    `SELECT * FROM users
+     WHERE LOWER(first_name) = LOWER($1)
+        OR LOWER(SPLIT_PART(name, ' ', 1)) = LOWER($1)
+     ORDER BY created_at DESC
+     LIMIT 1`,
+    [name]
+  );
+  return rows[0] || null;
+}
+
 /** Link every member ↔ existing Surya so he is in every Circle (and they appear in his). */
 export async function backfillFounderConnections() {
   const surya = await findSurya();

@@ -96,6 +96,10 @@ const AppStack = memo(function AppStack({
       />
       <Stack.Screen name="connect" options={{ presentation: 'modal', headerShown: false }} />
       <Stack.Screen
+        name="connect-contacts"
+        options={{ presentation: 'modal', headerShown: false }}
+      />
+      <Stack.Screen
         name="notifications"
         options={{ title: 'Updates', headerBackTitle: 'Back' }}
       />
@@ -201,7 +205,7 @@ function RootNavigator() {
 
 export default function RootLayout() {
   // Load icon fonts in the background — never block the whole app on web.
-  // A stuck useFonts() was rendering a permanent blank screen on GitHub Pages.
+  // Never block the whole tree on fonts — a stuck load left a blank screen.
   const [fontsReady] = useFonts({
     ...Ionicons.font,
     PlayfairDisplay_400Regular,

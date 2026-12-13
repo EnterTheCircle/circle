@@ -13,11 +13,15 @@ import {
   userFromAuth,
 } from './auth.js';
 import {
+  addKnownLink,
   backfillFounderConnections,
   findSurya,
+  findUserByFirstName,
+  knownForUser,
   linkUsers,
   networkForUser,
   rowToPerson,
+  unlinkUsers,
 } from './people.js';
 import { lookupLinkedInMatches } from './linkedin.js';
 import {
@@ -72,11 +76,16 @@ async function requireFounder(req, res) {
     res.status(401).json({ ok: false, error: 'Unauthorized' });
     return null;
   }
-  if (!isFounderUsername(user.username)) {
-    res.status(403).json({ ok: false, error: 'Founder only.' });
-    return null;
+  if (isFounderUsername(user.username)) return user;
+  // Also accept the real Surya Khanna row (phone / name), not only reserved usernames.
+  try {
+    const surya = await findSurya();
+    if (surya && surya.id === user.id) return user;
+  } catch {
+    /* ignore */
   }
-  return user;
+  res.status(403).json({ ok: false, error: 'Founder only.' });
+  return null;
 }
 
 async function recordEvent({ type, path = '', visitorId = '', userId = null, meta = {} }) {
@@ -500,13 +509,58 @@ app.get('/me/network', async (req, res) => {
   try {
     const user = await userFromAuth(req);
     if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
-    // Heal any members who signed up before auto-link existed.
-    await backfillFounderConnections();
+    // Do NOT backfill founder Circle here — that blocked Known→Circle tests with Surya.
+    // New signups still auto-link once in /auth/signup.
     const network = await networkForUser(user.id, user.username);
-    res.json({ ok: true, ...network });
+    const known = await knownForUser(user.id);
+    res.json({ ok: true, ...network, known });
   } catch (err) {
     console.error(err);
     res.status(500).json({ ok: false, error: 'Network failed.' });
+  }
+});
+
+/**
+ * Founder QA: wire simulator accounts for intro / phrase tests.
+ * Body: { bridge: "Misha", peer: "Nimish" }
+ * - Unlinks Surya ↔ bridge (so bridge can Known→Circle Surya)
+ * - Soft-Known: bridge → Surya
+ * - Circle: bridge ↔ peer
+ */
+app.post('/founder/qa-wire', async (req, res) => {
+  try {
+    const founder = await requireFounder(req, res);
+    if (!founder) return;
+    const bridgeName = String(req.body.bridge || req.body.misha || 'Misha').trim();
+    const peerName = String(req.body.peer || req.body.nimish || 'Nimish').trim();
+    const surya = await findSurya();
+    if (!surya) return res.status(404).json({ ok: false, error: 'Surya account not found.' });
+    const bridge = await findUserByFirstName(bridgeName);
+    if (!bridge) {
+      return res.status(404).json({ ok: false, error: `No account with first name “${bridgeName}”.` });
+    }
+    const peer = await findUserByFirstName(peerName);
+    if (!peer) {
+      return res.status(404).json({ ok: false, error: `No account with first name “${peerName}”.` });
+    }
+    await unlinkUsers(surya.id, bridge.id);
+    await addKnownLink(bridge.id, surya.id);
+    await linkUsers(bridge.id, peer.id);
+    // Peer should not also be auto-forced onto Surya for this test graph.
+    await unlinkUsers(surya.id, peer.id);
+
+    res.json({
+      ok: true,
+      surya: { id: surya.id, name: surya.name },
+      bridge: { id: bridge.id, name: bridge.name },
+      peer: { id: peer.id, name: peer.name },
+      known: `${bridge.first_name || bridgeName} → Known → ${surya.name}`,
+      circle: `${bridge.first_name || bridgeName} ↔ Circle ↔ ${peer.first_name || peerName}`,
+      note: 'Pull-to-refresh / reopen app on Misha’s sim to load Known + Circle.',
+    });
+  } catch (err) {
+    console.error('qa-wire', err);
+    res.status(500).json({ ok: false, error: err.message || 'QA wire failed.' });
   }
 });
 

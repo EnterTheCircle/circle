@@ -145,5 +145,15 @@ export async function migrate() {
 
     ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT '';
     CREATE INDEX IF NOT EXISTS users_phone_idx ON users(phone);
+
+    -- Soft Known (one-way). Circle stays in connections (mutual).
+    CREATE TABLE IF NOT EXISTS known_links (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      person_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (user_id, person_id)
+    );
+    CREATE INDEX IF NOT EXISTS known_links_user_idx ON known_links(user_id);
   `);
 }
