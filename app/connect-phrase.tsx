@@ -94,9 +94,9 @@ export default function ConnectPhraseScreen() {
         <Text style={styles.backText}>Methods</Text>
       </Pressable>
 
-      <Text style={styles.title}>Running phrase</Text>
+      <Text style={styles.title}>Phrase</Text>
       <Text style={styles.sub}>
-        Enter theirs to start. They have 2 hours to enter yours — then you’re in Circle.
+        Enter theirs once. They have 2 hours to enter yours — one use, then you’re in Circle.
       </Text>
 
       <View style={styles.phraseCard}>

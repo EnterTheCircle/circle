@@ -56,6 +56,16 @@ export function applyPrivacyToPerson(person, privacy, degree) {
   if (priv.showInterests === false) next.interests = [];
   if (priv.showLocation === false) next.showLocation = false;
 
+  // Never leak preferred contact / credentials beyond mutual Circle (degree 1).
+  if (degree !== 1) {
+    next.contactChannel = undefined;
+    next.contactHandle = '';
+    next.credential = undefined;
+    next.channel = undefined;
+    next.phone = undefined;
+    next.email = undefined;
+  }
+
   if (degree === 2 && priv.ghostToSecond === true) {
     next.ghostToSecond = true;
     next.confidential = true;
@@ -65,6 +75,9 @@ export function applyPrivacyToPerson(person, privacy, degree) {
     next.initials = '?';
     next.bio = '';
     next.interests = [];
+    next.contactChannel = undefined;
+    next.contactHandle = '';
+    next.username = undefined;
   }
 
   next.allowIntroRequests = priv.allowIntroRequests !== false;
@@ -106,9 +119,10 @@ export function rowToPerson(row, degree = 1, via, viaId) {
     color: colorFor(row.id),
     initials: initials(name),
     photo: row.photo || '',
-    contactChannel: row.channel || 'email',
-    contactHandle: row.credential || '',
-    username: row.username,
+    // Contact fields only attached for degree 1 — stripped for FoF in applyPrivacy.
+    contactChannel: degree === 1 ? row.channel || undefined : undefined,
+    contactHandle: degree === 1 ? row.credential || '' : '',
+    username: degree === 1 ? row.username : undefined,
     layer: 'circle',
   };
   return applyPrivacyToPerson(base, parsePrivacy(row.privacy), degree);

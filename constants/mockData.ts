@@ -740,7 +740,19 @@ export function reachThroughCircle(): Person[] {
         ...p,
         layer: 'circle' as const,
       })),
-      ...KNOWN_SECOND,
+      // FoF through Known stay masked in demo too.
+      ...KNOWN_SECOND.map((p) => ({
+        ...p,
+        layer: 'known' as const,
+        confidential: true,
+        ghostToSecond: true,
+        name: p.profession || 'Confidential',
+        firstName: 'Confidential',
+        photo: '',
+        initials: '?',
+        bio: '',
+        contactHandle: '',
+      })),
     ];
   }
   const merged = new Map<string, Person>();
@@ -753,13 +765,26 @@ export function reachThroughCircle(): Person[] {
     }
     merged.set(p.id, mergePersonBridges(prev, next));
   }
-  // Hard-add full nodes for FoF through Known (never title-only teasers).
+  // FoF through Known stay masked (?) until that bridge is in Circle.
   const knownViaIds = new Set(
     (knownNetwork.length ? knownNetwork : []).map((k) => k.id)
   );
   const throughKnown = KNOWN_SECOND.filter((p) => p.viaId && knownViaIds.has(p.viaId));
   for (const p of throughKnown) {
-    const next = { ...p, degree: 2 as Degree, layer: 'circle' as const };
+    const next: Person = {
+      ...p,
+      degree: 2 as Degree,
+      layer: 'known',
+      confidential: true,
+      ghostToSecond: true,
+      name: p.profession || 'Confidential',
+      firstName: 'Confidential',
+      photo: '',
+      initials: '?',
+      bio: '',
+      contactHandle: '',
+      contactChannel: undefined,
+    };
     const prev = merged.get(p.id);
     if (!prev) merged.set(p.id, next);
     else merged.set(p.id, mergePersonBridges(prev, next));
@@ -1138,7 +1163,7 @@ export function enrichPerson(p: Person): Person {
 
 /** True when this person should appear as Confidential to a 2nd-degree viewer. */
 export function isGhostToSecond(p: Person): boolean {
-  return p.degree === 2 && !!p.ghostToSecond && !p.confidential;
+  return p.degree === 2 && (!!p.ghostToSecond || !!p.confidential);
 }
 
 export function isConfidential(p: Person): boolean {
@@ -1147,11 +1172,14 @@ export function isConfidential(p: Person): boolean {
 
 /**
  * Identity hidden for this viewer: no photo, no name — only profession + region.
- * Covers Founder-style confidential nodes and ghost-to-second privacy.
+ * Covers Founder-style confidential nodes, ghost-to-second, and FoF through Known.
  */
 export function isIdentityHidden(p: Person | null | undefined): boolean {
   if (!p) return false;
-  return isConfidential(p) || isGhostToSecond(p);
+  if (isConfidential(p) || isGhostToSecond(p)) return true;
+  // Seconds reached only through Known stay masked until that bridge is Circle.
+  if (p.degree === 2 && p.layer === 'known') return true;
+  return false;
 }
 
 /** Map city / place strings to a short region code (US state or UK). */

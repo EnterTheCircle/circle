@@ -1,244 +1,236 @@
-import React, { useEffect, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import React, { useMemo } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { Glyph } from '@/components/Glyph';
-import { PrimaryButton } from '@/components/ui';
-import { Colors, Radii, Spacing } from '@/constants/theme';
-import { useApp } from '@/context/AppContext';
-import {
-  claimDailySlug,
-  claimLiveWord,
-  getIdentityId,
-  joinUrl,
-  secondsLeft,
-} from '@/lib/identityCode';
+import { getPerson } from '@/constants/mockData';
+import { ADD_COPY } from '@/constants/addCopy';
+import { Colors, Fonts, Radii, Spacing, Typography } from '@/constants/theme';
+
+const CIRCLE_METHODS: {
+  href: '/connect-phrase' | '/connect-qr';
+  title: string;
+  body: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
+  {
+    href: '/connect-phrase',
+    title: 'Phrase',
+    body: 'You activate. They confirm within 2 hours.',
+    icon: 'text-outline',
+  },
+  {
+    href: '/connect-qr',
+    title: 'QR code',
+    body: 'They scan once — then it changes.',
+    icon: 'qr-code-outline',
+  },
+];
 
 export default function ConnectScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { showToast, sendConnectAsk, confirmConnectAsk, connectAsks, profile } = useApp();
   const web = Platform.OS === 'web';
+  const params = useLocalSearchParams<{ personId?: string; intent?: string }>();
+  const personId = Array.isArray(params.personId) ? params.personId[0] : params.personId;
+  const intent = Array.isArray(params.intent) ? params.intent[0] : params.intent;
+  const person = useMemo(() => (personId ? getPerson(personId) : undefined), [personId]);
+  const forKnownUpgrade = !!person && (intent === 'circle' || person.layer === 'known');
+  const firstName = person?.firstName || person?.name?.split(/\s+/)[0] || 'them';
 
-  const [word, setWord] = useState('…');
-  const [left, setLeft] = useState(30);
-  const [theirWord, setTheirWord] = useState('');
-  const [confirmWord, setConfirmWord] = useState<Record<string, string>>({});
-  const [link, setLink] = useState('');
-  const [sentNote, setSentNote] = useState('');
-
-  useEffect(() => {
-    let stop = false;
-    const tick = async () => {
-      const id = await getIdentityId();
-      const live = await claimLiveWord(id);
-      const daily = await claimDailySlug(id);
-      if (stop) return;
-      setWord(live.word);
-      setLeft(secondsLeft());
-      setLink(joinUrl(daily.slug));
-    };
-    void tick();
-    const timer = setInterval(() => void tick(), 1000);
-    return () => {
-      stop = true;
-      clearInterval(timer);
-    };
-  }, []);
-
-  const pending = connectAsks.filter((a) => a.status === 'pending');
-  const mine = profile.name?.trim() || 'You';
-
-  const send = async () => {
-    const res = await sendConnectAsk(theirWord, 'word');
-    if (!res.ok) {
-      showToast(res.error);
-      return;
+  const pushCircle = (href: (typeof CIRCLE_METHODS)[number]['href']) => {
+    if (personId) {
+      router.push({ pathname: href, params: { personId, intent: 'circle' } });
+    } else {
+      router.push(href);
     }
-    setSentNote(`Read them this word: ${res.fromWord}`);
-    setTheirWord('');
-  };
-
-  const copyLink = async () => {
-    try {
-      if (web && typeof navigator !== 'undefined' && navigator.clipboard) {
-        await navigator.clipboard.writeText(link);
-        showToast('Link copied');
-        return;
-      }
-    } catch {
-      /* fall through */
-    }
-    showToast(link);
   };
 
   return (
     <ScrollView
       style={styles.screen}
       contentContainerStyle={{
-        paddingTop: insets.top + 28,
+        paddingTop: insets.top + 20,
         paddingBottom: insets.bottom + 40,
         paddingHorizontal: web ? 32 : Spacing.lg,
-        alignItems: 'center',
       }}
+      showsVerticalScrollIndicator={false}
     >
-      <Pressable style={styles.close} onPress={() => router.back()}>
+      <Pressable style={styles.close} onPress={() => router.back()} hitSlop={12}>
         <Glyph name="close" size={18} color={Colors.textSecondary} />
       </Pressable>
-      <View style={styles.canvas}>
-      <Text style={styles.kicker}>Add</Text>
-      <Text style={styles.title}>Your word is your identifier.</Text>
+
+      <Text style={styles.kicker}>{forKnownUpgrade ? 'Circle' : 'Add'}</Text>
+      <Text style={styles.title}>
+        {forKnownUpgrade ? `Add ${firstName} to Circle` : 'Add someone'}
+      </Text>
       <Text style={styles.subtitle}>
-        It changes every 30 seconds. No two people hold the same word at the same time. They type yours to request you. You type theirs to connect.
+        {forKnownUpgrade
+          ? 'Confirm together with a phrase or QR — then they’re in Circle.'
+          : 'Known is yours alone. Circle needs both of you.'}
       </Text>
 
-      <View style={styles.wordCard}>
-        <Text style={styles.wordLabel}>Showing now</Text>
-        <Text style={styles.word}>{word}</Text>
-        <View style={styles.track}>
-          <View style={[styles.fill, { width: `${(left / 30) * 100}%` }]} />
-        </View>
-        <Text style={styles.countdown}>New word in {left}s</Text>
-      </View>
-
-      <View style={web ? styles.columns : undefined}>
-        <View style={[styles.card, web && styles.col]}>
-          <Text style={styles.cardTitle}>Request someone</Text>
-          <Text style={styles.cardDesc}>Type the word on their screen. The request lands in their notifications.</Text>
-          <TextInput
-            value={theirWord}
-            onChangeText={setTheirWord}
-            placeholder="their word"
-            placeholderTextColor={Colors.textMuted}
-            autoCapitalize="none"
-            style={styles.input}
+      {!forKnownUpgrade ? (
+        <View style={styles.panel}>
+          <View style={styles.panelHead}>
+            <View style={[styles.layerDot, styles.layerDotKnown]} />
+            <Text style={styles.panelLabel}>Known</Text>
+          </View>
+          <MethodRow
+            title="From contacts"
+            body="Save people from your phone — soft, not mutual."
+            icon="people-outline"
+            tone="known"
+            onPress={() =>
+              router.push({
+                pathname: '/connect-contacts',
+                params: personId ? { intent: 'know', personId } : { intent: 'know' },
+              })
+            }
           />
-          <PrimaryButton title="Send request" onPress={() => void send()} />
-          {sentNote ? <Text style={styles.note}>{sentNote}</Text> : null}
         </View>
+      ) : null}
 
-        <View style={[styles.card, web && styles.col]}>
-          <Text style={styles.cardTitle}>Confirm a request</Text>
-          <Text style={styles.cardDesc}>
-            When someone uses your word, enter the word they read you. That is the only way the connection completes.
-          </Text>
-          {pending.length === 0 ? (
-            <Text style={styles.empty}>No open requests for {mine}.</Text>
-          ) : (
-            pending.map((ask) => (
-              <View key={ask.id} style={styles.ask}>
-                <Text style={styles.askName}>{ask.fromName}</Text>
-                <Text style={styles.askMeta}>
-                  {ask.kind === 'link' ? 'Used your daily link' : `Asked with “${ask.toWord}”`}
-                </Text>
-                <TextInput
-                  value={confirmWord[ask.id] || ''}
-                  onChangeText={(t) => setConfirmWord((prev) => ({ ...prev, [ask.id]: t }))}
-                  placeholder="their word"
-                  placeholderTextColor={Colors.textMuted}
-                  autoCapitalize="none"
-                  style={styles.input}
-                />
-                <PrimaryButton
-                  title="Connect"
-                  onPress={() => {
-                    const ok = confirmConnectAsk(ask.id, confirmWord[ask.id] || '');
-                    if (!ok) showToast('That word does not match theirs.');
-                  }}
-                />
-              </View>
-            ))
-          )}
+      <View style={[styles.panel, styles.panelCircle]}>
+        <View style={styles.panelHead}>
+          <View style={[styles.layerDot, styles.layerDotCircle]} />
+          <Text style={styles.panelLabel}>{ADD_COPY.addToCircle}</Text>
         </View>
-      </View>
-
-      <View style={web ? styles.columns : undefined}>
-        <View style={[styles.card, web && styles.col]}>
-          <Text style={styles.cardTitle}>Daily link</Text>
-          <Text style={styles.cardDesc}>Anyone with this link can ask to join you. It changes every day.</Text>
-          <Text style={styles.link} selectable>
-            {link || 'Preparing your link…'}
-          </Text>
-          <PrimaryButton title="Copy link" variant="secondary" onPress={() => void copyLink()} />
-        </View>
-
-        <View style={[styles.card, web && styles.col, web && styles.disabled]}>
-          <Text style={styles.cardTitle}>Tap to add</Text>
-          <Text style={styles.cardDesc}>
-            Stand next to someone and tap phones. This only works in the phone app.
-          </Text>
-          {web ? (
-            <Text style={styles.phoneOnly}>Phone only</Text>
-          ) : (
-            <PrimaryButton title="Find nearby people" onPress={() => router.push('/connect-nearby')} />
-          )}
-        </View>
-      </View>
+        {CIRCLE_METHODS.map((m) => (
+          <MethodRow
+            key={m.href}
+            title={m.title}
+            body={m.body}
+            icon={m.icon}
+            tone="circle"
+            onPress={() => pushCircle(m.href)}
+          />
+        ))}
       </View>
     </ScrollView>
   );
 }
 
+function MethodRow({
+  title,
+  body,
+  icon,
+  tone,
+  onPress,
+}: {
+  title: string;
+  body: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  tone: 'known' | 'circle';
+  onPress: () => void;
+}) {
+  return (
+    <Pressable onPress={onPress} style={({ pressed }) => [styles.row, pressed && { opacity: 0.88 }]}>
+      <View style={[styles.iconWrap, tone === 'circle' && styles.iconWrapCircle]}>
+        <Ionicons name={icon} size={20} color={tone === 'circle' ? '#34D399' : Colors.accent} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={styles.rowTitle}>{title}</Text>
+        <Text style={styles.rowBody}>{body}</Text>
+      </View>
+      <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  canvas: { width: '100%', maxWidth: 1040 },
-  close: { position: 'absolute', right: 18, top: 16, zIndex: 2, padding: 8 },
+  close: { alignSelf: 'flex-end', padding: 8, marginBottom: 4 },
   kicker: {
     color: Colors.accent,
+    fontFamily: Fonts.sansSemi,
     fontSize: 12,
-    fontWeight: '800',
     letterSpacing: 1.2,
     textTransform: 'uppercase',
+    marginBottom: 6,
   },
-  title: { color: Colors.text, fontSize: 32, fontWeight: '800', letterSpacing: -0.6, marginTop: 6 },
-  subtitle: { color: Colors.textSecondary, marginTop: 8, marginBottom: 18, fontSize: 15, lineHeight: 22, maxWidth: 640 },
-  wordCard: {
-    backgroundColor: '#0C0C16',
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.35)',
-    padding: 22,
-    marginBottom: 16,
+  title: {
+    ...Typography.hero,
+    fontSize: 30,
+    letterSpacing: -0.6,
   },
-  wordLabel: { color: Colors.textMuted, fontSize: 12, fontWeight: '700', letterSpacing: 0.6 },
-  word: { color: '#fff', fontSize: 40, fontWeight: '800', letterSpacing: -0.8, marginTop: 6 },
-  track: { height: 4, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.08)', marginTop: 16, overflow: 'hidden' },
-  fill: { height: 4, backgroundColor: '#A78BFA' },
-  countdown: { color: '#C4B5FD', marginTop: 8, fontWeight: '700', fontSize: 13 },
-  columns: { flexDirection: 'row', gap: 14, alignItems: 'stretch' },
-  col: { flex: 1 },
-  card: {
+  subtitle: {
+    color: Colors.textSecondary,
+    fontFamily: Fonts.sans,
+    fontSize: 15,
+    lineHeight: 22,
+    marginTop: 8,
+    marginBottom: 22,
+  },
+  panel: {
     backgroundColor: Colors.bgCard,
-    borderRadius: Radii.lg,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    padding: Spacing.lg,
+    borderRadius: Radii.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.borderStrong,
+    paddingVertical: 6,
+    paddingHorizontal: 6,
     marginBottom: 14,
   },
-  disabled: { opacity: 0.45 },
-  cardTitle: { color: Colors.text, fontSize: 16, fontWeight: '800' },
-  cardDesc: { color: Colors.textSecondary, fontSize: 14, lineHeight: 20, marginTop: 6, marginBottom: 12 },
-  input: {
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    color: Colors.text,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: 10,
-    fontSize: 16,
+  panelCircle: {
+    borderColor: 'rgba(52,211,153,0.22)',
   },
-  note: { color: '#67E8F9', marginTop: 10, fontWeight: '700' },
-  empty: { color: Colors.textMuted, fontSize: 13 },
-  ask: { marginBottom: 14 },
-  askName: { color: Colors.text, fontWeight: '800', fontSize: 15 },
-  askMeta: { color: Colors.textMuted, fontSize: 12, marginTop: 2, marginBottom: 8 },
-  link: { color: '#C4B5FD', fontSize: 14, marginBottom: 12 },
-  phoneOnly: {
+  panelHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 6,
+  },
+  layerDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  layerDotKnown: {
+    backgroundColor: '#9CA3AF',
+  },
+  layerDotCircle: {
+    backgroundColor: '#34D399',
+  },
+  panelLabel: {
     color: Colors.textMuted,
-    fontWeight: '800',
-    letterSpacing: 0.6,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 11,
+    letterSpacing: 0.8,
     textTransform: 'uppercase',
-    fontSize: 12,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    borderRadius: Radii.lg,
+  },
+  iconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: Colors.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconWrapCircle: {
+    backgroundColor: 'rgba(52,211,153,0.12)',
+  },
+  rowTitle: {
+    color: Colors.text,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 16,
+    letterSpacing: -0.2,
+  },
+  rowBody: {
+    color: Colors.textSecondary,
+    fontFamily: Fonts.sans,
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 2,
   },
 });

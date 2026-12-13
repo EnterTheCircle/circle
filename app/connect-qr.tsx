@@ -95,13 +95,16 @@ export default function ConnectQrScreen() {
       </Pressable>
 
       <Text style={styles.title}>QR code</Text>
-      <Text style={styles.sub}>One scan.</Text>
+      <Text style={styles.sub}>
+        They scan to add you. One use — then this code changes.
+      </Text>
 
       <View style={styles.card}>
         {invite ? <QrMatrix token={invite.token} /> : null}
         <Text style={styles.token} selectable>
           {invite?.token || '…'}
         </Text>
+        <Text style={styles.hint}>Show this screen. Don’t share the code as a link.</Text>
         <PrimaryButton
           title={busy ? 'Working…' : 'New code'}
           variant="secondary"
@@ -111,17 +114,17 @@ export default function ConnectQrScreen() {
         />
       </View>
 
-      <Text style={styles.or}>THEIR CODE</Text>
+      <Text style={styles.or}>ENTER THEIR CODE</Text>
       <TextInput
         value={entered}
         onChangeText={setEntered}
-        placeholder="Code"
+        placeholder="Code from their screen"
         placeholderTextColor={Colors.textMuted}
         autoCapitalize="none"
         style={styles.input}
       />
       <PrimaryButton
-        title="Redeem"
+        title="Add"
         onPress={() => void redeem(entered.trim())}
         disabled={busy || !entered.trim()}
       />
@@ -145,6 +148,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   token: { color: Colors.text, fontSize: 14, fontWeight: '600', marginTop: 12 },
+  hint: {
+    color: Colors.textMuted,
+    fontSize: 12,
+    lineHeight: 16,
+    textAlign: 'center',
+    marginTop: 10,
+  },
   or: {
     color: Colors.textMuted,
     fontSize: 11,

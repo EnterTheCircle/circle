@@ -47,7 +47,6 @@ export default function PersonDetail() {
     profile,
     showToast,
     isKnown,
-    makeItReal,
     connectionRecords,
   } = useApp();
 
@@ -198,8 +197,17 @@ export default function PersonDetail() {
       {known ? (
         <View style={styles.block}>
           <Text style={styles.label}>Known</Text>
-          <Text style={styles.body}>Not Circle yet.</Text>
-          <PrimaryButton title="Make it real" onPress={() => makeItReal(person.id)} style={{ marginTop: 12 }} />
+          <Text style={styles.body}>On your map — confirm together to add them to Circle.</Text>
+          <PrimaryButton
+            title="Add to my Circle"
+            onPress={() =>
+              router.push({
+                pathname: '/connect',
+                params: { personId: person.id, intent: 'circle' },
+              })
+            }
+            style={{ marginTop: 12 }}
+          />
         </View>
       ) : null}
 
@@ -233,6 +241,31 @@ export default function PersonDetail() {
               </View>
             ))}
           </View>
+        </View>
+      ) : null}
+
+      {first && known ? (
+        <View style={styles.block}>
+          <Text style={styles.label}>Their connections</Text>
+          <Text style={styles.panelHint}>
+            Hidden until {firstName} is in your Circle.
+          </Text>
+          {loadingCircle ? (
+            <ActivityIndicator color={Colors.accent} style={{ marginTop: 16 }} />
+          ) : (
+            (herProfessionals.length
+              ? herProfessionals
+              : Array.from({ length: 3 }, (_, i) => ({ id: `mask-${i}` }))
+            ).map((t) => (
+              <View key={t.id} style={styles.pick}>
+                <Avatar initials="?" color="#64748B" size={40} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.pickRole}>?</Text>
+                  <Text style={styles.pickMeta}>Identity hidden</Text>
+                </View>
+              </View>
+            ))
+          )}
         </View>
       ) : null}
 
@@ -284,8 +317,11 @@ export default function PersonDetail() {
         {first && !hidden && !known ? (
           <>
             <PrimaryButton
-              title={`Ask ${firstName}`}
-              onPress={() => setPanel(panel === 'ask' ? 'none' : 'ask')}
+              title="Ask to introduce"
+              onPress={() => {
+                // Their Direct list above is the picker — jump back to orbit to choose visually.
+                router.push({ pathname: '/(tabs)', params: { focus: person.id } });
+              }}
             />
             <PrimaryButton
               title="Vouch"
