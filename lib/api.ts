@@ -141,6 +141,11 @@ export const api = {
       second: import('@/constants/mockData').Person[];
       known?: import('@/constants/mockData').Person[];
     }>('/me/network', { token }),
+  removeFromCircle: (token: string, personId: string) =>
+    request(`/me/circle/${encodeURIComponent(personId)}`, {
+      method: 'DELETE',
+      token,
+    }),
   founderQaWire: (
     token: string,
     body: { bridge?: string; peer?: string; misha?: string; nimish?: string }

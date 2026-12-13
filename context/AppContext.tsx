@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   AppNotification,
@@ -19,7 +20,9 @@ import {
   SavedCategory,
   defaultAvatar,
   hasRealPhoto,
+  getLiveNetwork,
   getPerson,
+  initialsFromName,
   isActionableReceivedIntro,
   isMockPersonId,
   personBridges,
@@ -31,9 +34,11 @@ import type { ConnectionMethod, ConnectionRecord, InviteRewardState } from '@/li
 import { inviteeIsActive, isKnownLayer } from '@/lib/circleLayers';
 import { recordIntent, vagueRetentionCopy } from '@/lib/intentSignals';
 import { getApiToken, getSession, signOut as authSignOut } from '@/lib/circleAuth';
-import { api, apiEnabled } from '@/lib/api';
+import { api, apiEnabled, type NoteThreadDto } from '@/lib/api';
 import { claimLiveWord, getIdentityId, normalizeWord } from '@/lib/identityCode';
+import { hapticSuccess, hapticWarning } from '@/lib/feedback';
 import { loadFiveContactPreviews } from '@/lib/deviceContacts';
+import { isShareablePhoto, toShareablePhoto } from '@/lib/avatars';
 
 export type AddFiveKnownResult =
   | { ok: true; added: number }
@@ -47,25 +52,31 @@ const ONBOARDING_KEY = 'mycircle.onboarding.v1';
 const PROFILE_KEY = 'mycircle.profile.v1';
 const PRIVACY_KEY = 'mycircle.privacy.v1';
 
-/** Old demo copy that used to ship as Maya's bio — scrub from storage forever. */
-const SAMPLE_BIO_MARKERS = [
-  'this is what circle looks like before you add your own people',
-  'sample circle.',
-  'sample circle. this is what',
-];
-
-function scrubProfileBio(bio: string | undefined | null): string {
-  const raw = (bio || '').trim();
-  if (!raw) return '';
-  const lower = raw.toLowerCase();
-  if (SAMPLE_BIO_MARKERS.some((m) => lower.includes(m))) return '';
-  return raw;
-}
 const ASKS_KEY = 'circle.connect.asks.v1';
 const INTROS_KEY = 'circle.intros.v1';
 const KNOWN_KEY = 'circle.known.v1';
 const RECORDS_KEY = 'circle.connections.v1';
+const CIRCLE_CACHE_KEY = 'circle.networkFirst.v1';
 const INVITES_KEY = 'circle.invites.v1';
+
+function snapshotCirclePerson(id: string, name?: string, extra?: Partial<Person>): Person {
+  const display = (name || extra?.name || 'Member').trim() || 'Member';
+  return {
+    ...extra,
+    id,
+    name: display,
+    firstName: extra?.firstName || display.split(/\s+/)[0] || 'Member',
+    profession: extra?.profession || '',
+    location: extra?.location || '',
+    interests: extra?.interests || [],
+    bio: extra?.bio || '',
+    color: extra?.color || '#C4A574',
+    initials: extra?.initials || initialsFromName(display),
+    photo: extra?.photo || '',
+    degree: 1,
+    layer: 'circle',
+  };
+}
 
 export type ConnectAsk = {
   id: string;
@@ -108,6 +119,8 @@ export type PrivacySettings = {
   shareProfessionalConnections: boolean;
   /** Appear as “Confidential” to friends-of-friends */
   ghostToSecond: boolean;
+  /** Allow Circle notes (kickstarter writes) */
+  allowWrites: boolean;
 };
 
 const DEFAULT_PRIVACY: PrivacySettings = {
@@ -117,6 +130,7 @@ const DEFAULT_PRIVACY: PrivacySettings = {
   allowIntroRequests: true,
   shareProfessionalConnections: false,
   ghostToSecond: false,
+  allowWrites: true,
 };
 
 function normalizePrivacy(raw: unknown): PrivacySettings {
@@ -128,6 +142,7 @@ function normalizePrivacy(raw: unknown): PrivacySettings {
     allowIntroRequests: src.allowIntroRequests !== false,
     shareProfessionalConnections: !!src.shareProfessionalConnections,
     ghostToSecond: !!src.ghostToSecond,
+    allowWrites: src.allowWrites !== false,
   };
 }
 
@@ -142,7 +157,6 @@ type ProfileState = {
   linkedinHandle: string;
   /** Optional pronouns — free text, e.g. she/her. */
   pronouns: string;
-  bio: string;
   interests: string[];
   /** Spoken languages — collected in post-enter setup. */
   languages: string[];
@@ -150,6 +164,10 @@ type ProfileState = {
   photo: string;
   /** Early member badge */
   first10k: boolean;
+  /** What they’re open to on Circle notes */
+  openTo: string;
+  /** 2–3 letters on orbit when first name is long */
+  orbitInitials: string;
 };
 
 type AppContextValue = {
@@ -163,7 +181,7 @@ type AppContextValue = {
   account: AccountState;
   completeSignup: (account: AccountState) => Promise<void>;
   completeHowTo: (accountOverride?: AccountState) => Promise<void>;
-  completeProfileSetup: () => Promise<void>;
+  completeProfileSetup: (accountOverride?: AccountState) => Promise<void>;
   completeLayersIntro: () => Promise<void>;
   /** Web marketing path: signup + skip how-to in one step */
   enterFromLanding: (account: AccountState) => Promise<void>;
@@ -190,7 +208,10 @@ type AppContextValue = {
   isSaved: (personId: string) => boolean;
   intros: IntroRequest[];
   pendingIntroCount: number;
+  /** Unread updates + intros that need Approve/Share (bell badge). */
+  attentionCount: number;
   respondIntro: (id: string, action: 'accept' | 'decline') => Promise<void>;
+  refreshNotifications: () => Promise<void>;
   /** 2nd-degree: ask a specific mutual (or primary via) to intro you to this person */
   requestIntro: (
     personId: string,
@@ -203,7 +224,12 @@ type AppContextValue = {
   offerHelp: (person: Person, note: string) => Promise<void>;
   /** 1st: introduce them to someone in your circle (no why) */
   introduceHerTo: (person: Person, fromMyCircle: Person) => Promise<void>;
+  /** Drop a Direct from Circle (both sides). */
+  removeFromCircle: (personId: string) => Promise<boolean>;
   refreshIntros: () => Promise<void>;
+  notes: NoteThreadDto[];
+  pendingNoteCount: number;
+  refreshNotes: () => Promise<void>;
   fetchPersonCircle: (personId: string) => Promise<Person[]>;
   notifications: AppNotification[];
   markNotificationsRead: () => void;
@@ -261,7 +287,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 const DEFAULT_ACCOUNT: AccountState = {
   phone: '',
   contactsPermission: 'undetermined',
-  contactChannel: 'whatsapp',
+  contactChannel: 'mycircle',
   contactHandle: '',
 };
 
@@ -279,14 +305,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     company: '',
     linkedinHandle: '',
     pronouns: '',
-    bio: '',
     interests: ME.interests,
     languages: [],
     photo: defaultAvatar('circle-member'),
     first10k: true,
+    openTo: 'Catch-up, intros, work',
+    orbitInitials: '',
   });
   const [saved, setSaved] = useState<SavedPerson[]>([]);
   const [intros, setIntros] = useState<IntroRequest[]>(INITIAL_INTROS);
+  const [notes, setNotes] = useState<NoteThreadDto[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
   const [notificationSettings, setNotificationSettings] = useState<NotificationSettings>({
     newConnections: true,
@@ -311,6 +339,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [knownPeople, setKnownPeople] = useState<Person[]>([]);
   const [connectionRecords, setConnectionRecords] = useState<ConnectionRecord[]>([]);
   const [inviteRewards, setInviteRewards] = useState<InviteRewardState[]>([]);
+  const connectionRecordsRef = useRef(connectionRecords);
+  connectionRecordsRef.current = connectionRecords;
+  const networkSecondRef = useRef(networkSecond);
+  networkSecondRef.current = networkSecond;
 
   const persistKnown = useCallback((people: Person[]) => {
     setKnownPeople(people);
@@ -335,25 +367,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!token) return;
     const res = await api.network(token);
     if (!res.ok) return;
-    const first = ((res.first || []) as Person[]).filter((p) => !isMockPersonId(p.id));
-    const second = ((res.second || []) as Person[]).filter((p) => !isMockPersonId(p.id));
-    setLiveNetwork({ first, second });
-    setNetworkFirst(first);
-    setNetworkSecond(second);
-    // Server Known (soft) — merge so QA/seeded Known survives across devices.
-    const serverKnown = ((res.known || []) as Person[])
+    const usablePhoto = (p: Person): Person => ({
+      ...p,
+      photo: isShareablePhoto(p.photo) ? p.photo : '',
+    });
+    const first = ((res.first || []) as Person[])
       .filter((p) => !isMockPersonId(p.id))
+      .map(usablePhoto);
+    const second = ((res.second || []) as Person[])
+      .filter((p) => !isMockPersonId(p.id))
+      .map(usablePhoto);
+    const byId = new Map(first.map((p) => [p.id, { ...p, degree: 1 as const, layer: 'circle' as const }]));
+    const localCircle = new Set(
+      connectionRecordsRef.current.filter((r) => r.layer === 'circle').map((r) => r.personId)
+    );
+    // Keep locally proven Circle people if the server row is still catching up.
+    setNetworkFirst((prev) => {
+      for (const p of prev) {
+        if (!byId.has(p.id) && localCircle.has(p.id) && !isMockPersonId(p.id)) {
+          byId.set(p.id, { ...p, degree: 1, layer: 'circle' });
+        }
+      }
+      const merged = Array.from(byId.values());
+      setLiveNetwork({ first: merged, second });
+      void AsyncStorage.setItem(CIRCLE_CACHE_KEY, JSON.stringify(merged));
+      return merged;
+    });
+    setNetworkSecond(second);
+    // Server Known (soft) — merge; drop anyone who is already Circle (first).
+    const circleIds = new Set([...first.map((p) => p.id), ...localCircle]);
+    const serverKnown = ((res.known || []) as Person[])
+      .filter((p) => !isMockPersonId(p.id) && !circleIds.has(p.id))
       .map((p) => ({ ...p, degree: 1 as const, layer: 'known' as const }));
-    if (serverKnown.length) {
-      setKnownPeople((prev) => {
-        const byId = new Map(prev.map((p) => [p.id, p]));
-        for (const p of serverKnown) byId.set(p.id, { ...byId.get(p.id), ...p });
-        const next = Array.from(byId.values());
-        setKnownNetwork(next);
-        void AsyncStorage.setItem(KNOWN_KEY, JSON.stringify(next));
-        return next;
-      });
-    }
+    setKnownPeople((prev) => {
+      const byId = new Map(
+        prev.filter((p) => !circleIds.has(p.id)).map((p) => [p.id, p] as const)
+      );
+      for (const p of serverKnown) byId.set(p.id, { ...byId.get(p.id), ...p });
+      const next = Array.from(byId.values());
+      setKnownNetwork(next);
+      void AsyncStorage.setItem(KNOWN_KEY, JSON.stringify(next));
+      return next;
+    });
   }, [demoMode]);
 
   useEffect(() => {
@@ -420,7 +475,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             (r) => !isMockPersonId(r.personId)
           );
           setConnectionRecords(recs);
-          void AsyncStorage.setItem(RECORDS_KEY, JSON.stringify(recs));
+        }
+        const circleRaw = await AsyncStorage.getItem(CIRCLE_CACHE_KEY);
+        if (!cancelled && circleRaw) {
+          try {
+            const cached = (JSON.parse(circleRaw) as Person[]).filter((p) => !isMockPersonId(p.id));
+            if (cached.length) {
+              setNetworkFirst(cached.map((p) => ({ ...p, degree: 1 as const, layer: 'circle' as const })));
+              setLiveNetwork({ first: cached, second: getLiveNetwork().second });
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+        const introsRaw = await AsyncStorage.getItem(INTROS_KEY);
+        if (!cancelled && introsRaw) {
+          try {
+            const cached = JSON.parse(introsRaw) as IntroRequest[];
+            if (Array.isArray(cached) && cached.length) setIntros(cached);
+          } catch {
+            /* ignore bad cache */
+          }
         }
         const invRaw = await AsyncStorage.getItem(INVITES_KEY);
         if (!cancelled && invRaw) {
@@ -474,7 +549,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const parsed = JSON.parse(profileRaw) as Partial<ProfileState>;
           let name = parsed.name?.trim() || session?.name?.trim() || ME.name;
           if (founderSession && /founder/i.test(name)) name = session?.name?.trim() || 'You';
-          const bio = scrubProfileBio(parsed.bio);
           const next: ProfileState = {
             name,
             location: parsed.location || '',
@@ -482,16 +556,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             company: parsed.company || '',
             linkedinHandle: parsed.linkedinHandle || '',
             pronouns: parsed.pronouns || '',
-            bio,
             interests: Array.isArray(parsed.interests) ? parsed.interests : [],
             languages: Array.isArray(parsed.languages) ? parsed.languages : [],
             photo: hasRealPhoto(parsed.photo) ? parsed.photo! : defaultAvatar(),
             first10k: false,
+            openTo: parsed.openTo || 'Catch-up, intros, work',
+            orbitInitials: parsed.orbitInitials || '',
           };
           setProfile(next);
-          // Persist scrub so stock portraits / sample bio never come back from storage.
           const photoScrubbed = !hasRealPhoto(parsed.photo) && !!parsed.photo;
-          if (bio !== (parsed.bio || '').trim() || photoScrubbed) {
+          if (photoScrubbed) {
             await AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(next));
           }
         } else if (session?.name) {
@@ -503,11 +577,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             company: '',
             linkedinHandle: '',
             pronouns: '',
-            bio: '',
             interests: [],
             languages: [],
             photo: defaultAvatar(),
             first10k: false,
+            openTo: 'Catch-up, intros, work',
+            orbitInitials: '',
           };
           setProfile(next);
           await AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(next));
@@ -534,6 +609,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 const list = (v: unknown) =>
                   Array.isArray(v) && v.length ? (v as string[]) : undefined;
                 setProfile((prev) => {
+                  const serverPhoto = str(pr.photo);
                   const next: ProfileState = {
                     ...prev,
                     name: str(pr.name) || prev.name,
@@ -541,12 +617,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     profession: str(pr.profession) ?? prev.profession,
                     company: str(pr.company) ?? prev.company,
                     pronouns: str(pr.pronouns) ?? prev.pronouns,
-                    bio: str(pr.bio) ? scrubProfileBio(str(pr.bio)!) : prev.bio,
                     interests: list(pr.interests) || prev.interests,
-                    photo: hasRealPhoto(str(pr.photo)) ? str(pr.photo)! : prev.photo,
+                    photo: isShareablePhoto(serverPhoto)
+                      ? serverPhoto!
+                      : hasRealPhoto(prev.photo)
+                        ? prev.photo
+                        : defaultAvatar(),
                     linkedinHandle:
                       str(pr.linkedin_handle) || str(pr.linkedinHandle) || prev.linkedinHandle,
+                    openTo: str(pr.open_to) || str(pr.openTo) || prev.openTo,
                   };
+                  // Local has a picture the server can't share — convert and push.
+                  if (!isShareablePhoto(serverPhoto) && hasRealPhoto(prev.photo)) {
+                    void (async () => {
+                      const share = await toShareablePhoto(prev.photo);
+                      if (share) await api.updateProfile(token, { photo: share });
+                    })().catch(() => {});
+                  }
                   void AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(next));
                   return next;
                 });
@@ -593,9 +680,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const clearToast = useCallback(() => setToast(null), []);
 
-  const updateAccount = useCallback((patch: Partial<AccountState>) => {
-    setAccount((prev) => ({ ...prev, ...patch }));
-  }, []);
+  const updateAccount = useCallback(
+    (patch: Partial<AccountState>) => {
+      setAccount((prev) => {
+        const next = { ...prev, ...patch };
+        void persistOnboarding({
+          hasSignedUp,
+          hasCompletedHowTo,
+          hasCompletedProfileSetup,
+          hasSeenLayersIntro,
+          account: next,
+        });
+        return next;
+      });
+    },
+    [
+      persistOnboarding,
+      hasSignedUp,
+      hasCompletedHowTo,
+      hasCompletedProfileSetup,
+      hasSeenLayersIntro,
+    ]
+  );
 
   const completeSignup = useCallback(
     async (nextAccount: AccountState) => {
@@ -629,16 +735,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [account, persistOnboarding]
   );
 
-  const completeProfileSetup = useCallback(async () => {
-    setHasCompletedProfileSetup(true);
-    await persistOnboarding({
-      hasSignedUp: true,
-      hasCompletedHowTo: true,
-      hasCompletedProfileSetup: true,
-      hasSeenLayersIntro: false,
-      account,
-    });
-  }, [account, persistOnboarding]);
+  const completeProfileSetup = useCallback(
+    async (accountOverride?: AccountState) => {
+      const nextAccount = accountOverride ?? account;
+      if (accountOverride) setAccount(accountOverride);
+      setHasCompletedProfileSetup(true);
+      await persistOnboarding({
+        hasSignedUp: true,
+        hasCompletedHowTo: true,
+        hasCompletedProfileSetup: true,
+        hasSeenLayersIntro: false,
+        account: nextAccount,
+      });
+    },
+    [account, persistOnboarding]
+  );
 
   const completeLayersIntro = useCallback(async () => {
     setHasSeenLayersIntro(true);
@@ -696,6 +807,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         demo: false,
       });
       void refreshNetwork();
+      // Intros hydrate via onboarding-ready effect + tab focus.
     },
     [persistOnboarding, refreshNetwork]
   );
@@ -717,14 +829,50 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showToast('Demo mode is retired — create a real account');
   }, [showToast]);
 
-  useEffect(() => {
-    if (!onboardingReady || !hasSignedUp || demoMode) return;
-    void refreshNetwork();
-    const id = setInterval(() => {
-      void refreshNetwork();
-    }, 30000);
-    return () => clearInterval(id);
-  }, [onboardingReady, hasSignedUp, demoMode, refreshNetwork]);
+  /** Pull own profile from API so photo/name edits from another device (or re-sync) show up. */
+  const refreshMyProfile = useCallback(async () => {
+    if (!apiEnabled || demoModeRef.current) return;
+    const token = await getApiToken();
+    if (!token) return;
+    try {
+      const me = await api.me(token);
+      if (!me.ok || !me.profile) return;
+      const pr = me.profile as Record<string, unknown>;
+      const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+      const list = (v: unknown) =>
+        Array.isArray(v) && v.length ? (v as string[]) : undefined;
+      setProfile((prev) => {
+        const serverPhoto = str(pr.photo);
+        const next: ProfileState = {
+          ...prev,
+          name: str(pr.name) || prev.name,
+          location: str(pr.location) ?? prev.location,
+          profession: str(pr.profession) ?? prev.profession,
+          company: str(pr.company) ?? prev.company,
+          pronouns: str(pr.pronouns) ?? prev.pronouns,
+          interests: list(pr.interests) || prev.interests,
+          photo: isShareablePhoto(serverPhoto)
+            ? serverPhoto!
+            : hasRealPhoto(prev.photo)
+              ? prev.photo
+              : defaultAvatar(),
+          linkedinHandle:
+            str(pr.linkedin_handle) || str(pr.linkedinHandle) || prev.linkedinHandle,
+          openTo: str(pr.open_to) || str(pr.openTo) || prev.openTo,
+        };
+        if (!isShareablePhoto(serverPhoto) && hasRealPhoto(prev.photo)) {
+          void (async () => {
+            const share = await toShareablePhoto(prev.photo);
+            if (share) await api.updateProfile(token, { photo: share });
+          })().catch(() => {});
+        }
+        void AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(next));
+        return next;
+      });
+    } catch {
+      /* best-effort */
+    }
+  }, []);
 
   const signOut = useCallback(async () => {
     try {
@@ -769,16 +917,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         'profession',
         'company',
         'pronouns',
-        'bio',
         'photo',
         'interests',
         'linkedinHandle',
+        'openTo',
       ] as const;
       const body: Record<string, unknown> = {};
       for (const k of keys) {
         const v = patch[k];
         if (v === undefined) continue;
-        body[k] = k === 'bio' ? scrubProfileBio(v as string) : v;
+        body[k] = v;
       }
       if (Object.keys(body).length) {
         void (async () => {
@@ -795,7 +943,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const next = {
         ...p,
         ...patch,
-        bio: patch.bio !== undefined ? scrubProfileBio(patch.bio) : scrubProfileBio(p.bio),
       };
       // Never invent stock portraits — keep empty so UI shows the neutral silhouette.
       if (patch.name && !patch.photo && (!p.photo || p.photo.includes('dicebear.com') || p.photo.startsWith('local:'))) {
@@ -861,18 +1008,98 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     persistIntros(res.intros || []);
   }, [demoMode, persistIntros]);
 
+  const refreshNotes = useCallback(async () => {
+    if (!apiEnabled || demoMode) return;
+    const token = await getApiToken();
+    if (!token) return;
+    const res = await api.notes(token);
+    if (!res.ok) return;
+    setNotes(res.threads || []);
+  }, [demoMode]);
+
+  const refreshNotifications = useCallback(async () => {
+    if (!apiEnabled || demoMode) return;
+    const token = await getApiToken();
+    if (!token) return;
+    const res = await api.notifications(token);
+    if (!res.ok) return;
+    const remote = (res.notifications || []).map((n) => ({
+      id: n.id,
+      title: n.title,
+      body: n.body,
+      time: n.time_label || 'Recently',
+      personId: n.person_id,
+      unread: !!n.unread,
+      action:
+        n.action === 'connect' || n.action === 'intro'
+          ? (n.action as 'connect' | 'intro')
+          : undefined,
+      askId: n.ask_id || undefined,
+    }));
+    setNotifications((prev) => {
+      const byId = new Map<string, AppNotification>();
+      for (const n of remote) byId.set(n.id, n);
+      for (const n of prev) {
+        if (!byId.has(n.id)) byId.set(n.id, n);
+      }
+      const seen = new Set<string>();
+      const out: AppNotification[] = [];
+      for (const n of byId.values()) {
+        const key = `${n.title}|${n.body}|${n.personId || ''}|${n.action || ''}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(n);
+      }
+      return out;
+    });
+  }, [demoMode]);
+
+  const refreshLive = useCallback(async () => {
+    await Promise.all([
+      refreshNetwork(),
+      refreshMyProfile(),
+      refreshIntros(),
+      refreshNotifications(),
+      refreshNotes(),
+    ]);
+  }, [refreshNetwork, refreshMyProfile, refreshIntros, refreshNotifications, refreshNotes]);
+
+  useEffect(() => {
+    if (!onboardingReady || !hasSignedUp || demoMode) return;
+    void refreshLive();
+    // Near-live: peers see Circle/photo/profile/intro changes within ~8s while app is open.
+    const id = setInterval(() => {
+      void refreshLive();
+    }, 8000);
+    const onApp = (state: AppStateStatus) => {
+      if (state === 'active') void refreshLive();
+    };
+    const sub = AppState.addEventListener('change', onApp);
+    return () => {
+      clearInterval(id);
+      sub.remove();
+    };
+  }, [onboardingReady, hasSignedUp, demoMode, refreshLive]);
+
   const fetchPersonCircle = useCallback(
     async (personId: string) => {
       if (demoMode) {
         const { getNeighbors } = await import('@/constants/mockData');
         return getNeighbors(personId).filter((p) => p.id !== 'me');
       }
-      if (!apiEnabled) return [];
+      const localFoF = () =>
+        networkSecondRef.current.filter(
+          (p) =>
+            p.id !== personId &&
+            (p.viaId === personId || (p.bridges || []).some((b) => b.id === personId))
+        );
+      if (!apiEnabled) return localFoF();
       const token = await getApiToken();
-      if (!token) return [];
+      if (!token) return localFoF();
       const res = await api.personCircle(token, personId);
-      if (!res.ok) return [];
-      return (res.people || []) as Person[];
+      const remote = res.ok ? ((res.people || []) as Person[]) : [];
+      if (remote.length) return remote;
+      return localFoF();
     },
     [demoMode]
   );
@@ -888,12 +1115,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             return;
           }
           await refreshIntros();
-          if (action === 'decline') showToast('Introduction declined — they were notified');
-          else if (res.status === 'awaiting_target')
-            showToast('Approved — waiting on them to share contact');
-          else if (res.status === 'channel_open')
-            showToast('Contact shared — still not a Circle connection');
-          else showToast('Done');
+          if (action === 'decline') {
+            hapticWarning();
+            showToast('Declined');
+          } else if (res.status === 'awaiting_target') {
+            hapticSuccess();
+            showToast('Approved · waiting on them');
+          } else if (res.status === 'channel_open') {
+            hapticSuccess();
+            showToast('Contact shared');
+          } else {
+            hapticSuccess();
+            showToast('Done');
+          }
           return;
         }
       }
@@ -908,7 +1142,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           return { ...i, status: 'accepted' as const };
         })
       );
-      showToast(action === 'decline' ? 'Introduction declined — they were notified' : 'Updated');
+      if (action === 'decline') {
+        hapticWarning();
+        showToast('Declined');
+      } else {
+        hapticSuccess();
+        showToast('Updated');
+      }
     },
     [demoMode, intros, persistIntros, refreshIntros, showToast]
   );
@@ -1097,6 +1337,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!prev.some((n) => n.unread)) return prev;
       return prev.map((n) => (n.unread ? { ...n, unread: false } : n));
     });
+    if (apiEnabled && !demoModeRef.current) {
+      void (async () => {
+        const token = await getApiToken();
+        if (!token) return;
+        await api.markNotificationsRead(token);
+      })();
+    }
   }, []);
 
   const toggleNotificationSetting = useCallback((key: keyof NotificationSettings) => {
@@ -1341,6 +1588,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [markReachedOut, maybeUnlockInviteReward]
   );
 
+  const removeFromCircle = useCallback(
+    async (personId: string) => {
+      if (!personId || personId === 'me') return false;
+      const nextRecs = connectionRecordsRef.current.filter((r) => r.personId !== personId);
+      connectionRecordsRef.current = nextRecs;
+      persistRecords(nextRecs);
+      setNetworkFirst((prev) => {
+        const next = prev.filter((p) => p.id !== personId);
+        setLiveNetwork({ first: next, second: getLiveNetwork().second });
+        void AsyncStorage.setItem(CIRCLE_CACHE_KEY, JSON.stringify(next));
+        return next;
+      });
+      const token = await getApiToken();
+      if (token && apiEnabled) {
+        const res = await api.removeFromCircle(token, personId);
+        if (!res.ok) {
+          showToast(res.error || 'Could not remove');
+          await refreshNetwork();
+          return false;
+        }
+      }
+      hapticWarning();
+      showToast('Removed from Circle');
+      await refreshNetwork();
+      return true;
+    },
+    [persistRecords, refreshNetwork, showToast]
+  );
+
   const addConnection = useCallback(
     (
       personId: string,
@@ -1359,9 +1635,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         metAt: Date.now(),
       };
       persistRecords([rec, ...connectionRecords.filter((r) => r.personId !== personId)]);
-      showToast('Added to Circle — mutual consent confirmed');
+      const snap = snapshotCirclePerson(personId, opts?.name, getPerson(personId) || undefined);
+      setNetworkFirst((prev) => {
+        const next = [snap, ...prev.filter((p) => p.id !== personId)];
+        setLiveNetwork({ first: next, second: getLiveNetwork().second });
+        void AsyncStorage.setItem(CIRCLE_CACHE_KEY, JSON.stringify(next));
+        return next;
+      });
+      hapticSuccess();
+      showToast(opts?.name ? `In Circle with ${opts.name.split(' ')[0]}` : 'In Circle');
+      // Pull server network so Orbit rebuilds (Discover already used networkFirst).
+      void refreshNetwork();
     },
-    [showToast, knownPeople, connectionRecords, persistKnown, persistRecords]
+    [showToast, knownPeople, connectionRecords, persistKnown, persistRecords, refreshNetwork]
   );
 
   const sendConnectAsk = useCallback(
@@ -1446,15 +1732,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setTourMode('tour');
   }, []);
 
+  const pendingIntroCount = useMemo(
+    () => intros.filter(isActionableReceivedIntro).length,
+    [intros]
+  );
+
+  const pendingNoteCount = useMemo(
+    () => notes.filter((t) => t.unread && t.status === 'open').length,
+    [notes]
+  );
+
   const unreadCount = useMemo(
     () => notifications.filter((n) => n.unread).length,
     [notifications]
   );
 
-  const pendingIntroCount = useMemo(
-    () => intros.filter(isActionableReceivedIntro).length,
-    [intros]
-  );
+  /** Bell: unread updates + intros needing action (avoid double-counting intro notifs). */
+  const attentionCount = useMemo(() => {
+    const actionableAskIds = new Set(
+      intros.filter(isActionableReceivedIntro).map((i) => i.id)
+    );
+    const unreadOther = notifications.filter(
+      (n) => n.unread && !(n.askId && actionableAskIds.has(n.askId))
+    ).length;
+    const pendingNotes = notes.filter((t) => t.unread && t.status === 'open').length;
+    return unreadOther + pendingIntroCount + pendingNotes;
+  }, [intros, notifications, pendingIntroCount, notes]);
 
   useEffect(() => {
     if (!onboardingReady || !hasSignedUp || demoMode) return;
@@ -1492,12 +1795,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isSaved,
       intros,
       pendingIntroCount,
+      attentionCount,
       respondIntro,
       requestIntro,
       askHerToIntroduce,
       offerHelp,
       introduceHerTo,
       refreshIntros,
+      refreshNotifications,
+      notes,
+      pendingNoteCount,
+      refreshNotes,
       fetchPersonCircle,
       notifications,
       markNotificationsRead,
@@ -1510,6 +1818,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       privacyError,
       recentConnections,
       addConnection,
+      removeFromCircle,
       knownPeople,
       softAddKnown,
       previewFiveContacts,
@@ -1568,12 +1877,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isSaved,
       intros,
       pendingIntroCount,
+      attentionCount,
       respondIntro,
       requestIntro,
       askHerToIntroduce,
       offerHelp,
       introduceHerTo,
       refreshIntros,
+      refreshNotifications,
+      notes,
+      pendingNoteCount,
+      refreshNotes,
       fetchPersonCircle,
       notifications,
       markNotificationsRead,
@@ -1586,6 +1900,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       privacyError,
       recentConnections,
       addConnection,
+      removeFromCircle,
       knownPeople,
       softAddKnown,
       previewFiveContacts,

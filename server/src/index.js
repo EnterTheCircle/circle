@@ -535,6 +535,23 @@ app.get('/me/network', async (req, res) => {
   }
 });
 
+/** Remove a mutual Circle edge. Both sides drop. */
+app.delete('/me/circle/:personId', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const personId = String(req.params.personId || '').trim();
+    if (!personId || personId === user.id) {
+      return res.status(400).json({ ok: false, error: 'Cannot remove that person.' });
+    }
+    await unlinkUsers(user.id, personId);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not remove from Circle.' });
+  }
+});
+
 /**
  * Founder QA: wire simulator accounts for intro / phrase tests.
  * Body: { bridge: "Arjun", peer: "Nimish" }
@@ -1045,6 +1062,10 @@ app.put('/me/profile', async (req, res) => {
         openTo,
       ]
     );
+  }
+  const contactChannel = String(req.body.contactChannel || req.body.channel || '').trim();
+  if (contactChannel) {
+    await query(`UPDATE users SET channel = $1 WHERE id = $2`, [contactChannel, user.id]);
   }
   const { rows } = await query(`SELECT * FROM profiles WHERE user_id = $1`, [user.id]);
   res.json({ ok: true, profile: rows[0] });
