@@ -1,20 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Avatar, PrimaryButton } from '@/components/ui';
 import {
-  ME,
-  channelLabel,
   getPerson,
   isActionableReceivedIntro,
-  openPreferredChannel,
+  type IntroRequest,
 } from '@/constants/mockData';
-import { Colors, Radii, Spacing } from '@/constants/theme';
+import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
+import type { NoteThreadDto } from '@/lib/api';
+import { hasRealPhoto } from '@/lib/avatars';
 import IntroductionsWeb from '@/components/web/IntroductionsPage';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
+import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from '@/lib/feedback';
 
 export default function IntroductionsScreen() {
   const narrowWeb = useIsNarrowWeb();
@@ -22,168 +22,293 @@ export default function IntroductionsScreen() {
   return <IntroductionsNative />;
 }
 
+function firstName(full: string) {
+  return (full || '').trim().split(/\s+/)[0] || full || 'Them';
+}
+
+type StatusTone = 'pending' | 'approved' | 'connected' | 'rejected';
+
+function statusTone(item: IntroRequest): StatusTone {
+  if (item.status === 'declined') return 'rejected';
+  if (item.status === 'channel_open' || item.status === 'accepted') return 'connected';
+  if (item.status === 'awaiting_target') return 'approved';
+  return 'pending';
+}
+
+/** Short, plain status pills. */
+function statusLabel(tone: StatusTone): string {
+  switch (tone) {
+    case 'rejected':
+      return 'Rejected';
+    case 'connected':
+      return 'Connected';
+    case 'approved':
+      return 'Approved';
+    default:
+      return 'Pending';
+  }
+}
+
+function statusColor(tone: StatusTone): string {
+  if (tone === 'connected') return Colors.success;
+  if (tone === 'rejected') return Colors.danger;
+  if (tone === 'approved') return Colors.cyan || Colors.accent;
+  return Colors.accent;
+}
+
+/** One quiet line under the title. */
+function subtitle(item: IntroRequest, tab: 'received' | 'sent', tone: StatusTone): string {
+  const bridge = firstName(item.bridgeName || item.mutual || 'bridge');
+  const target = firstName(item.toName);
+  const from = firstName(item.fromName);
+
+  if (tab === 'sent') {
+    if (tone === 'pending') return `Waiting on ${bridge}`;
+    if (tone === 'approved') return `${bridge} approved · ${target} next`;
+    if (tone === 'connected') return `via ${bridge}`;
+    if (tone === 'rejected') return `via ${bridge}`;
+    return '';
+  }
+  if (item.viewerRole === 'target') {
+    if (tone === 'approved') return `${from} via ${bridge}`;
+    if (tone === 'connected') return `Shared with ${from}`;
+    return `via ${bridge}`;
+  }
+  // bridge
+  if (tone === 'pending') return `${from} → ${target}`;
+  if (tone === 'approved') return `Waiting on ${target}`;
+  if (tone === 'connected') return `${from} ↔ ${target}`;
+  return `${from} → ${target}`;
+}
+
+function sortRank(tone: StatusTone): number {
+  // Active work first, then history.
+  if (tone === 'pending') return 0;
+  if (tone === 'approved') return 1;
+  if (tone === 'connected') return 2;
+  return 3;
+}
+
+/** Collapse duplicate asks (same people + status). */
+function dedupeIntros(list: IntroRequest[]): IntroRequest[] {
+  const seen = new Set<string>();
+  const out: IntroRequest[] = [];
+  for (const item of list) {
+    const key = [
+      item.type,
+      item.kind,
+      item.fromId || item.fromName,
+      item.toId || item.toName,
+      item.bridgeId || item.bridgeName || item.mutual,
+      item.status,
+    ].join('|');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
 function IntroductionsNative() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { intros, respondIntro, showToast, profile, refreshIntros } = useApp();
-  const [tab, setTab] = useState<'received' | 'sent'>('received');
+  const { intros, respondIntro, refreshIntros, notes, refreshNotes } = useApp();
+  const [tab, setTab] = useState<'received' | 'sent' | 'notes'>('received');
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshIntros();
+      void refreshNotes();
+    }, [refreshIntros, refreshNotes])
+  );
 
   useEffect(() => {
     void refreshIntros();
-  }, [refreshIntros]);
+    void refreshNotes();
+  }, [refreshIntros, refreshNotes]);
 
-  const list = intros.filter((i) => i.type === tab);
+  const list = useMemo(() => {
+    if (tab === 'notes') return [];
+    const filtered = dedupeIntros(intros.filter((i) => i.type === tab));
+    return filtered.sort((a, b) => {
+      const ra = sortRank(statusTone(a));
+      const rb = sortRank(statusTone(b));
+      if (ra !== rb) return ra - rb;
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
+  }, [intros, tab]);
 
-  const messageTarget = async (toId: string, toName: string) => {
-    const target = getPerson(toId);
-    if (!target) return;
-    const from = profile.name.split(' ')[0] || ME.firstName;
-    const result = await openPreferredChannel(
-      target,
-      `Hi ${target.firstName}, it's ${from} from MyCircle.`,
-      { subject: `Hello from ${from}` }
-    );
-    if (result === 'opened') {
-      showToast(`Opening ${channelLabel(target.contactChannel || 'mycircle')}`);
-    } else if (result === 'mycircle') {
-      showToast(`${toName} prefers in-app notices`);
-    } else {
-      showToast(`${channelLabel(target.contactChannel || 'mycircle')} not available`);
-    }
+  const noteThreads = useMemo(() => {
+    return [...notes]
+      .filter((n) => n.status === 'open' || n.preview)
+      .sort((a, b) => {
+        const ua = a.unread ? 0 : 1;
+        const ub = b.unread ? 0 : 1;
+        if (ua !== ub) return ua - ub;
+        const la = a.messages[a.messages.length - 1]?.createdAt || a.expiresAt;
+        const lb = b.messages[b.messages.length - 1]?.createdAt || b.expiresAt;
+        return lb - la;
+      });
+  }, [notes]);
+
+  const notePhoto = (n: NoteThreadDto) => {
+    const live = getPerson(n.peer.id);
+    if (hasRealPhoto(live?.photo)) return live!.photo;
+    return hasRealPhoto(n.peer.photo) ? n.peer.photo : '';
+  };
+
+  const noteLine = (n: NoteThreadDto) => {
+    if (n.waitingOnThem) return 'Waiting for their reply';
+    if (n.preview) return n.preview;
+    if (n.openTo) return `Open to ${n.openTo}`;
+    return 'Say hello — stay on topic.';
+  };
+
+  const onRespond = async (id: string, action: 'accept' | 'decline') => {
+    if (action === 'accept') hapticMedium();
+    else hapticWarning();
+    await respondIntro(id, action);
+    if (action === 'accept') hapticSuccess();
   };
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
-      <Text style={styles.title}>Introductions</Text>
-      <Text style={styles.sub}>Approve here. Message there.</Text>
+      <Text style={styles.title}>Intros</Text>
 
       <View style={styles.tabs}>
-        {(['received', 'sent'] as const).map((t) => (
+        {(['received', 'sent', 'notes'] as const).map((t) => (
           <Pressable
             key={t}
-            onPress={() => setTab(t)}
+            onPress={() => {
+              hapticLight();
+              setTab(t);
+            }}
             style={[styles.tab, tab === t && styles.tabActive]}
           >
-            <Text style={[styles.tabText, tab === t && styles.tabTextActive]}>
-              {t === 'received' ? 'Received' : 'Sent'}
+            <Text style={[styles.tabText, tab === t && styles.tabTextActive]} numberOfLines={1}>
+              {t === 'received' ? 'Received' : t === 'sent' ? 'Sent' : 'Notes'}
             </Text>
           </Pressable>
         ))}
       </View>
 
       <ScrollView contentContainerStyle={{ paddingBottom: 120 }} showsVerticalScrollIndicator={false}>
-        {list.map((item) => {
-          const person = getPerson(item.toId);
-          const statusColor =
-            item.status === 'accepted' || item.status === 'channel_open'
-              ? Colors.success
-              : item.status === 'declined'
-                ? Colors.danger
-                : Colors.warning;
-          const preferred = person?.contactChannel
-            ? channelLabel(person.contactChannel)
-            : null;
-          const isTarget = item.viewerRole === 'target';
-          const isBridge = item.viewerRole === 'bridge' || (!item.viewerRole && !isTarget);
+        {tab === 'notes'
+          ? noteThreads.map((n) => (
+              <Pressable
+                key={n.id}
+                onPress={() => {
+                  hapticLight();
+                  router.push(`/note/${n.id}`);
+                }}
+                style={styles.card}
+              >
+                <View style={styles.row}>
+                  <Avatar
+                    initials={(n.peer.firstName[0] || '?').toUpperCase()}
+                    photo={notePhoto(n)}
+                    size={44}
+                  />
+                  <View style={styles.mid}>
+                    <Text style={styles.cardTitle} numberOfLines={1}>
+                      {n.peer.firstName || n.peer.name}
+                    </Text>
+                    <Text
+                      style={[styles.meta, n.waitingOnThem && { color: Colors.accent }]}
+                      numberOfLines={2}
+                    >
+                      {noteLine(n)}
+                    </Text>
+                  </View>
+                  {n.unread ? <View style={styles.noteUnread} /> : null}
+                </View>
+              </Pressable>
+            ))
+          : list.map((item) => {
+          const person = getPerson(item.toId) || getPerson(item.fromId || '');
           const canAct = tab === 'received' && isActionableReceivedIntro(item);
-          const waitingAsBridge =
-            tab === 'received' &&
-            item.status === 'awaiting_target' &&
-            item.viewerRole === 'bridge';
-
-          const roleLine =
+          const tone = statusTone(item);
+          const pill = statusLabel(tone);
+          const color = statusColor(tone);
+          const title =
             tab === 'received'
-              ? isTarget
-                ? `Share contact with ${item.fromName} · via ${item.bridgeName || item.mutual}`
-                : `You’re the bridge · to ${item.toName}`
-              : `You → ${item.toName}`;
+              ? `${firstName(item.fromName)} → ${firstName(item.toName)}`
+              : firstName(item.toName);
+          const line = subtitle(item, tab, tone);
+          const dim = tone === 'rejected' || (tone === 'connected' && !canAct);
 
           return (
-            <View key={item.id} style={styles.card}>
-              <LinearGradient
-                colors={['rgba(34,211,238,0.08)', 'rgba(15,23,42,0.95)']}
-                style={StyleSheet.absoluteFill}
-              />
-              <View style={styles.header}>
+            <View key={item.id} style={[styles.card, dim && styles.cardDim]}>
+              <View style={styles.row}>
                 {person ? (
                   <Avatar
                     initials={person.initials}
                     color={person.color}
                     photo={person.photo}
-                    size={52}
+                    size={44}
                   />
-                ) : null}
-                <View style={{ flex: 1, marginLeft: 12 }}>
-                  <Text style={styles.cardTitle}>
-                    {tab === 'received'
-                      ? `${item.fromName} wants an intro to ${item.toName}`
-                      : `Waiting on ${item.mutual}`}
+                ) : (
+                  <View style={styles.avatarFallback}>
+                    <Text style={styles.avatarFallbackTxt}>
+                      {(firstName(item.toName)[0] || '?').toUpperCase()}
+                    </Text>
+                  </View>
+                )}
+                <View style={styles.mid}>
+                  <Text style={styles.cardTitle} numberOfLines={1}>
+                    {title}
                   </Text>
-                  <Text style={styles.mutual}>{roleLine}</Text>
-                  {preferred ? (
-                    <Text style={styles.channel}>
-                      {item.toName.split(' ')[0]} prefers {preferred}
+                  {line ? (
+                    <Text style={styles.meta} numberOfLines={1}>
+                      {line}
                     </Text>
                   ) : null}
                 </View>
-                <View style={[styles.status, { borderColor: statusColor + '66' }]}>
-                  <Text style={[styles.statusText, { color: statusColor }]}>
-                    {item.status === 'awaiting_target' && isBridge
-                      ? 'WAITING ON THEM'
-                      : item.status.toUpperCase()}
-                  </Text>
+                <View style={[styles.pill, { borderColor: color + '55' }]}>
+                  <Text style={[styles.pillTxt, { color }]}>{pill}</Text>
                 </View>
               </View>
-
-              {item.reason ? <Text style={styles.reason}>{item.reason}</Text> : null}
-              {item.bridgeName || item.createdAt ? (
-                <Text style={styles.context}>
-                  {[
-                    item.bridgeName || null,
-                    item.createdAt
-                      ? new Date(item.createdAt).toLocaleDateString(undefined, {
-                          month: 'short',
-                          year: 'numeric',
-                        })
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </Text>
-              ) : null}
 
               {canAct ? (
                 <View style={styles.actionsCol}>
                   <PrimaryButton
-                    title={item.status === 'awaiting_target' ? 'Share contact' : 'Approve'}
-                    onPress={() => void respondIntro(item.id, 'accept')}
+                    title={item.status === 'awaiting_target' ? 'Share' : 'Approve'}
+                    onPress={() => void onRespond(item.id, 'accept')}
                   />
                   <Pressable
-                    onPress={() => void respondIntro(item.id, 'decline')}
-                    hitSlop={8}
-                    style={styles.quietDismiss}
+                    onPress={() => void onRespond(item.id, 'decline')}
+                    hitSlop={10}
+                    style={styles.dismiss}
                   >
-                    <Text style={styles.quietDismissTxt}>Dismiss</Text>
+                    <Text style={styles.dismissTxt}>Dismiss</Text>
                   </Pressable>
                 </View>
               ) : (
                 <View style={styles.actions}>
-                  {waitingAsBridge ? (
-                    <Text style={styles.waitingNote}>
-                      Approved — waiting on {item.toName} to share contact.
-                    </Text>
-                  ) : null}
-                  {(item.status === 'accepted' || item.status === 'channel_open') && preferred ? (
+                  {['approved', 'connected'].includes(tone) &&
+                  item.viewerRole !== 'bridge' ? (
                     <PrimaryButton
-                      title={preferred}
-                      onPress={() => messageTarget(item.toId, item.toName)}
+                      title="Write"
+                      onPress={() => {
+                        hapticLight();
+                        const peerId =
+                          item.viewerRole === 'target' ? item.fromId : item.toId;
+                        if (!peerId) return;
+                        router.push({
+                          pathname: '/note/[id]',
+                          params: { id: 'new', peerId, introId: item.id },
+                        });
+                      }}
                       style={{ flex: 1 }}
                     />
                   ) : null}
                   <PrimaryButton
                     title="Profile"
                     variant="ghost"
-                    onPress={() => router.push(`/person/${item.toId}`)}
+                    onPress={() => {
+                      hapticLight();
+                      router.push(`/person/${item.toId}`);
+                    }}
                     style={{ flex: 1 }}
                   />
                 </View>
@@ -192,9 +317,14 @@ function IntroductionsNative() {
           );
         })}
 
-        {list.length === 0 ? (
+        {tab === 'notes' && noteThreads.length === 0 ? (
           <Text style={styles.empty}>
-            {tab === 'received' ? 'Nothing to approve.' : 'Nothing sent yet.'}
+            No notes yet. Open someone in Circle and tap Write.
+          </Text>
+        ) : null}
+        {tab !== 'notes' && list.length === 0 ? (
+          <Text style={styles.empty}>
+            {tab === 'received' ? 'Nothing waiting.' : 'Nothing sent yet.'}
           </Text>
         ) : null}
       </ScrollView>
@@ -204,54 +334,75 @@ function IntroductionsNative() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg, paddingHorizontal: Spacing.lg },
-  title: { color: Colors.text, fontSize: 26, fontWeight: '800' },
-  sub: { color: Colors.textMuted, marginTop: 4, marginBottom: 14 },
+  title: {
+    color: Colors.text,
+    fontSize: 28,
+    fontFamily: Fonts.serifBold,
+    marginBottom: 14,
+  },
   tabs: {
     flexDirection: 'row',
-    backgroundColor: Colors.bgCard,
+    backgroundColor: Colors.bgElevated,
     borderRadius: Radii.full,
     borderWidth: 1,
     borderColor: Colors.border,
     padding: 3,
-    marginBottom: 14,
+    marginBottom: 16,
   },
-  tab: { flex: 1, paddingVertical: 10, borderRadius: Radii.full, alignItems: 'center' },
+  tab: { flex: 1, paddingVertical: 9, borderRadius: Radii.full, alignItems: 'center', minWidth: 0 },
   tabActive: { backgroundColor: Colors.accentSoft },
-  tabText: { color: Colors.textMuted, fontWeight: '700', fontSize: 13 },
+  tabText: { color: Colors.textMuted, fontWeight: '700', fontSize: 12 },
   tabTextActive: { color: Colors.accent },
   card: {
     borderRadius: Radii.xl,
     borderWidth: 1,
     borderColor: Colors.borderStrong,
-    overflow: 'hidden',
     padding: 14,
-    marginBottom: 12,
+    marginBottom: 10,
     backgroundColor: Colors.bgCard,
   },
-  header: { flexDirection: 'row', alignItems: 'flex-start' },
-  cardTitle: { color: Colors.text, fontSize: 15, fontWeight: '700' },
-  mutual: { color: Colors.accent, marginTop: 4, fontSize: 12, fontWeight: '600' },
-  channel: { color: Colors.textMuted, marginTop: 3, fontSize: 11 },
-  status: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+  cardDim: { opacity: 0.72 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  mid: { flex: 1, minWidth: 0 },
+  cardTitle: {
+    color: Colors.text,
+    fontSize: 16,
+    fontFamily: Fonts.sansSemi,
+    letterSpacing: -0.2,
+  },
+  meta: { color: Colors.textMuted, marginTop: 3, fontSize: 12 },
+  pill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
     borderRadius: 999,
     borderWidth: 1,
-    backgroundColor: 'rgba(0,0,0,0.25)',
+    backgroundColor: 'rgba(0,0,0,0.2)',
   },
-  statusText: { fontSize: 9, fontWeight: '800', letterSpacing: 0.5 },
-  reason: { color: Colors.textSecondary, marginTop: 12, lineHeight: 20, fontSize: 14 },
-  context: { color: Colors.textMuted, marginTop: 8, fontSize: 12, lineHeight: 16 },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
-  actionsCol: { marginTop: 14, gap: 8 },
-  quietDismiss: { alignItems: 'center', paddingVertical: 6 },
-  quietDismissTxt: { color: Colors.textMuted, fontSize: 13, fontWeight: '600' },
-  waitingNote: {
+  pillTxt: { fontSize: 10, fontWeight: '800', letterSpacing: 0.2 },
+  avatarFallback: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: Colors.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarFallbackTxt: { color: Colors.accent, fontWeight: '800' },
+  actions: { flexDirection: 'row', gap: 8, marginTop: 12 },
+  actionsCol: { marginTop: 12, gap: 6 },
+  dismiss: { alignItems: 'center', paddingVertical: 6 },
+  dismissTxt: { color: Colors.textMuted, fontSize: 13, fontWeight: '600' },
+  empty: {
     color: Colors.textMuted,
-    fontSize: 12,
-    lineHeight: 16,
-    width: '100%',
-    marginBottom: 4,
+    textAlign: 'center',
+    marginTop: 56,
+    fontFamily: Fonts.sans,
   },
-  empty: { color: Colors.textMuted, textAlign: 'center', marginTop: 48, lineHeight: 20 },
+  noteUnread: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: Colors.accent,
+    marginTop: 4,
+  },
 });

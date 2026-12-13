@@ -1,9 +1,9 @@
 /**
- * Circle API client. When EXPO_PUBLIC_API_URL is set, auth/profile hit Render.
- * Without it, the app stays on local AsyncStorage (offline demo).
+ * Circle API client. Hits live Render. EAS Update `--environment production`
+ * currently has no dashboard env vars — never ship an empty URL or OTP breaks.
  */
-
-const RAW = process.env.EXPO_PUBLIC_API_URL?.trim() || '';
+const DEFAULT_API = 'https://circle-api-uk0t.onrender.com';
+const RAW = process.env.EXPO_PUBLIC_API_URL?.trim() || DEFAULT_API;
 
 function normalizeBase(url: string) {
   if (!url) return '';
@@ -14,7 +14,25 @@ function normalizeBase(url: string) {
 export const API_BASE = normalizeBase(RAW);
 export const apiEnabled = Boolean(API_BASE);
 
-export type ApiResult<T> = { ok: true } & T | { ok: false; error: string };
+export type NoteThreadDto = {
+  id: string;
+  introId?: string;
+  topic: string;
+  status: string;
+  expiresAt: number;
+  peer: { id: string; name: string; firstName: string; photo: string };
+  openTo?: string;
+  myOpenTo?: string;
+  canSend: boolean;
+  waitingOnThem: boolean;
+  consecutive: number;
+  reciprocated: boolean;
+  unread: boolean;
+  preview?: string;
+  messages: { id: string; fromMe: boolean; body: string; createdAt: number }[];
+};
+
+export type ApiResult<T> = { ok: true } & T | { ok: false; error: string; code?: string };
 
 async function request<T>(
   path: string,
@@ -31,9 +49,17 @@ async function request<T>(
       ...opts,
       headers,
     });
-    const data = (await res.json().catch(() => ({}))) as T & { ok?: boolean; error?: string };
+    const data = (await res.json().catch(() => ({}))) as T & {
+      ok?: boolean;
+      error?: string;
+      code?: string;
+    };
     if (!res.ok || data.ok === false) {
-      return { ok: false, error: data.error || `Request failed (${res.status})` };
+      return {
+        ok: false,
+        error: data.error || `Request failed (${res.status})`,
+        code: data.code,
+      };
     }
     return { ok: true, ...(data as T) };
   } catch {
@@ -143,6 +169,12 @@ export const api = {
         ask_id?: string;
       }[];
     }>('/me/notifications', { token }),
+  markNotificationsRead: (token: string) =>
+    request<{ ok: boolean }>('/me/notifications/read', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({}),
+    }),
   personCircle: (token: string, personId: string) =>
     request<{ people: import('@/constants/mockData').Person[] }>(`/people/${personId}/circle`, {
       token,
@@ -163,6 +195,22 @@ export const api = {
       method: 'POST',
       token,
       body: JSON.stringify({ action }),
+    }),
+  notes: (token: string) =>
+    request<{ threads: NoteThreadDto[] }>('/notes', { token }),
+  openNote: (token: string, body: { peerId: string; introId?: string }) =>
+    request<{ thread: NoteThreadDto }>('/notes', {
+      method: 'POST',
+      token,
+      body: JSON.stringify(body),
+    }),
+  note: (token: string, id: string) =>
+    request<{ thread: NoteThreadDto }>(`/notes/${id}`, { token }),
+  sendNote: (token: string, id: string, body: string) =>
+    request<{ thread: NoteThreadDto }>(`/notes/${id}/messages`, {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ body }),
     }),
   linkedInLookup: (
     body: {

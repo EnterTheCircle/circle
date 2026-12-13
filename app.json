@@ -7,13 +7,31 @@
     "icon": "./assets/images/icon.png",
     "scheme": "mycircle",
     "userInterfaceStyle": "dark",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/389caa42-fa24-47e0-ac75-3f2a684ef7c4"
+    },
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.mycircle.app"
+      "bundleIdentifier": "com.suryakhanna.mycircle",
+      "config": {
+        "usesNonExemptEncryption": false
+      },
+      "infoPlist": {
+        "NSContactsUsageDescription": "MyCircle uses your contacts to help you find people already in your circle.",
+        "NSPhotoLibraryUsageDescription": "Circle uses your photos so you can set a profile picture.",
+        "NSCameraUsageDescription": "Circle uses the camera so you can take a profile picture.",
+        "NSBluetoothAlwaysUsageDescription": "Used so nearby phones can find each other for a Circle check-in.",
+        "NSBluetoothPeripheralUsageDescription": "Used so your phone can be found for a Circle check-in."
+      }
     },
     "android": {
+      "softwareKeyboardLayoutMode": "resize",
+      "package": "com.suryakhanna.mycircle",
       "adaptiveIcon": {
-        "backgroundColor": "#050508",
+        "backgroundColor": "#141210",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -26,9 +44,9 @@
       "favicon": "./assets/images/favicon.png",
       "name": "Circle",
       "shortName": "Circle",
-      "description": "Warm intros through people you already trust — not cold DMs.",
-      "themeColor": "#050508",
-      "backgroundColor": "#050508"
+      "description": "The world is more connected than you know. Discover your circle.",
+      "themeColor": "#141210",
+      "backgroundColor": "#141210"
     },
     "plugins": [
       "expo-router",
@@ -37,7 +55,7 @@
         {
           "image": "./assets/images/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#050508"
+          "backgroundColor": "#141210"
         }
       ],
       [
@@ -45,10 +63,23 @@
         {
           "contactsPermission": "MyCircle uses your contacts to help you find people already in your circle."
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Circle uses your photos so you can set a profile picture.",
+          "cameraPermission": "Circle uses the camera so you can take a profile picture."
+        }
       ]
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "owner": "suryakhannanyc",
+    "extra": {
+      "eas": {
+        "projectId": "389caa42-fa24-47e0-ac75-3f2a684ef7c4"
+      }
     }
   }
 }

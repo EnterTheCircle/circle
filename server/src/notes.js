@@ -209,11 +209,20 @@ async function peerRow(peerId) {
   };
 }
 
-export function serializeThread(thread, messages, meId, peer) {
+async function openToFor(userId) {
+  const { rows } = await query(
+    `SELECT COALESCE(open_to, '') AS open_to FROM profiles WHERE user_id = $1`,
+    [userId]
+  );
+  return String(rows[0]?.open_to || '').trim() || 'Catch-up, Intros, Work';
+}
+
+export function serializeThread(thread, messages, meId, peer, extras = {}) {
   const { lastFrom, count } = streakFrom(messages);
   const waitingOnThem = lastFrom === meId && count >= NOTE_STREAK;
   const canSend =
     thread.status === 'open' && !waitingOnThem && new Date(thread.expires_at).getTime() > Date.now();
+  const last = messages[messages.length - 1];
   return {
     id: thread.id,
     introId: thread.intro_id || undefined,
@@ -221,11 +230,14 @@ export function serializeThread(thread, messages, meId, peer) {
     status: thread.status,
     expiresAt: new Date(thread.expires_at).getTime(),
     peer,
+    openTo: extras.openTo || 'Catch-up, Intros, Work',
+    myOpenTo: extras.myOpenTo || 'Catch-up, Intros, Work',
     canSend,
     waitingOnThem,
     consecutive: lastFrom === meId ? count : 0,
     reciprocated: reciprocated(messages, thread.a_id, thread.b_id),
-    unread: messages.some((m) => m.from_id !== meId) && lastFrom !== meId,
+    unread: messages.length > 0 && lastFrom !== meId,
+    preview: last ? String(last.body || '').slice(0, 80) : '',
     messages: messages.map((m) => ({
       id: m.id,
       fromMe: m.from_id === meId,
@@ -233,6 +245,17 @@ export function serializeThread(thread, messages, meId, peer) {
       createdAt: new Date(m.created_at).getTime(),
     })),
   };
+}
+
+async function hydrateThread(thread, userId) {
+  const messages = await loadMessages(thread.id);
+  const peerId = thread.a_id === userId ? thread.b_id : thread.a_id;
+  const [peer, openTo, myOpenTo] = await Promise.all([
+    peerRow(peerId),
+    openToFor(peerId),
+    openToFor(userId),
+  ]);
+  return serializeThread(thread, messages, userId, peer, { openTo, myOpenTo });
 }
 
 export async function listThreads(userId) {
@@ -246,10 +269,7 @@ export async function listThreads(userId) {
   const out = [];
   for (const raw of rows) {
     const thread = await maybeExpire(raw);
-    const messages = await loadMessages(thread.id);
-    const peerId = thread.a_id === userId ? thread.b_id : thread.a_id;
-    const peer = await peerRow(peerId);
-    out.push(serializeThread(thread, messages, userId, peer));
+    out.push(await hydrateThread(thread, userId));
   }
   return out;
 }
@@ -260,10 +280,7 @@ export async function getThread(userId, threadId) {
   if (!raw) return null;
   if (raw.a_id !== userId && raw.b_id !== userId) return null;
   const thread = await maybeExpire(raw);
-  const messages = await loadMessages(thread.id);
-  const peerId = thread.a_id === userId ? thread.b_id : thread.a_id;
-  const peer = await peerRow(peerId);
-  return serializeThread(thread, messages, userId, peer);
+  return hydrateThread(thread, userId);
 }
 
 export async function openThread(userId, peerId, introId) {
@@ -358,7 +375,7 @@ export async function sendMessage(userId, threadId, body) {
     return {
       ok: false,
       code: ai.code || 'off_topic',
-      error: ai.reason || 'Revise so it stays on this conversation.',
+      error: `${ai.reason || 'That doesn’t fit this conversation.'} They’re open to ${openTo}. Not sent.`,
     };
   }
   const mid = newId('nmsg');

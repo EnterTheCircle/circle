@@ -1,7 +1,7 @@
 /**
  * Phone OTP for Circle — signup verify, recovery / can’t-sign-in code, one-time sign-on.
  *
- * Requires EXPO_PUBLIC_API_URL → Render `/auth/otp/send` + `/auth/otp/verify`.
+ * Hits Render `/auth/otp/send` + `/auth/otp/verify`.
  * SMS credentials live on the **server** (Render), never as EXPO_PUBLIC_* / EAS client secrets.
  */
 
