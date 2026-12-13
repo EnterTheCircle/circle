@@ -1,32 +1,21 @@
 import React, { useMemo, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { KeyboardScreen } from '@/components/KeyboardScreen';
 import { LocationPicker } from '@/components/LocationPicker';
 import { Avatar, Chip, Input, PrimaryButton } from '@/components/ui';
+import { ContactPreference } from '@/components/ContactPreference';
 import { Colors, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
-import { initialsFromName } from '@/constants/mockData';
-import { api, apiEnabled } from '@/lib/api';
-import { getApiToken } from '@/lib/circleAuth';
+import { initialsFromName, type ContactChannel } from '@/constants/mockData';
 import { formatOpenTo, OPEN_TO_CHIPS, parseOpenTo } from '@/lib/openTo';
-
-function pickPhotoFile(onPicked: (dataUrl: string) => void) {
-  if (Platform.OS !== 'web' || typeof document === 'undefined') return;
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = 'image/*';
-  input.onchange = () => {
-    const file = input.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') onPicked(reader.result);
-    };
-    reader.readAsDataURL(file);
-  };
-  input.click();
-}
+import { pickProfilePhoto } from '@/lib/pickProfilePhoto';
+import { toShareablePhoto } from '@/lib/avatars';
+import {
+  LIMITS,
+  derivedInitials,
+  nameNeedsInitials,
+} from '@/lib/inputLimits';
 
 function splitName(full: string) {
   const parts = full.trim().split(/\s+/).filter(Boolean);
@@ -34,7 +23,7 @@ function splitName(full: string) {
 }
 
 export default function EditProfile() {
-  const { profile, updateProfile, showToast } = useApp();
+  const { profile, account, updateProfile, updateAccount, showToast } = useApp();
   const router = useRouter();
   const seeded = splitName(profile.name);
   const [firstName, setFirstName] = useState(seeded.first);
@@ -45,10 +34,17 @@ export default function EditProfile() {
   );
   const [company, setCompany] = useState(profile.company || '');
   const [pronouns, setPronouns] = useState(profile.pronouns || '');
-  const [bio, setBio] = useState(profile.bio);
   const [interests, setInterests] = useState(profile.interests.join(', '));
   const [photo, setPhoto] = useState(profile.photo);
   const [openChips, setOpenChips] = useState<string[]>(() => parseOpenTo(profile.openTo));
+  const [contactChannel, setContactChannel] = useState<ContactChannel>(
+    account.contactChannel || 'mycircle'
+  );
+  const [contactHandle, setContactHandle] = useState(account.contactHandle || '');
+  const [orbitInitials, setOrbitInitials] = useState(
+    profile.orbitInitials || derivedInitials(seeded.first, seeded.last)
+  );
+  const [busy, setBusy] = useState(false);
 
   const name = useMemo(
     () => [firstName, lastName].filter(Boolean).join(' '),
@@ -63,42 +59,92 @@ export default function EditProfile() {
       <View style={styles.photoBlock}>
         <Avatar initials={initialsFromName(name || 'You')} photo={photo} color={Colors.accent} size={88} glow />
         <Pressable
-          onPress={() =>
-            pickPhotoFile((uri) => {
-              setPhoto(uri);
+          onPress={() => {
+            void (async () => {
+              const uri = await pickProfilePhoto();
+              if (!uri) return;
+              const share = (await toShareablePhoto(uri)) || uri;
+              setPhoto(share);
               showToast('Photo selected');
-            })
-          }
+            })();
+          }}
         >
           <Text style={styles.photoLink}>Photo</Text>
         </Pressable>
       </View>
 
-      <Field label="First name" value={firstName} onChangeText={setFirstName} />
-      <Field label="Last name" value={lastName} onChangeText={setLastName} />
+      <Field
+        label="First name"
+        value={firstName}
+        onChangeText={(t) => {
+          setFirstName(t);
+          if (!profile.orbitInitials) setOrbitInitials(derivedInitials(t, lastName));
+        }}
+        maxLength={LIMITS.firstName}
+        autoComplete="given-name"
+        textContentType="givenName"
+        autoCapitalize="words"
+      />
+      <Field
+        label="Last name"
+        value={lastName}
+        onChangeText={(t) => {
+          setLastName(t);
+          if (!profile.orbitInitials) setOrbitInitials(derivedInitials(firstName, t));
+        }}
+        maxLength={LIMITS.lastName}
+        autoComplete="family-name"
+        textContentType="familyName"
+        autoCapitalize="words"
+      />
+      {nameNeedsInitials(firstName) ? (
+        <Field
+          label="Orbit initials"
+          value={orbitInitials}
+          onChangeText={(t) => setOrbitInitials(t.replace(/[^a-zA-Z]/g, '').toUpperCase())}
+          placeholder={derivedInitials(firstName, lastName) || 'SK'}
+          maxLength={LIMITS.initials}
+          autoCapitalize="characters"
+          autoCorrect={false}
+        />
+      ) : null}
       <LocationPicker value={location} onChange={setLocation} />
       <Field
-        label="Profession (optional)"
+        label="Profession"
         value={profession}
         onChangeText={setProfession}
-        placeholder="e.g. Product designer"
+        placeholder="Role"
+        maxLength={LIMITS.profession}
+        autoComplete="organization-title"
+        textContentType="jobTitle"
+        autoCapitalize="words"
       />
       <Field
-        label="Company (optional)"
+        label="Company"
         value={company}
         onChangeText={setCompany}
-        placeholder="e.g. Stripe"
+        placeholder="Company"
+        maxLength={LIMITS.company}
+        autoComplete="organization"
+        textContentType="organizationName"
+        autoCapitalize="words"
       />
       <Field
-        label="Pronouns (optional)"
+        label="Pronouns"
         value={pronouns}
         onChangeText={setPronouns}
-        placeholder="e.g. she/her"
+        placeholder="she/her"
+        maxLength={LIMITS.pronouns}
+        autoCapitalize="none"
       />
-      <Field label="Bio" value={bio} onChangeText={setBio} />
-      <Field label="Interests" value={interests} onChangeText={setInterests} />
-      <Text style={styles.label}>Open to on Circle</Text>
-      <Text style={styles.hint}>Notes that don’t fit this are asked to be rewritten — they never arrive.</Text>
+      <Field
+        label="Interests"
+        value={interests}
+        onChangeText={setInterests}
+        maxLength={LIMITS.interests}
+        autoCapitalize="words"
+      />
+      <Text style={styles.label}>Open to</Text>
       <View style={styles.chips}>
         {OPEN_TO_CHIPS.map((c) => {
           const on = openChips.includes(c);
@@ -115,46 +161,56 @@ export default function EditProfile() {
         })}
       </View>
 
+      <ContactPreference
+        channel={contactChannel}
+        handle={contactHandle}
+        onChannel={(ch) => {
+          setContactChannel(ch);
+          if (ch === 'mycircle') setContactHandle('');
+        }}
+        onHandle={setContactHandle}
+      />
+
       <PrimaryButton
-        title="Save"
+        title={busy ? 'Saving…' : 'Save'}
+        disabled={busy}
         onPress={() => {
-          const openTo = formatOpenTo(openChips);
-          updateProfile({
-            name: name || profile.name,
-            location,
-            profession: profession.trim(),
-            company: company.trim(),
-            pronouns: pronouns.trim(),
-            bio,
-            photo,
-            interests: interests
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean),
-            openTo,
-          });
-          if (apiEnabled) {
-            void (async () => {
-              const token = (await getApiToken()) || undefined;
-              if (!token) return;
-              await api.updateProfile(token, {
+          void (async () => {
+            if (busy) return;
+            setBusy(true);
+            try {
+              const openTo = formatOpenTo(openChips);
+              const handle = contactChannel === 'mycircle' ? '' : contactHandle.trim();
+              const sharePhoto = (await toShareablePhoto(photo)) || photo;
+              updateAccount({
+                contactChannel,
+                contactHandle: handle,
+              });
+              const ok = await updateProfile({
                 name: name || profile.name,
                 location,
                 profession: profession.trim(),
                 company: company.trim(),
                 pronouns: pronouns.trim(),
-                bio,
-                photo,
+                photo: sharePhoto,
                 interests: interests
                   .split(',')
                   .map((s) => s.trim())
                   .filter(Boolean),
                 openTo,
+                orbitInitials: nameNeedsInitials(firstName)
+                  ? (orbitInitials || derivedInitials(firstName, lastName)).slice(0, LIMITS.initials)
+                  : '',
+                contactChannel,
+                contactHandle: handle,
               });
-            })();
-          }
-          showToast('Saved');
-          router.back();
+              if (!ok) return;
+              showToast('Saved');
+              router.back();
+            } finally {
+              setBusy(false);
+            }
+          })();
         }}
       />
     </KeyboardScreen>
@@ -166,16 +222,38 @@ function Field({
   value,
   onChangeText,
   placeholder,
+  maxLength,
+  autoComplete,
+  textContentType,
+  autoCapitalize,
+  autoCorrect,
+  multiline,
 }: {
   label: string;
   value: string;
   onChangeText: (t: string) => void;
   placeholder?: string;
+  maxLength?: number;
+  autoComplete?: React.ComponentProps<typeof Input>['autoComplete'];
+  textContentType?: React.ComponentProps<typeof Input>['textContentType'];
+  autoCapitalize?: React.ComponentProps<typeof Input>['autoCapitalize'];
+  autoCorrect?: boolean;
+  multiline?: boolean;
 }) {
   return (
     <View style={{ marginBottom: 12 }}>
       <Text style={styles.label}>{label}</Text>
-      <Input value={value} onChangeText={onChangeText} placeholder={placeholder} />
+      <Input
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        maxLength={maxLength}
+        autoComplete={autoComplete}
+        textContentType={textContentType}
+        autoCapitalize={autoCapitalize}
+        autoCorrect={autoCorrect}
+        multiline={multiline}
+      />
     </View>
   );
 }
@@ -184,7 +262,6 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   photoBlock: { alignItems: 'center', marginBottom: 18, gap: 8 },
   photoLink: { color: Colors.accent, fontWeight: '700', fontSize: 13 },
-  hint: { color: Colors.textMuted, fontSize: 13, lineHeight: 18, marginBottom: 10 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 },
   label: {
     color: Colors.textMuted,

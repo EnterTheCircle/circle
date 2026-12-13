@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -40,13 +40,19 @@ function CircleNative() {
   const {
     unreadCount,
     pendingIntroCount,
+    attentionCount,
     isSaved,
     rememberPerson,
     requestIntro,
     askHerToIntroduce,
+    removeFromCircle,
     profile,
     demoMode,
     startTour,
+    refreshNetwork,
+    networkFirst,
+    networkSecond,
+    intros,
   } = useApp();
   const [focusId, setFocusId] = useState('me');
   const [preview, setPreview] = useState<Person | null>(null);
@@ -61,6 +67,13 @@ function CircleNative() {
     setPreview(null);
   }, [params.focus]);
 
+  // Fresh Circle / photos whenever you land on Orbit.
+  useFocusEffect(
+    useCallback(() => {
+      void refreshNetwork();
+    }, [refreshNetwork])
+  );
+
   const bottomClear = Math.max(insets.bottom, 8) + TAB_CLEARANCE;
   const forceGraphW = Math.floor(winW);
   const forceGraphH = Math.max(
@@ -70,7 +83,7 @@ function CircleNative() {
 
   const reachCount = useMemo(
     () => activeCircle().length + reachThroughCircle().length,
-    [demoMode]
+    [demoMode, networkFirst, networkSecond]
   );
 
   const statusLine = useMemo(() => {
@@ -106,10 +119,10 @@ function CircleNative() {
         [profile.profession, profile.company].filter((s) => s?.trim()).join(' · ') || 'Member',
       location: profile.location || '',
       interests: profile.interests || [],
-      bio: profile.bio || '',
+      bio: '',
       degree: 0,
       color: '#FFFFFF',
-      initials: initialsFromName(name),
+      initials: (profile.orbitInitials || initialsFromName(name)).slice(0, 3).toUpperCase(),
       photo: profile.photo,
     };
   }, [profile]);
@@ -139,9 +152,11 @@ function CircleNative() {
           </Pressable>
           <Pressable style={styles.bell} onPress={() => router.push('/notifications')}>
             <Ionicons name="notifications-outline" size={20} color={Colors.text} />
-            {unreadCount > 0 ? (
+            {attentionCount > 0 ? (
               <View style={styles.dot}>
-                <Text style={styles.dotText}>{unreadCount}</Text>
+                <Text style={styles.dotText}>
+                  {attentionCount > 9 ? '9+' : attentionCount}
+                </Text>
               </View>
             ) : null}
           </Pressable>
@@ -187,6 +202,15 @@ function CircleNative() {
           <ProfilePreview
             person={preview}
             saved={isSaved(preview.id)}
+            canMessage={
+              preview.id !== 'me' &&
+              ((preview.degree === 1 && preview.layer !== 'known') ||
+                intros.some(
+                  (i) =>
+                    (i.toId === preview.id || i.fromId === preview.id) &&
+                    (i.status === 'accepted' || i.status === 'channel_open')
+                ))
+            }
             bottomInset={0}
             onClose={() => setPreview(null)}
             onView={() => {
@@ -194,10 +218,18 @@ function CircleNative() {
               else router.push(`/person/${preview.id}`);
               setPreview(null);
             }}
+            onMessage={() => {
+              router.push({
+                pathname: '/note/[id]',
+                params: { id: 'new', peerId: preview.id },
+              });
+              setPreview(null);
+            }}
             onSave={() => {
               if (preview.id !== 'me') rememberPerson(preview.id);
             }}
-            onIntro={() => {
+            preferBridgeId={focusId !== 'me' ? focusId : preview.viaId}
+            onIntro={(picked) => {
               // Known soft-add: stay on orbit / add flow — don't fake an intro.
               if (preview.layer === 'known') {
                 setFocusId(preview.id);
@@ -210,20 +242,25 @@ function CircleNative() {
                 setPreview(null);
                 return;
               }
-              // FoF / drilled neighbor: ask the bridge (focus or via) for an intro.
-              const bridgeId = preview.viaId || (focusId !== 'me' ? focusId : undefined);
+              const bridgeId =
+                picked?.id || preview.viaId || (focusId !== 'me' ? focusId : undefined);
               const bridge = bridgeId ? getPerson(bridgeId) : undefined;
-              if (bridge && focusId !== 'me' && bridgeId === focusId) {
+              const named = picked || (bridgeId
+                ? { id: bridgeId, name: preview.via || bridge?.name || 'Mutual' }
+                : undefined);
+              if (bridge && named && (named.id === focusId || named.id === preview.viaId)) {
                 void askHerToIntroduce(bridge, preview);
               } else {
-                requestIntro(
-                  preview.id,
-                  '',
-                  bridgeId ? { id: bridgeId, name: preview.via || bridge?.name } : undefined
-                );
+                requestIntro(preview.id, '', named);
               }
               setPreview(null);
               router.push('/(tabs)/introductions');
+            }}
+            onRemove={() => {
+              void (async () => {
+                const ok = await removeFromCircle(preview.id);
+                if (ok) setPreview(null);
+              })();
             }}
             onAddToCircle={() => {
               router.push({

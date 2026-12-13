@@ -200,7 +200,9 @@ type AppContextValue = {
   dismissBadge: () => void;
   updateAccount: (patch: Partial<AccountState>) => void;
   profile: ProfileState;
-  updateProfile: (patch: Partial<ProfileState>) => void;
+  updateProfile: (
+    patch: Partial<ProfileState> & { contactChannel?: string; contactHandle?: string }
+  ) => Promise<boolean>;
   saved: SavedPerson[];
   rememberPerson: (personId: string, category?: SavedCategory) => void;
   removeSaved: (personId: string) => void;
@@ -908,50 +910,57 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const demoModeRef = useRef(false);
   demoModeRef.current = demoMode;
 
-  const updateProfile = useCallback((patch: Partial<ProfileState>) => {
+  const updateProfile = useCallback(async (
+    patch: Partial<ProfileState> & { contactChannel?: string; contactHandle?: string }
+  ) => {
     // Sync only the fields being patched so a partial local profile never blanks the server copy.
-    if (apiEnabled && !demoModeRef.current) {
-      const keys = [
-        'name',
-        'location',
-        'profession',
-        'company',
-        'pronouns',
-        'photo',
-        'interests',
-        'linkedinHandle',
-        'openTo',
-      ] as const;
-      const body: Record<string, unknown> = {};
-      for (const k of keys) {
-        const v = patch[k];
-        if (v === undefined) continue;
-        body[k] = v;
-      }
-      if (Object.keys(body).length) {
-        void (async () => {
-          try {
-            const token = await getApiToken();
-            if (token) await api.updateProfile(token, body);
-          } catch {
-            // Local save already happened; server sync is best-effort.
-          }
-        })();
-      }
-    }
     setProfile((p) => {
+      const { contactChannel: _ch, contactHandle: _h, ...profilePatch } = patch;
       const next = {
         ...p,
-        ...patch,
+        ...profilePatch,
       };
-      // Never invent stock portraits — keep empty so UI shows the neutral silhouette.
       if (patch.name && !patch.photo && (!p.photo || p.photo.includes('dicebear.com') || p.photo.startsWith('local:'))) {
         next.photo = defaultAvatar();
       }
       void AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(next));
       return next;
     });
-  }, []);
+    if (!apiEnabled || demoModeRef.current) return true;
+    const keys = [
+      'name',
+      'location',
+      'profession',
+      'company',
+      'pronouns',
+      'photo',
+      'interests',
+      'linkedinHandle',
+      'openTo',
+    ] as const;
+    const body: Record<string, unknown> = {};
+    for (const k of keys) {
+      const v = patch[k];
+      if (v === undefined) continue;
+      body[k] = v;
+    }
+    if (patch.contactChannel !== undefined) body.contactChannel = patch.contactChannel;
+    if (patch.contactHandle !== undefined) body.contactHandle = patch.contactHandle;
+    if (!Object.keys(body).length) return true;
+    try {
+      const token = await getApiToken();
+      if (!token) return true;
+      const res = await api.updateProfile(token, body);
+      if (!res.ok) {
+        showToast(res.error || 'Could not save profile');
+        return false;
+      }
+      return true;
+    } catch {
+      showToast('Could not save profile');
+      return false;
+    }
+  }, [showToast]);
 
   const rememberPerson = useCallback(
     (personId: string, category?: SavedCategory) => {

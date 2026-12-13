@@ -1,29 +1,61 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { Person, degreeLabel, isGhostToSecond } from '@/constants/mockData';
+import {
+  Person,
+  degreeLabel,
+  isIdentityHidden,
+  locationStateAbbr,
+  personSkills,
+  personSocialInterests,
+  privacyPublicLine,
+} from '@/constants/mockData';
+import { ADD_COPY } from '@/constants/addCopy';
 import { Colors, Radii, Spacing } from '@/constants/theme';
 import { Avatar, Badge, PrimaryButton } from '@/components/ui';
+import { IntroByPicker } from '@/components/IntroByPicker';
+import { realProfession } from '@/lib/profileDisplay';
 
 export function ProfilePreview({
   person,
   onView,
+  onMessage,
   onSave,
   onIntro,
+  onAddToCircle,
+  onRemove,
   onClose,
   saved,
+  canMessage,
+  preferBridgeId,
   bottomInset = 0,
 }: {
   person: Person;
   onView: () => void;
+  onMessage?: () => void;
   onSave: () => void;
-  onIntro: () => void;
+  onIntro: (bridge?: { id: string; name: string }) => void;
+  onAddToCircle?: () => void;
+  onRemove?: () => void;
   onClose: () => void;
   saved: boolean;
+  canMessage?: boolean;
+  preferBridgeId?: string;
   bottomInset?: number;
 }) {
-  const ghost = isGhostToSecond(person);
+  const hidden = isIdentityHidden(person);
+  const known = person.layer === 'known';
+  const first = person.firstName || person.name.split(/\s+/)[0] || 'them';
+  const role = realProfession(person.profession);
+  const skills = useMemo(() => (hidden ? [] : personSkills(person)), [hidden, person]);
+  const social = useMemo(() => (hidden ? [] : personSocialInterests(person)), [hidden, person]);
+  const publicLine = hidden ? privacyPublicLine(person) : null;
+  const region = hidden ? locationStateAbbr(person.location) : null;
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  useEffect(() => {
+    setConfirmRemove(false);
+  }, [person.id]);
 
   return (
     <View style={[styles.wrap, { marginBottom: bottomInset }]}>
@@ -35,52 +67,87 @@ export function ProfilePreview({
       <View style={styles.card}>
         <View style={styles.handle} />
         <View style={styles.header}>
-          {ghost ? (
-            <Avatar initials="?" color="#64748B" size={52} glow />
-          ) : (
-            <Avatar
-              initials={person.initials}
-              color={person.color}
-              size={52}
-              glow
-              photo={person.photo}
-            />
-          )}
+          <Pressable onPress={onView} hitSlop={6}>
+            {hidden ? (
+              <Avatar initials="?" color="#64748B" size={52} glow />
+            ) : (
+              <Avatar
+                initials={person.initials}
+                color={person.color}
+                size={52}
+                glow
+                photo={person.photo}
+              />
+            )}
+          </Pressable>
           <View style={{ flex: 1, marginLeft: 12 }}>
-            <View style={styles.row}>
-              <Text style={[styles.name, ghost && styles.nameGhost]} numberOfLines={1}>
-                {ghost ? 'Confidential' : person.name}
-              </Text>
-              {!ghost && person.verified ? <Badge label="VERIFIED" tone="cyan" /> : null}
-            </View>
-            <Text style={styles.meta} numberOfLines={1}>
-              {ghost ? 'Details hidden' : `${person.profession} · ${person.location}`}
-            </Text>
-            <Text style={styles.path}>
-              {degreeLabel(person.degree)}
-              {person.via ? ` · via ${person.via}` : ''}
-            </Text>
+            {hidden ? (
+              <>
+                <Text style={styles.role} numberOfLines={2}>
+                  {person.showProfession === false ? 'Private role' : person.profession}
+                </Text>
+                <Text style={[styles.name, styles.nameGhost]} numberOfLines={1}>
+                  Identity hidden
+                </Text>
+                <Text style={styles.meta} numberOfLines={1}>
+                  {[region, person.via ? `via ${person.via}` : null].filter(Boolean).join(' · ') ||
+                    publicLine}
+                </Text>
+              </>
+            ) : (
+              <>
+                {person.showProfession !== false && role ? (
+                  <Text style={styles.role} numberOfLines={2}>
+                    {role}
+                  </Text>
+                ) : null}
+                <Pressable onPress={onView}>
+                  <View style={styles.row}>
+                    <Text style={styles.name} numberOfLines={1}>
+                      {person.name}
+                    </Text>
+                    {person.verified ? <Badge label="VERIFIED" tone="cyan" /> : null}
+                  </View>
+                </Pressable>
+                <Text style={styles.meta} numberOfLines={1}>
+                  {[person.location, known ? 'Known' : degreeLabel(person.degree)]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  {person.via ? ` · via ${person.via}` : ''}
+                </Text>
+              </>
+            )}
           </View>
           <Pressable onPress={onClose} style={styles.close} hitSlop={10}>
             <Ionicons name="close" size={18} color={Colors.textSecondary} />
           </Pressable>
         </View>
 
-        {!ghost && person.interests.length > 0 ? (
+        {!hidden && skills.length > 0 ? (
           <View style={styles.tags}>
-            {person.interests.slice(0, 3).map((i) => (
-              <View key={i} style={styles.tag}>
-                <Text style={styles.tagText}>{i}</Text>
+            {skills.map((i) => (
+              <View key={i} style={styles.skillTag}>
+                <Text style={styles.skillText}>{i}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {!hidden && social.length > 0 ? (
+          <View style={styles.socialRow}>
+            {social.map((i) => (
+              <View key={i} style={styles.socialTag}>
+                <Text style={styles.socialText}>{i}</Text>
               </View>
             ))}
           </View>
         ) : null}
 
         <View style={styles.actions}>
-          {!ghost ? (
-            <PrimaryButton title="View Profile" onPress={onView} style={{ flex: 1 }} />
+          {!hidden && canMessage && onMessage ? (
+            <PrimaryButton title="Message" onPress={onMessage} style={{ flex: 1 }} />
           ) : null}
-          {!ghost ? (
+          {!hidden ? (
             <PrimaryButton
               title={saved ? 'Saved' : 'Save'}
               onPress={onSave}
@@ -89,15 +156,47 @@ export function ProfilePreview({
             />
           ) : null}
         </View>
-        {person.degree > 0 && person.id !== 'me' ? (
+        {person.degree === 1 && person.id !== 'me' && !known ? (
           <PrimaryButton
-            title={
-              ghost
-                ? `Ask ${person.via?.split(' ')[0] || 'mutual'} for intro`
-                : 'Request Introduction'
-            }
+            title={`Ask ${first} to introduce`}
             onPress={onIntro}
-            variant={ghost ? 'primary' : 'ghost'}
+            variant="ghost"
+            style={{ marginTop: 8 }}
+          />
+        ) : null}
+        {person.degree > 1 && person.id !== 'me' && !known ? (
+          <View style={{ marginTop: 8 }}>
+            <IntroByPicker
+              person={person}
+              preferBridgeId={preferBridgeId}
+              variant={hidden || !canMessage ? 'primary' : 'ghost'}
+              onRequest={onIntro}
+            />
+          </View>
+        ) : null}
+        {person.degree === 1 && person.id !== 'me' && !known && onRemove ? (
+          confirmRemove ? (
+            <View style={{ marginTop: 10, gap: 8 }}>
+              <Text style={styles.removeAsk}>
+                Remove {first} from your Circle? They leave your orbit. Continue?
+              </Text>
+              <PrimaryButton title="Continue" variant="danger" onPress={onRemove} />
+              <PrimaryButton title="Cancel" variant="ghost" onPress={() => setConfirmRemove(false)} />
+            </View>
+          ) : (
+            <PrimaryButton
+              title="Remove from Circle"
+              onPress={() => setConfirmRemove(true)}
+              variant="ghost"
+              style={{ marginTop: 8 }}
+            />
+          )
+        ) : null}
+        {known ? (
+          <PrimaryButton
+            title={ADD_COPY.addToCircle}
+            onPress={onAddToCircle || onView}
+            variant="ghost"
             style={{ marginTop: 8 }}
           />
         ) : null}
@@ -118,10 +217,10 @@ const styles = StyleSheet.create({
     height: 40,
   },
   card: {
-    backgroundColor: 'rgba(18,18,26,0.96)',
+    backgroundColor: 'rgba(28,25,22,0.96)',
     borderRadius: Radii.xl,
     borderWidth: 1,
-    borderColor: Colors.borderStrong,
+    borderColor: 'rgba(196,165,116,0.35)',
     paddingHorizontal: Spacing.lg,
     paddingTop: 10,
     paddingBottom: Spacing.lg,
@@ -140,21 +239,42 @@ const styles = StyleSheet.create({
   },
   header: { flexDirection: 'row', alignItems: 'center' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  name: { color: Colors.text, fontSize: 16, fontWeight: '700', maxWidth: '70%' },
+  role: {
+    color: Colors.accent,
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+    marginBottom: 2,
+  },
+  name: { color: Colors.text, fontSize: 14, fontWeight: '600', maxWidth: '70%' },
   nameGhost: { color: Colors.textSecondary, fontStyle: 'italic' },
-  meta: { color: Colors.textSecondary, fontSize: 13, marginTop: 3 },
-  path: { color: Colors.cyan, fontSize: 12, marginTop: 5, fontWeight: '600' },
+  meta: { color: Colors.textMuted, fontSize: 12, marginTop: 3 },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12 },
-  tag: {
+  skillTag: {
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: Radii.full,
-    backgroundColor: Colors.accentSoft,
+    backgroundColor: 'rgba(196,165,116,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(196,165,116,0.35)',
+  },
+  skillText: { color: Colors.accent, fontSize: 11, fontWeight: '600' },
+  socialRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8, opacity: 0.55 },
+  socialTag: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: Radii.full,
+    backgroundColor: Colors.bgElevated,
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  tagText: { color: Colors.accent, fontSize: 11, fontWeight: '600' },
+  socialText: { color: Colors.textMuted, fontSize: 10, fontWeight: '500' },
   actions: { flexDirection: 'row', gap: 8, marginTop: 14 },
+  removeAsk: {
+    color: Colors.textSecondary,
+    fontSize: 13,
+    lineHeight: 18,
+  },
   close: {
     width: 32,
     height: 32,

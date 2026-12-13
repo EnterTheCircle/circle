@@ -18,7 +18,7 @@ import {
 import * as SplashScreen from 'expo-splash-screen';
 import React, { useEffect, memo } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { Platform, View } from 'react-native';
+import { AppState, Platform, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import 'react-native-reanimated';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -64,6 +64,8 @@ const STACK_SCREEN_OPTIONS = {
   headerStyle: { backgroundColor: Colors.bg },
   headerTintColor: Colors.text,
   headerShadowVisible: false,
+  headerBackButtonDisplayMode: 'minimal' as const,
+  headerBackTitle: '',
   contentStyle: { backgroundColor: Colors.bg },
   // Avoid RN Web default light gray card flash over the dark UI
   animation: 'fade' as const,
@@ -92,7 +94,7 @@ const AppStack = memo(function AppStack({
       <Stack.Screen name="layers-intro" options={{ headerShown: false }} />
       <Stack.Screen
         name="(tabs)"
-        options={{ headerShown: false, title: 'Circle', headerBackTitle: 'Back' }}
+        options={{ headerShown: false, title: 'Circle' }}
       />
       <Stack.Screen name="connect" options={{ presentation: 'modal', headerShown: false }} />
       <Stack.Screen
@@ -101,13 +103,14 @@ const AppStack = memo(function AppStack({
       />
       <Stack.Screen
         name="notifications"
-        options={{ title: 'Updates', headerBackTitle: 'Back' }}
+        options={{ title: 'Updates' }}
       />
       <Stack.Screen
         name="saved"
-        options={{ title: 'Remember for Later', headerBackTitle: 'Back' }}
+        options={{ title: 'Saved' }}
       />
-      <Stack.Screen name="person/[id]" options={{ title: 'Profile', headerBackTitle: 'Back' }} />
+      <Stack.Screen name="person/[id]" options={{ title: 'Profile' }} />
+      <Stack.Screen name="note/[id]" options={{ title: '' }} />
       <Stack.Screen
         name="connect-link"
         options={{ presentation: 'modal', headerShown: false }}
@@ -130,20 +133,50 @@ const AppStack = memo(function AppStack({
       />
       <Stack.Screen
         name="edit-profile"
-        options={{ title: 'Edit Profile', presentation: 'modal', headerBackTitle: 'Back' }}
+        options={{ title: 'Edit Profile', presentation: 'modal' }}
       />
       <Stack.Screen
         name="notification-settings"
-        options={{ title: 'Notification Preferences', headerBackTitle: 'Back' }}
+        options={{ title: 'Notifications' }}
       />
       <Stack.Screen
         name="privacy-settings"
-        options={{ title: 'Privacy & Discovery', headerBackTitle: 'Back' }}
+        options={{ title: 'Privacy' }}
       />
       <Stack.Screen name="stats" options={{ headerShown: false }} />
     </Stack>
   );
 });
+
+/** TestFlight keeps the previous JS until a second cold start unless we reload. */
+function OtaReload() {
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    let cancelled = false;
+    const apply = async () => {
+      try {
+        const Updates = await import('expo-updates');
+        if (!Updates.isEnabled) return;
+        const check = await Updates.checkForUpdateAsync();
+        if (cancelled || !check.isAvailable) return;
+        await Updates.fetchUpdateAsync();
+        if (cancelled) return;
+        await Updates.reloadAsync();
+      } catch {
+        // Expo Go / offline — keep running the current bundle.
+      }
+    };
+    void apply();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void apply();
+    });
+    return () => {
+      cancelled = true;
+      sub.remove();
+    };
+  }, []);
+  return null;
+}
 
 function VisitTracker() {
   const { onboardingReady } = useApp();
@@ -226,6 +259,7 @@ export default function RootLayout() {
           <View style={{ flex: 1, backgroundColor: Colors.bg }}>
             <StatusBar style="light" />
             <SplashController fontsReady={fontsReady || Platform.OS === 'web'} />
+            <OtaReload />
             <VisitTracker />
             <RootNavigator />
             <ToastHost />

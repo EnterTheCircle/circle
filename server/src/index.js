@@ -1004,69 +1004,75 @@ app.post('/intros/:id/respond', async (req, res) => {
 app.put('/me/profile', async (req, res) => {
   const user = await userFromAuth(req);
   if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
-  const name = String(req.body.name ?? user.name);
-  const location = String(req.body.location ?? '');
-  const profession = String(req.body.profession ?? '');
-  const company = String(req.body.company ?? '');
-  const linkedinHandle = String(req.body.linkedinHandle ?? req.body.linkedin_handle ?? '');
-  const pronouns = String(req.body.pronouns ?? '');
-  const bio = String(req.body.bio ?? '');
-  const photo = String(req.body.photo ?? '');
-  const interests = Array.isArray(req.body.interests) ? req.body.interests : [];
-  const openTo = req.body.openTo != null || req.body.open_to != null
-    ? String(req.body.openTo ?? req.body.open_to ?? '').trim().slice(0, 160)
-    : null;
-  const privacy =
-    req.body.privacy && typeof req.body.privacy === 'object' ? req.body.privacy : null;
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  const has = (k) => Object.prototype.hasOwnProperty.call(b, k);
 
-  if (privacy) {
+  const name = has('name') ? String(b.name || '').trim() : null;
+  const location = has('location') ? String(b.location || '') : null;
+  const profession = has('profession') ? String(b.profession || '') : null;
+  const company = has('company') ? String(b.company || '') : null;
+  const linkedinHandle = has('linkedinHandle') || has('linkedin_handle')
+    ? String(b.linkedinHandle ?? b.linkedin_handle ?? '')
+    : null;
+  const pronouns = has('pronouns') ? String(b.pronouns || '') : null;
+  const bio = has('bio') ? String(b.bio || '') : null;
+  const photo = has('photo') ? String(b.photo || '') : null;
+  const interests = has('interests') && Array.isArray(b.interests) ? b.interests : null;
+  const openTo = has('openTo') || has('open_to')
+    ? String(b.openTo ?? b.open_to ?? '').trim().slice(0, 160)
+    : null;
+  const privacy = b.privacy && typeof b.privacy === 'object' ? b.privacy : null;
+
+  await query(
+    `UPDATE profiles
+     SET name = COALESCE($2, name),
+         location = COALESCE($3, location),
+         profession = COALESCE($4, profession),
+         company = COALESCE($5, company),
+         linkedin_handle = COALESCE($6, linkedin_handle),
+         pronouns = COALESCE($7, pronouns),
+         bio = COALESCE($8, bio),
+         photo = COALESCE($9, photo),
+         interests = COALESCE($10::jsonb, interests),
+         privacy = COALESCE($11::jsonb, privacy),
+         open_to = COALESCE($12, open_to),
+         updated_at = NOW()
+     WHERE user_id = $1`,
+    [
+      user.id,
+      name,
+      location,
+      profession,
+      company,
+      linkedinHandle,
+      pronouns,
+      bio,
+      photo,
+      interests ? JSON.stringify(interests) : null,
+      privacy ? JSON.stringify(privacy) : null,
+      openTo,
+    ]
+  );
+
+  const contactChannel = String(b.contactChannel || b.channel || '').trim();
+  const contactHandle = has('contactHandle') || has('credential')
+    ? String(b.contactHandle ?? b.credential ?? '')
+    : null;
+  if (name || contactChannel || contactHandle != null) {
+    const first = name ? name.split(/\s+/)[0] || '' : null;
+    const last = name ? name.split(/\s+/).slice(1).join(' ') : null;
     await query(
-      `UPDATE profiles
-       SET name = $2, location = $3, profession = $4, company = $5, linkedin_handle = $6,
-           pronouns = $7, bio = $8, photo = $9, interests = $10, privacy = $11::jsonb,
-           open_to = COALESCE($12, open_to), updated_at = NOW()
-       WHERE user_id = $1`,
-      [
-        user.id,
-        name,
-        location,
-        profession,
-        company,
-        linkedinHandle,
-        pronouns,
-        bio,
-        photo,
-        JSON.stringify(interests),
-        JSON.stringify(privacy),
-        openTo,
-      ]
-    );
-  } else {
-    await query(
-      `UPDATE profiles
-       SET name = $2, location = $3, profession = $4, company = $5, linkedin_handle = $6,
-           pronouns = $7, bio = $8, photo = $9, interests = $10,
-           open_to = COALESCE($11, open_to), updated_at = NOW()
-       WHERE user_id = $1`,
-      [
-        user.id,
-        name,
-        location,
-        profession,
-        company,
-        linkedinHandle,
-        pronouns,
-        bio,
-        photo,
-        JSON.stringify(interests),
-        openTo,
-      ]
+      `UPDATE users
+       SET name = COALESCE($2, name),
+           first_name = COALESCE($3, first_name),
+           last_name = COALESCE($4, last_name),
+           channel = COALESCE(NULLIF($5, ''), channel),
+           credential = COALESCE($6, credential)
+       WHERE id = $1`,
+      [user.id, name, first, last, contactChannel, contactHandle]
     );
   }
-  const contactChannel = String(req.body.contactChannel || req.body.channel || '').trim();
-  if (contactChannel) {
-    await query(`UPDATE users SET channel = $1 WHERE id = $2`, [contactChannel, user.id]);
-  }
+
   const { rows } = await query(`SELECT * FROM profiles WHERE user_id = $1`, [user.id]);
   res.json({ ok: true, profile: rows[0] });
 });
