@@ -180,6 +180,16 @@ export const api = {
       token,
       body: JSON.stringify({}),
     }),
+  clearNotifications: (token: string) =>
+    request<{ ok: boolean }>('/me/notifications', {
+      method: 'DELETE',
+      token,
+    }),
+  clearNotification: (token: string, id: string) =>
+    request<{ ok: boolean }>(`/me/notifications/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      token,
+    }),
   personCircle: (token: string, personId: string) =>
     request<{ people: import('@/constants/mockData').Person[] }>(`/people/${personId}/circle`, {
       token,
@@ -216,6 +226,12 @@ export const api = {
       method: 'POST',
       token,
       body: JSON.stringify({ body }),
+    }),
+  closeNote: (token: string, id: string) =>
+    request<{ thread: NoteThreadDto }>(`/notes/${id}/close`, {
+      method: 'POST',
+      token,
+      body: JSON.stringify({}),
     }),
   linkedInLookup: (
     body: {

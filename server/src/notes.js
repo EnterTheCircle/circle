@@ -67,15 +67,46 @@ export function heuristicCheck(body) {
   return { ok: true, code: 'ok', reason: '' };
 }
 
+/** True when the note fits any selected Open to topic. */
+export function allowedByOpenTo(body, openTo) {
+  const text = String(body || '').trim().toLowerCase();
+  const allow = String(openTo || '').toLowerCase();
+  if (!text || !allow) return false;
+  const asksIntro = /\bintro/.test(text);
+  // Legacy intros + professional opportunities
+  if (
+    (asksIntro || /\b(opportunit|role|hiring|open role)\b/.test(text)) &&
+    (allow.includes('opportunit') || allow.includes('intro'))
+  ) {
+    return true;
+  }
+  if (
+    /\b(work|project|collab|meeting)\b/.test(text) &&
+    allow.includes('work')
+  ) {
+    return true;
+  }
+  if (/\b(event|coming up|invite)\b/.test(text) && allow.includes('event')) return true;
+  if (
+    /\b(advice|mentor|mentorship|guidance)\b/.test(text) &&
+    allow.includes('advice')
+  ) {
+    return true;
+  }
+  if (!asksIntro && allow.includes('catch') && /^(hey|hi|hello)\b/.test(text)) return true;
+  return false;
+}
+
 export async function aiCheck({ body, topic, recent, peerName }) {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) return null;
   const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
   const system = `You gate short notes on Circle before the other person ever sees them.
-The recipient's "Open to" line is the allow-list. Block anything off that list: cold pitches, recruiting, fundraising dumps, dating, asks for email/phone, or moving the chat off-app.
-A warm hello that fits Open to should pass.
+Allowed topics are everything listed in Open to. A note may use ANY one of them. Do not limit it to the first topic.
+Open to may include: Catch up, Professional opportunities, Work-related discussions, Event invitations, Advice and mentorship (and legacy Intros).
+Block only topics they did not select, cold pitches, recruiting, fundraising, dating, asks for email or phone, links, or moving the chat off Circle.
 Return ONLY JSON: {"ok":true|false,"code":"ok"|"off_topic"|"pitch"|"contact_ask"|"spam","reason":"max 90 chars, kind, second person"}`;
-  const user = `Recipient Open to / topic: ${topic || 'Catch-up and intros. Not cold pitches.'}
+  const user = `Open to (any one of these is enough): ${topic || 'Catch-up, Opportunities, Work'}
 Peer: ${peerName || 'them'}
 Recent:
 ${(recent || []).map((m) => `- ${m.from}: ${m.body}`).join('\n') || '(none)'}
@@ -214,7 +245,7 @@ async function openToFor(userId) {
     `SELECT COALESCE(open_to, '') AS open_to FROM profiles WHERE user_id = $1`,
     [userId]
   );
-  return String(rows[0]?.open_to || '').trim() || 'Catch-up, Intros, Work';
+  return String(rows[0]?.open_to || '').trim() || 'Catch-up, Opportunities, Work';
 }
 
 export function serializeThread(thread, messages, meId, peer, extras = {}) {
@@ -230,8 +261,8 @@ export function serializeThread(thread, messages, meId, peer, extras = {}) {
     status: thread.status,
     expiresAt: new Date(thread.expires_at).getTime(),
     peer,
-    openTo: extras.openTo || 'Catch-up, Intros, Work',
-    myOpenTo: extras.myOpenTo || 'Catch-up, Intros, Work',
+    openTo: extras.openTo || 'Catch-up, Opportunities, Work',
+    myOpenTo: extras.myOpenTo || 'Catch-up, Opportunities, Work',
     canSend,
     waitingOnThem,
     consecutive: lastFrom === meId ? count : 0,
@@ -359,19 +390,18 @@ export async function sendMessage(userId, threadId, body) {
   }
   const openTo =
     String(prefs.open_to || '').trim() ||
-    'Catch-up, intros, and work through people we both know. Not cold pitches.';
+    'Catch-up, Opportunities, Work';
   const recent = messages.slice(-4).map((m) => ({
     from: m.from_id === userId ? 'you' : peer.firstName,
     body: m.body,
   }));
-  const topic = [thread.topic, `Open to: ${openTo}`].filter(Boolean).join(' · ');
   const ai = await aiCheck({
     body: String(body).trim(),
-    topic,
+    topic: openTo,
     recent,
     peerName: peer.firstName,
   }).catch(() => null);
-  if (ai && !ai.ok) {
+  if (ai && !ai.ok && !allowedByOpenTo(body, openTo)) {
     return {
       ok: false,
       code: ai.code || 'off_topic',
@@ -396,7 +426,7 @@ export async function sendMessage(userId, threadId, body) {
   const fromName = firstName(me[0]?.name || 'Someone');
   await query(
     `INSERT INTO notifications (id, user_id, title, body, time_label, person_id, unread, action, ask_id)
-     VALUES ($1,$2,$3,$4,'Just now',$5,TRUE,'intro',$6)`,
+     VALUES ($1,$2,$3,$4,'Just now',$5,TRUE,'note',$6)`,
     [
       newId('n'),
       peerId,
@@ -407,5 +437,39 @@ export async function sendMessage(userId, threadId, body) {
     ]
   ).catch(() => {});
   const fresh = await getThread(userId, thread.id);
+  return { ok: true, thread: fresh };
+}
+
+/** Either side can close — stops new messages until someone opens again. */
+export async function closeThread(userId, threadId) {
+  const { rows } = await query(`SELECT * FROM note_threads WHERE id = $1`, [threadId]);
+  const raw = rows[0];
+  if (!raw || (raw.a_id !== userId && raw.b_id !== userId)) {
+    return { ok: false, error: 'Not found' };
+  }
+  if (raw.status === 'closed') {
+    const fresh = await getThread(userId, raw.id);
+    return { ok: true, thread: fresh };
+  }
+  await query(
+    `UPDATE note_threads SET status = 'closed', updated_at = NOW() WHERE id = $1`,
+    [raw.id]
+  );
+  const peerId = raw.a_id === userId ? raw.b_id : raw.a_id;
+  const { rows: me } = await query(`SELECT name FROM users WHERE id = $1`, [userId]);
+  const fromName = firstName(me[0]?.name || 'Someone');
+  await query(
+    `INSERT INTO notifications (id, user_id, title, body, time_label, person_id, unread, action, ask_id)
+     VALUES ($1,$2,$3,$4,'Just now',$5,TRUE,'note',$6)`,
+    [
+      newId('n'),
+      peerId,
+      `${fromName} closed the chat`,
+      'You can still open a new note later if you’re both open to it.',
+      userId,
+      raw.id,
+    ]
+  ).catch(() => {});
+  const fresh = await getThread(userId, raw.id);
   return { ok: true, thread: fresh };
 }

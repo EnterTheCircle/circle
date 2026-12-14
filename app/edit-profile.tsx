@@ -8,7 +8,7 @@ import { ContactPreference } from '@/components/ContactPreference';
 import { Colors, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { initialsFromName, type ContactChannel } from '@/constants/mockData';
-import { formatOpenTo, OPEN_TO_CHIPS, parseOpenTo } from '@/lib/openTo';
+import { formatOpenTo, OPEN_TO_OPTIONS, parseOpenTo } from '@/lib/openTo';
 import { pickProfilePhoto } from '@/lib/pickProfilePhoto';
 import { toShareablePhoto } from '@/lib/avatars';
 import {
@@ -146,15 +146,17 @@ export default function EditProfile() {
       />
       <Text style={styles.label}>Open to</Text>
       <View style={styles.chips}>
-        {OPEN_TO_CHIPS.map((c) => {
-          const on = openChips.includes(c);
+        {OPEN_TO_OPTIONS.map((o) => {
+          const on = openChips.includes(o.id);
           return (
             <Chip
-              key={c}
-              label={c}
+              key={o.id}
+              label={o.label}
               active={on}
               onPress={() =>
-                setOpenChips((prev) => (prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]))
+                setOpenChips((prev) =>
+                  prev.includes(o.id) ? prev.filter((x) => x !== o.id) : [...prev, o.id]
+                )
               }
             />
           );

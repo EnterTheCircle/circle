@@ -112,7 +112,7 @@ function dedupeIntros(list: IntroRequest[]): IntroRequest[] {
 function IntroductionsNative() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { intros, respondIntro, refreshIntros, notes, refreshNotes } = useApp();
+  const { intros, respondIntro, refreshIntros, notes, refreshNotes, networkFirst } = useApp();
   const [tab, setTab] = useState<'received' | 'sent' | 'notes'>('received');
 
   useFocusEffect(
@@ -127,6 +127,12 @@ function IntroductionsNative() {
     void refreshNotes();
   }, [refreshIntros, refreshNotes]);
 
+  const notePhoto = (n: NoteThreadDto) => {
+    const live = getPerson(n.peer.id);
+    if (hasRealPhoto(live?.photo)) return live!.photo;
+    return hasRealPhoto(n.peer.photo) ? n.peer.photo : '';
+  };
+
   const list = useMemo(() => {
     if (tab === 'notes') return [];
     const filtered = dedupeIntros(intros.filter((i) => i.type === tab));
@@ -138,26 +144,60 @@ function IntroductionsNative() {
     });
   }, [intros, tab]);
 
-  const noteThreads = useMemo(() => {
-    return [...notes]
-      .filter((n) => n.status === 'open' || n.preview)
-      .sort((a, b) => {
-        const ua = a.unread ? 0 : 1;
-        const ub = b.unread ? 0 : 1;
-        if (ua !== ub) return ua - ub;
-        const la = a.messages[a.messages.length - 1]?.createdAt || a.expiresAt;
-        const lb = b.messages[b.messages.length - 1]?.createdAt || b.expiresAt;
-        return lb - la;
+  const messageable = useMemo(() => {
+    const byId = new Map<
+      string,
+      { id: string; firstName: string; name: string; photo?: string; threadId?: string }
+    >();
+    for (const p of networkFirst) {
+      if (!p.id || p.layer === 'known') continue;
+      byId.set(p.id, {
+        id: p.id,
+        firstName: p.firstName || firstName(p.name),
+        name: p.name,
+        photo: p.photo,
       });
-  }, [notes]);
-
-  const notePhoto = (n: NoteThreadDto) => {
-    const live = getPerson(n.peer.id);
-    if (hasRealPhoto(live?.photo)) return live!.photo;
-    return hasRealPhoto(n.peer.photo) ? n.peer.photo : '';
-  };
+    }
+    for (const i of intros) {
+      if (i.status !== 'accepted' && i.status !== 'channel_open') continue;
+      const peerId = i.viewerRole === 'target' ? i.fromId : i.toId;
+      const peerName = i.viewerRole === 'target' ? i.fromName : i.toName;
+      if (!peerId) continue;
+      if (!byId.has(peerId)) {
+        const live = getPerson(peerId);
+        byId.set(peerId, {
+          id: peerId,
+          firstName: live?.firstName || firstName(peerName),
+          name: live?.name || peerName,
+          photo: live?.photo,
+        });
+      }
+    }
+    for (const n of notes) {
+      const id = n.peer?.id;
+      if (!id) continue;
+      const prev = byId.get(id);
+      byId.set(id, {
+        id,
+        firstName: n.peer.firstName || prev?.firstName || firstName(n.peer.name),
+        name: n.peer.name || prev?.name || n.peer.firstName,
+        photo: notePhoto(n) || prev?.photo,
+        threadId: n.id,
+      });
+    }
+    return Array.from(byId.values()).sort((a, b) => {
+      const ta = notes.find((n) => n.peer.id === a.id);
+      const tb = notes.find((n) => n.peer.id === b.id);
+      const ua = ta?.unread ? 0 : 1;
+      const ub = tb?.unread ? 0 : 1;
+      if (ua !== ub) return ua - ub;
+      return a.firstName.localeCompare(b.firstName);
+    });
+  }, [networkFirst, intros, notes]);
 
   const noteLine = (n: NoteThreadDto) => {
+    if (n.status === 'closed') return 'Chat closed';
+    if (n.status === 'expired') return 'Conversation ended';
     if (n.waitingOnThem) return 'Waiting for their reply';
     if (n.preview) return n.preview;
     if (n.openTo) return `Open to ${n.openTo}`;
@@ -194,36 +234,44 @@ function IntroductionsNative() {
 
       <ScrollView contentContainerStyle={{ paddingBottom: 120 }} showsVerticalScrollIndicator={false}>
         {tab === 'notes'
-          ? noteThreads.map((n) => (
-              <Pressable
-                key={n.id}
-                onPress={() => {
-                  hapticLight();
-                  router.push(`/note/${n.id}`);
-                }}
-                style={styles.card}
-              >
-                <View style={styles.row}>
-                  <Avatar
-                    initials={(n.peer.firstName[0] || '?').toUpperCase()}
-                    photo={notePhoto(n)}
-                    size={44}
-                  />
-                  <View style={styles.mid}>
-                    <Text style={styles.cardTitle} numberOfLines={1}>
-                      {n.peer.firstName || n.peer.name}
-                    </Text>
-                    <Text
-                      style={[styles.meta, n.waitingOnThem && { color: Colors.accent }]}
-                      numberOfLines={2}
-                    >
-                      {noteLine(n)}
-                    </Text>
+          ? messageable.map((p) => {
+              const thread = notes.find((n) => n.peer.id === p.id);
+              return (
+                <Pressable
+                  key={p.id}
+                  onPress={() => {
+                    hapticLight();
+                    if (thread?.id) router.push(`/note/${thread.id}`);
+                    else
+                      router.push({
+                        pathname: '/note/[id]',
+                        params: { id: 'new', peerId: p.id },
+                      });
+                  }}
+                  style={styles.card}
+                >
+                  <View style={styles.row}>
+                    <Avatar
+                      initials={(p.firstName[0] || '?').toUpperCase()}
+                      photo={hasRealPhoto(p.photo) ? p.photo : thread ? notePhoto(thread) : ''}
+                      size={44}
+                    />
+                    <View style={styles.mid}>
+                      <Text style={styles.cardTitle} numberOfLines={1}>
+                        {p.firstName || p.name}
+                      </Text>
+                      <Text
+                        style={[styles.meta, thread?.waitingOnThem && { color: Colors.accent }]}
+                        numberOfLines={2}
+                      >
+                        {thread ? noteLine(thread) : 'Message'}
+                      </Text>
+                    </View>
+                    {thread?.unread ? <View style={styles.noteUnread} /> : null}
                   </View>
-                  {n.unread ? <View style={styles.noteUnread} /> : null}
-                </View>
-              </Pressable>
-            ))
+                </Pressable>
+              );
+            })
           : list.map((item) => {
           const person = getPerson(item.toId) || getPerson(item.fromId || '');
           const canAct = tab === 'received' && isActionableReceivedIntro(item);
@@ -288,7 +336,7 @@ function IntroductionsNative() {
                   {['approved', 'connected'].includes(tone) &&
                   item.viewerRole !== 'bridge' ? (
                     <PrimaryButton
-                      title="Write"
+                      title="Message"
                       onPress={() => {
                         hapticLight();
                         const peerId =
@@ -317,10 +365,8 @@ function IntroductionsNative() {
           );
         })}
 
-        {tab === 'notes' && noteThreads.length === 0 ? (
-          <Text style={styles.empty}>
-            No notes yet. Open someone in Circle and tap Write.
-          </Text>
+        {tab === 'notes' && messageable.length === 0 ? (
+          <Text style={styles.empty}>People you can message show up here.</Text>
         ) : null}
         {tab !== 'notes' && list.length === 0 ? (
           <Text style={styles.empty}>

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Keyboard,
   Platform,
   Pressable,
@@ -21,7 +22,7 @@ import { api, type NoteThreadDto } from '@/lib/api';
 import { hasRealPhoto } from '@/lib/avatars';
 import { getApiToken } from '@/lib/circleAuth';
 import { hapticLight, hapticSuccess, hapticWarning } from '@/lib/feedback';
-import { formatOpenTo, OPEN_TO_CHIPS, parseOpenTo, promptForChip } from '@/lib/openTo';
+import { OPEN_TO_OPTIONS, openToLabel, parseOpenTo, promptForChip } from '@/lib/openTo';
 
 const MAX = 240;
 
@@ -34,7 +35,7 @@ export default function NoteScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<{ scrollToEnd: (opts?: { animated?: boolean }) => void } | null>(null);
-  const { showToast, refreshNotes, profile, updateProfile } = useApp();
+  const { showToast, refreshNotes } = useApp();
   const [thread, setThread] = useState<NoteThreadDto | null>(null);
   const [draft, setDraft] = useState('');
   const [gate, setGate] = useState('');
@@ -129,35 +130,78 @@ export default function NoteScreen() {
     }
   };
 
+  const closeChat = () => {
+    if (!thread || thread.status === 'closed' || busy) return;
+    const name = thread.peer?.firstName || 'them';
+    Alert.alert(
+      'Close chat?',
+      `You and ${name} won’t be able to send notes here until someone opens a new one.`,
+      [
+        { text: 'Keep open', style: 'cancel' },
+        {
+          text: 'Close chat',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setBusy(true);
+              try {
+                const token = await getApiToken();
+                if (!token) return;
+                const res = await api.closeNote(token, thread.id);
+                if (!res.ok) {
+                  hapticWarning();
+                  showToast(
+                    /404|not found|cannot post/i.test(res.error)
+                      ? 'Close isn’t live on the API yet — redeploy circle-api.'
+                      : res.error
+                  );
+                  return;
+                }
+                hapticSuccess();
+                setThread(res.thread);
+                void refreshNotes();
+                showToast('Chat closed');
+                router.back();
+              } finally {
+                setBusy(false);
+              }
+            })();
+          },
+        },
+      ]
+    );
+  };
+
   const livePeer = thread?.peer?.id ? getPerson(thread.peer.id) : undefined;
   const peer = thread?.peer;
   const peerPhoto =
     (hasRealPhoto(livePeer?.photo) ? livePeer?.photo : '') ||
     (hasRealPhoto(peer?.photo) ? peer?.photo : '');
-  const locked = !!thread && !thread.canSend;
+  const closed = thread?.status === 'closed';
+  const locked = !!thread && (!thread.canSend || closed);
   const title = peer?.firstName || 'Note';
   const theirChips = parseOpenTo(thread?.openTo);
-  const myChips = parseOpenTo(thread?.myOpenTo || profile.openTo);
 
   const emptyHint = useMemo(() => {
     if (!peer) return '';
-    return `${peer.firstName} is open to ${theirChips.join(', ').toLowerCase()}.`;
+    return `${peer.firstName} is open to ${theirChips.map(openToLabel).join(', ').toLowerCase()}.`;
   }, [peer, theirChips]);
-
-  const toggleMine = (chip: string) => {
-    const next = myChips.includes(chip as never)
-      ? myChips.filter((c) => c !== chip)
-      : [...myChips, chip];
-    const openTo = formatOpenTo(next);
-    updateProfile({ openTo });
-    hapticLight();
-  };
 
   return (
     <View style={styles.screen}>
       <Stack.Screen
         options={{
-          headerBackTitle: 'Back',
+          headerBackVisible: false,
+          headerLeft: () => (
+            <Pressable
+              onPress={() => router.back()}
+              hitSlop={10}
+              accessibilityLabel="Back"
+              style={styles.headerIconBtn}
+            >
+              <Ionicons name="chevron-back" size={22} color={Colors.text} />
+            </Pressable>
+          ),
           headerTitle: () => (
             <Pressable
               onPress={() => peer?.id && router.push(`/person/${peer.id}`)}
@@ -173,6 +217,20 @@ export default function NoteScreen() {
               </Text>
             </Pressable>
           ),
+          headerRight: () =>
+            thread && !closed ? (
+              <Pressable
+                onPress={closeChat}
+                hitSlop={10}
+                disabled={busy}
+                accessibilityLabel="Close chat"
+                style={styles.headerIconBtn}
+              >
+                <Ionicons name="close" size={22} color={Colors.text} />
+              </Pressable>
+            ) : (
+              <View style={styles.headerIconSpacer} />
+            ),
         }}
       />
 
@@ -183,33 +241,28 @@ export default function NoteScreen() {
       ) : (
         <>
           <View style={styles.meta}>
-            <Text style={styles.metaLabel}>{peer?.firstName || 'They'}’re open to</Text>
+            <Text style={styles.metaLabel}>
+              {peer?.firstName || 'This person'} is open to
+            </Text>
             <View style={styles.chips}>
-              {OPEN_TO_CHIPS.map((c) => (
+              {OPEN_TO_OPTIONS.map((o) => (
                 <Chip
-                  key={c}
-                  label={c}
-                  active={theirChips.includes(c)}
+                  key={o.id}
+                  label={o.label}
+                  active={theirChips.includes(o.id)}
                   onPress={() => {
-                    if (locked) return;
+                    if (locked || !theirChips.includes(o.id)) return;
                     hapticLight();
-                    setDraft(promptForChip(c));
+                    setDraft(promptForChip(o.id));
                     setGate('');
                   }}
                 />
               ))}
             </View>
-            <Text style={styles.metaLabel}>You’re open to</Text>
-            <View style={styles.chips}>
-              {OPEN_TO_CHIPS.map((c) => (
-                <Chip
-                  key={`me-${c}`}
-                  label={c}
-                  active={myChips.includes(c)}
-                  onPress={() => toggleMine(c)}
-                />
-              ))}
-            </View>
+            <Text style={styles.metaHint}>
+              No more than two in a row.{'\n'}
+              Off-topic never reaches them.
+            </Text>
           </View>
 
           <ScrollView
@@ -222,7 +275,7 @@ export default function NoteScreen() {
             onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: false })}
           >
             {(thread?.messages || []).length === 0 ? (
-              <Text style={styles.empty}>{emptyHint} Tap a topic, then write. Off-topic notes never arrive.</Text>
+              <Text style={styles.empty}>{emptyHint}</Text>
             ) : (
               (thread?.messages || []).map((m) => (
                 <View key={m.id} style={[styles.bubbleRow, m.fromMe && styles.bubbleRowMine]}>
@@ -248,7 +301,9 @@ export default function NoteScreen() {
             ]}
           >
             {gate ? <Text style={styles.gate}>{gate}</Text> : null}
-            {thread?.waitingOnThem ? (
+            {closed ? (
+              <Text style={styles.wait}>Chat closed. Open a new note to continue.</Text>
+            ) : thread?.waitingOnThem ? (
               <Text style={styles.wait}>Waiting for {peer?.firstName || 'them'} to reply</Text>
             ) : thread?.status === 'expired' ? (
               <Text style={styles.wait}>This conversation ended</Text>
@@ -292,6 +347,17 @@ const styles = StyleSheet.create({
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   head: { flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: 220 },
   headName: { color: Colors.text, fontSize: 17, fontFamily: Fonts.sansSemi },
+  headerIconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.bgElevated,
+    borderWidth: 1,
+    borderColor: Colors.borderStrong,
+  },
+  headerIconSpacer: { width: 36, height: 36 },
   meta: {
     paddingHorizontal: Spacing.lg,
     paddingTop: 10,
@@ -308,6 +374,7 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.sans,
   },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  metaHint: { color: Colors.textMuted, fontSize: 12, lineHeight: 16, fontFamily: Fonts.sans },
   bubbles: { paddingHorizontal: Spacing.lg, paddingTop: 16, paddingBottom: 20, gap: 10, flexGrow: 1 },
   empty: {
     color: Colors.textMuted,

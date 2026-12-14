@@ -1,54 +1,21 @@
 import React, { useMemo, useState } from 'react';
-import { Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { KeyboardScreen } from '@/components/KeyboardScreen';
-import { LinkedInManualFallback } from '@/components/LinkedInManualFallback';
 import { LocationPicker } from '@/components/LocationPicker';
-import { Avatar, PrimaryButton } from '@/components/ui';
+import { Avatar, Chip, PrimaryButton } from '@/components/ui';
+import { ContactPreference } from '@/components/ContactPreference';
 import { Logo } from '@/components/Logo';
-import { defaultAvatar, initialsFromName } from '@/constants/mockData';
+import { defaultAvatar, initialsFromName, type ContactChannel } from '@/constants/mockData';
 import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
-import { api, apiEnabled } from '@/lib/api';
-import { getApiToken } from '@/lib/circleAuth';
-import { handleFromLinkedInUrl, linkedInProfileUrl } from '@/lib/linkedinHandle';
+import { hasRealPhoto, toShareablePhoto } from '@/lib/avatars';
 import { formatPhoneMask } from '@/lib/phoneFormat';
-
-type LinkedInCard = {
-  id: string;
-  name: string;
-  profession: string;
-  company?: string;
-  location: string;
-  interests: string[];
-  languages: string[];
-  headline: string;
-  photoUrl?: string;
-  linkedinUrl?: string;
-  confidence?: number;
-  rationale?: string;
-};
-
-type Phase = 'linkedin' | 'details';
-
-function pickPhotoFile(onPicked: (dataUrl: string) => void) {
-  if (Platform.OS !== 'web' || typeof document === 'undefined') return;
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = 'image/*';
-  input.onchange = () => {
-    const file = input.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') onPicked(reader.result);
-    };
-    reader.readAsDataURL(file);
-  };
-  input.click();
-}
+import { pickProfilePhoto } from '@/lib/pickProfilePhoto';
+import { formatOpenTo, OPEN_TO_OPTIONS, parseOpenTo } from '@/lib/openTo';
+import { LIMITS, derivedInitials, nameNeedsInitials } from '@/lib/inputLimits';
 
 function splitList(raw: string) {
   return raw
@@ -71,10 +38,11 @@ export default function SetupProfileScreen() {
     useApp();
 
   const seeded = splitName(profile.name || '');
-  const [phase, setPhase] = useState<Phase>('linkedin');
   const [firstName, setFirstName] = useState(seeded.firstName);
   const [lastName, setLastName] = useState(seeded.lastName);
-  const [photo, setPhoto] = useState(profile.photo || defaultAvatar(profile.name || 'you'));
+  const [photo, setPhoto] = useState(
+    hasRealPhoto(profile.photo) ? profile.photo : defaultAvatar()
+  );
   const [phone, setPhone] = useState(account.phone || '');
   const [location, setLocation] = useState(profile.location || '');
   const [languages, setLanguages] = useState((profile.languages || []).join(', ') || 'English');
@@ -83,21 +51,16 @@ export default function SetupProfileScreen() {
     profile.profession && profile.profession !== 'Member' ? profile.profession : ''
   );
   const [company, setCompany] = useState(profile.company || '');
-  /** Optional hint for LinkedIn match (company or profession). */
-  const [workHint, setWorkHint] = useState(
-    profile.company ||
-      (profile.profession && profile.profession !== 'Member' ? profile.profession : '') ||
-      ''
-  );
-  const [linkedinHandle, setLinkedinHandle] = useState(profile.linkedinHandle || '');
-  const [candidates, setCandidates] = useState<LinkedInCard[]>([]);
-  const [pickedId, setPickedId] = useState<string | null>(null);
-  const [lookupDone, setLookupDone] = useState(false);
-  const [showManualLinkedIn, setShowManualLinkedIn] = useState(false);
-  const [showManualForm, setShowManualForm] = useState(false);
-  const [lookupBusy, setLookupBusy] = useState(false);
-  const [lookupNote, setLookupNote] = useState('');
+  const [pronouns, setPronouns] = useState(profile.pronouns || '');
   const [busy, setBusy] = useState(false);
+  const [openChips, setOpenChips] = useState<string[]>(() => parseOpenTo(profile.openTo));
+  const [contactChannel, setContactChannel] = useState<ContactChannel>(
+    account.contactChannel || 'mycircle'
+  );
+  const [contactHandle, setContactHandle] = useState(account.contactHandle || '');
+  const [orbitInitials, setOrbitInitials] = useState(
+    profile.orbitInitials || derivedInitials(seeded.firstName, seeded.lastName)
+  );
 
   const displayName = useMemo(
     () => [firstName, lastName].filter(Boolean).join(' ') || 'You',
@@ -105,121 +68,48 @@ export default function SetupProfileScreen() {
   );
 
   const namesReady = firstName.trim().length > 0 && lastName.trim().length > 0;
-  const hasMatch = Boolean(pickedId || linkedinHandle);
-
-  const applyCard = (card: LinkedInCard) => {
-    setPickedId(card.id);
-    setFirstName(card.name.split(/\s+/)[0] || firstName);
-    setLastName(card.name.split(/\s+/).slice(1).join(' ') || lastName);
-    setProfession(card.profession || card.headline || '');
-    setCompany(card.company || '');
-    setWorkHint([card.profession || card.headline, card.company].filter(Boolean).join(' · '));
-    setLocation(card.location);
-    setInterests((card.interests || []).join(', '));
-    setLanguages((card.languages || []).join(', ') || languages);
-    if (card.photoUrl) setPhoto(card.photoUrl);
-    if (card.linkedinUrl) setLinkedinHandle(handleFromLinkedInUrl(card.linkedinUrl));
-    setShowManualForm(false);
-    setShowManualLinkedIn(false);
-    showToast('Applied — confirm details next');
-    setPhase('details');
-  };
-
-  const applyManualLinkedIn = (handle: string, _url: string) => {
-    setLinkedinHandle(handle);
-    setPickedId(`manual:${handle}`);
-    setCandidates([]);
-    setShowManualLinkedIn(false);
-    showToast('LinkedIn saved — finish your details');
-    setPhase('details');
-  };
-
-  const continueManual = () => {
-    if (!namesReady) {
-      showToast('First and last name are required');
-      return;
-    }
-    if (workHint.trim() && !profession.trim() && !company.trim()) {
-      setProfession(workHint.trim());
-    }
-    setShowManualForm(true);
-    setPhase('details');
-  };
-
-  const runLinkedInLookup = async () => {
-    if (!namesReady) {
-      showToast('First and last name are required');
-      return;
-    }
-    if (!apiEnabled) {
-      showToast('API not configured');
-      return;
-    }
-    setLookupBusy(true);
-    setLookupNote('');
-    setCandidates([]);
-    setPickedId(null);
-    setLookupDone(false);
-    setShowManualForm(false);
-    try {
-      const hint = workHint.trim();
-      const token = (await getApiToken()) || undefined;
-      const res = await api.linkedInLookup(
-        {
-          firstName: firstName.trim(),
-          lastName: lastName.trim(),
-          profession: profession.trim() || hint,
-          company: company.trim() || hint,
-          location: location.trim(),
-        },
-        token
-      );
-      if (!res.ok) {
-        showToast(res.error || 'Lookup failed');
-        setLookupNote(res.error || 'Lookup failed');
-        setLookupDone(true);
-        setShowManualLinkedIn(true);
-        return;
-      }
-      setLookupNote(res.warning || '');
-      setCandidates(res.candidates || []);
-      setLookupDone(true);
-      if (!(res.candidates || []).length) {
-        setShowManualLinkedIn(true);
-        showToast('No match — enter LinkedIn or fill out manually');
-      } else {
-        setShowManualLinkedIn(false);
-      }
-    } finally {
-      setLookupBusy(false);
-    }
-  };
 
   const finish = async (opts?: { skip?: boolean }) => {
     if (busy) return;
     if (!opts?.skip && !namesReady) {
       showToast('First and last name are required');
-      setPhase('linkedin');
       return;
     }
     setBusy(true);
     try {
       if (!opts?.skip) {
-        const nextProfession = profession.trim() || (workHint.trim() && !company.trim() ? workHint.trim() : '');
-        const nextCompany = company.trim() || '';
-        updateAccount({ phone: phone.trim() });
-        updateProfile({
+        const nextAccount = {
+          ...account,
+          phone: phone.trim(),
+          contactChannel,
+          contactHandle: contactChannel === 'mycircle' ? '' : contactHandle.trim(),
+        };
+        updateAccount(nextAccount);
+        const shareable = (await toShareablePhoto(photo)) || photo;
+        const ok = await updateProfile({
           name: displayName,
-          photo,
+          photo: shareable,
           location: location.trim(),
-          profession: nextProfession,
-          company: nextCompany,
-          linkedinHandle: linkedinHandle.trim(),
+          profession: profession.trim(),
+          company: company.trim(),
+          pronouns: pronouns.trim(),
           interests: splitList(interests),
           languages: splitList(languages),
+          openTo: formatOpenTo(openChips),
+          orbitInitials: nameNeedsInitials(firstName)
+            ? (orbitInitials || derivedInitials(firstName, lastName)).slice(0, LIMITS.initials)
+            : '',
+          contactChannel,
+          contactHandle: nextAccount.contactHandle,
         });
+        if (!ok) {
+          showToast('Could not save profile — try again');
+          return;
+        }
+        await completeProfileSetup(nextAccount);
+      } else {
+        await completeProfileSetup();
       }
-      await completeProfileSetup();
       router.replace('/layers-intro');
     } finally {
       setBusy(false);
@@ -242,221 +132,168 @@ export default function SetupProfileScreen() {
       </View>
 
       <Text style={styles.title}>Make this you</Text>
-      <Text style={styles.subtitle}>
-        Start with LinkedIn — confirm a match, then finish the rest.
-      </Text>
+      <Text style={styles.subtitle}>Add the basics so people in your circle recognize you.</Text>
 
-      {/* 1) Find me on LinkedIn — primary entry (before names) */}
-      <View style={styles.heroBlock}>
-        <View style={styles.heroHeader}>
-          <Ionicons name="logo-linkedin" size={22} color={Colors.accent} />
-          <Text style={styles.heroTitle}>LinkedIn</Text>
-        </View>
-
-        <LinkedInManualFallback
-          key={`manual-top-${showManualLinkedIn}`}
-          initiallyOpen
-          onConfirm={applyManualLinkedIn}
+      <View style={styles.photoRow}>
+        <Avatar
+          initials={initialsFromName(displayName)}
+          photo={photo}
+          color={Colors.accent}
+          size={72}
+          glow
         />
-
-        {/* 2) Names demoted below LinkedIn */}
-        <View style={styles.row2}>
-          <View style={{ flex: 1 }}>
-            <Field
-              label="First name"
-              value={firstName}
-              onChangeText={setFirstName}
-              placeholder="Required"
-              required
-            />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Field
-              label="Last name"
-              value={lastName}
-              onChangeText={setLastName}
-              placeholder="Required"
-              required
-            />
-          </View>
-        </View>
-
-        {/* 3) Optional company / profession for matching */}
-        <Field
-          label="Company or profession"
-          value={workHint}
-          onChangeText={setWorkHint}
-          placeholder="Profession"
-        />
-
-        <PrimaryButton
-          title={lookupBusy ? 'Searching…' : 'Find me'}
-          onPress={() => void runLinkedInLookup()}
-          disabled={lookupBusy || !namesReady}
-          style={{ marginTop: 4 }}
-        />
-        {lookupNote ? <Text style={styles.hint}>{lookupNote}</Text> : null}
-
-        {candidates.map((card) => {
-          const selected = pickedId === card.id;
-          const work = [card.profession || card.headline, card.company]
-            .filter(Boolean)
-            .join(' · ');
-          return (
-            <View key={card.id} style={[styles.card, selected && styles.cardOn]}>
-              <View style={styles.cardTop}>
-                {card.photoUrl ? (
-                  <Image source={{ uri: card.photoUrl }} style={styles.cardPhoto} />
-                ) : (
-                  <View style={[styles.cardPhoto, styles.cardPhotoEmpty]}>
-                    <Text style={styles.cardPhotoTxt}>
-                      {(card.name[0] || '?').toUpperCase()}
-                    </Text>
-                  </View>
-                )}
-                <View style={styles.cardBody}>
-                  <Text style={styles.cardName} numberOfLines={1}>
-                    {card.name}
-                  </Text>
-                  {work ? (
-                    <Text style={styles.cardRole} numberOfLines={1}>
-                      {work}
-                    </Text>
-                  ) : null}
-                  {card.location ? (
-                    <Text style={styles.cardMeta} numberOfLines={1}>
-                      {card.location}
-                    </Text>
-                  ) : null}
-                  {card.rationale ? (
-                    <Text style={styles.cardWhy} numberOfLines={2}>
-                      {card.rationale}
-                    </Text>
-                  ) : null}
-                </View>
-              </View>
-              <Pressable
-                style={[styles.choiceBtn, styles.choiceYes]}
-                onPress={() => applyCard(card)}
-              >
-                <Text style={styles.choiceYesTxt}>This is me</Text>
-              </Pressable>
-            </View>
-          );
-        })}
-
-        {phase === 'linkedin' && !hasMatch ? (
-          <Pressable onPress={continueManual} style={styles.manualLink}>
-            <Text style={styles.manualLinkTxt}>
-              {lookupDone && candidates.length === 0
-                ? 'No match — fill out my profile manually'
-                : 'Skip LinkedIn — fill out manually'}
-            </Text>
-          </Pressable>
-        ) : null}
-
-        {linkedinHandle ? (
-          <Text style={styles.hint}>LinkedIn · {linkedInProfileUrl(linkedinHandle)}</Text>
-        ) : null}
+        <Pressable
+          style={styles.secondaryBtn}
+          onPress={async () => {
+            const uri = await pickProfilePhoto();
+            if (!uri) return;
+            setPhoto(uri);
+            showToast('Photo selected');
+          }}
+        >
+          <Ionicons name="camera-outline" size={16} color={Colors.accent} />
+          <Text style={styles.secondaryBtnTxt}>Photo</Text>
+        </Pressable>
       </View>
 
-      {/* Details phase — after match or manual path */}
-      {(phase === 'details' || hasMatch || showManualForm) && (
-        <View style={styles.detailsBlock}>
-          <Text style={styles.sectionTitle}>Your details</Text>
-          <Text style={styles.hint}>
-            Prefill stays editable. Add anything LinkedIn didn’t cover.
-          </Text>
-
-          <View style={styles.photoRow}>
-            <Avatar
-              initials={initialsFromName(displayName)}
-              photo={photo}
-              color={Colors.accent}
-              size={72}
-              glow
-            />
-            <Pressable
-              style={styles.secondaryBtn}
-              onPress={() => {
-                if (Platform.OS === 'web') {
-                  pickPhotoFile((uri) => {
-                    setPhoto(uri);
-                    showToast('Photo selected');
-                  });
-                } else {
-                  setPhoto(defaultAvatar(`${displayName}-${Date.now()}`));
-                  showToast('Avatar set');
-                }
-              }}
-            >
-              <Ionicons name="camera-outline" size={16} color={Colors.accent} />
-              <Text style={styles.secondaryBtnTxt}>Photo</Text>
-            </Pressable>
-          </View>
-
-          {showManualForm || !hasMatch ? (
-            <>
-              <Field
-                label="Profession"
-                value={profession}
-                onChangeText={setProfession}
-                placeholder="e.g. Product designer"
-              />
-              <Field
-                label="Company"
-                value={company}
-                onChangeText={setCompany}
-                placeholder="e.g. Stripe"
-              />
-            </>
-          ) : (
-            <>
-              {profession ? (
-                <Text style={styles.filledLine}>
-                  Profession · {profession}
-                </Text>
-              ) : null}
-              {company ? <Text style={styles.filledLine}>Company · {company}</Text> : null}
-              <Pressable
-                onPress={() => setShowManualForm(true)}
-                hitSlop={8}
-                style={{ marginBottom: 8 }}
-              >
-                <Text style={styles.manualLinkTxt}>Edit profession or company</Text>
-              </Pressable>
-            </>
-          )}
-
-          <LocationPicker value={location} onChange={setLocation} />
+      <View style={styles.row2}>
+        <View style={{ flex: 1 }}>
           <Field
-            label="Phone"
-            value={phone}
-            onChangeText={(t) => setPhone(formatPhoneMask(t))}
-            placeholder="(555) 000-0000"
-            keyboardType="phone-pad"
-          />
-          <Field
-            label="Languages"
-            value={languages}
-            onChangeText={setLanguages}
-            placeholder="Languages"
-          />
-          <Field
-            label="Interests"
-            value={interests}
-            onChangeText={setInterests}
-            placeholder="Interests"
-          />
-
-          <PrimaryButton
-            title={busy ? 'Saving…' : 'Continue'}
-            onPress={() => void finish()}
-            disabled={busy}
-            style={{ marginTop: 8 }}
+            label="First name"
+            value={firstName}
+            onChangeText={(t) => {
+              setFirstName(t);
+              if (!profile.orbitInitials) setOrbitInitials(derivedInitials(t, lastName));
+            }}
+            placeholder="Required"
+            required
+            maxLength={LIMITS.firstName}
+            autoComplete="given-name"
+            textContentType="givenName"
+            autoCapitalize="words"
           />
         </View>
-      )}
+        <View style={{ flex: 1 }}>
+          <Field
+            label="Last name"
+            value={lastName}
+            onChangeText={(t) => {
+              setLastName(t);
+              if (!profile.orbitInitials) setOrbitInitials(derivedInitials(firstName, t));
+            }}
+            placeholder="Required"
+            required
+            maxLength={LIMITS.lastName}
+            autoComplete="family-name"
+            textContentType="familyName"
+            autoCapitalize="words"
+          />
+        </View>
+      </View>
+      {nameNeedsInitials(firstName) ? (
+        <Field
+          label="Orbit initials"
+          value={orbitInitials}
+          onChangeText={(t) => setOrbitInitials(t.replace(/[^a-zA-Z]/g, '').toUpperCase())}
+          placeholder={derivedInitials(firstName, lastName) || 'SK'}
+          maxLength={LIMITS.initials}
+          autoCapitalize="characters"
+        />
+      ) : null}
+
+      <Field
+        label="Pronouns (optional)"
+        value={pronouns}
+        onChangeText={setPronouns}
+        placeholder="e.g. she/her"
+        maxLength={LIMITS.pronouns}
+        autoCapitalize="none"
+      />
+
+      <Field
+        label="Profession"
+        value={profession}
+        onChangeText={setProfession}
+        placeholder="e.g. Product designer"
+        maxLength={LIMITS.profession}
+        autoComplete="organization-title"
+        textContentType="jobTitle"
+        autoCapitalize="words"
+      />
+      <Field
+        label="Company"
+        value={company}
+        onChangeText={setCompany}
+        placeholder="e.g. Stripe"
+        maxLength={LIMITS.company}
+        autoComplete="organization"
+        textContentType="organizationName"
+        autoCapitalize="words"
+      />
+      <LocationPicker value={location} onChange={setLocation} />
+      <Field
+        label="Phone"
+        value={phone}
+        onChangeText={(t) => setPhone(formatPhoneMask(t))}
+        placeholder="(555) 000-0000"
+        keyboardType="phone-pad"
+        maxLength={LIMITS.phone}
+        autoComplete="tel"
+        textContentType="telephoneNumber"
+        autoCapitalize="none"
+      />
+      <Field
+        label="Languages"
+        value={languages}
+        onChangeText={setLanguages}
+        placeholder="Languages"
+        maxLength={LIMITS.languages}
+        autoCapitalize="words"
+      />
+      <Field
+        label="Interests"
+        value={interests}
+        onChangeText={setInterests}
+        placeholder="Interests"
+        maxLength={LIMITS.interests}
+        autoCapitalize="words"
+      />
+
+      <Text style={styles.label}>Open to</Text>
+      <View style={styles.chips}>
+        {OPEN_TO_OPTIONS.map((o) => {
+          const on = openChips.includes(o.id);
+          return (
+            <Chip
+              key={o.id}
+              label={o.label}
+              active={on}
+              onPress={() =>
+                setOpenChips((prev) =>
+                  prev.includes(o.id) ? prev.filter((x) => x !== o.id) : [...prev, o.id]
+                )
+              }
+            />
+          );
+        })}
+      </View>
+
+      <ContactPreference
+        channel={contactChannel}
+        handle={contactHandle}
+        onChannel={(ch) => {
+          setContactChannel(ch);
+          if (ch === 'mycircle') setContactHandle('');
+        }}
+        onHandle={setContactHandle}
+      />
+
+      <PrimaryButton
+        title={busy ? 'Saving…' : 'Continue'}
+        onPress={() => void finish()}
+        disabled={busy}
+        style={{ marginTop: 8 }}
+      />
     </KeyboardScreen>
   );
 }
@@ -468,6 +305,10 @@ function Field({
   placeholder,
   keyboardType,
   required,
+  maxLength,
+  autoComplete,
+  textContentType,
+  autoCapitalize,
 }: {
   label: string;
   value: string;
@@ -475,6 +316,10 @@ function Field({
   placeholder?: string;
   keyboardType?: 'default' | 'phone-pad';
   required?: boolean;
+  maxLength?: number;
+  autoComplete?: React.ComponentProps<typeof TextInput>['autoComplete'];
+  textContentType?: React.ComponentProps<typeof TextInput>['textContentType'];
+  autoCapitalize?: React.ComponentProps<typeof TextInput>['autoCapitalize'];
 }) {
   return (
     <View style={styles.field}>
@@ -484,12 +329,15 @@ function Field({
       </Text>
       <TextInput
         value={value}
-        onChangeText={onChangeText}
+        onChangeText={(t) => onChangeText(maxLength ? t.slice(0, maxLength) : t)}
         placeholder={placeholder}
         placeholderTextColor={Colors.textMuted}
         style={styles.input}
         keyboardType={keyboardType}
-        autoCapitalize="sentences"
+        autoCapitalize={autoCapitalize ?? 'sentences'}
+        maxLength={maxLength}
+        autoComplete={autoComplete}
+        textContentType={textContentType}
       />
     </View>
   );
@@ -519,45 +367,6 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     marginBottom: 16,
   },
-  heroBlock: {
-    borderRadius: Radii.xl,
-    borderWidth: 1,
-    borderColor: 'rgba(196,165,116,0.35)',
-    backgroundColor: Colors.bgCard,
-    padding: 14,
-    gap: 8,
-    marginBottom: 18,
-  },
-  heroHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  heroTitle: {
-    color: Colors.text,
-    fontSize: 17,
-    fontWeight: '700',
-    letterSpacing: -0.2,
-  },
-  heroBody: { color: Colors.textSecondary, fontSize: 13, lineHeight: 18, marginBottom: 4 },
-  detailsBlock: { gap: 4, marginBottom: 8 },
-  sectionTitle: {
-    color: Colors.text,
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  filledLine: {
-    color: Colors.textSecondary,
-    fontSize: 13,
-    marginBottom: 4,
-  },
-  block: { marginBottom: 14, gap: 8 },
-  label: {
-    color: Colors.textMuted,
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 1.2,
-    textTransform: 'uppercase',
-    marginBottom: 6,
-  },
-  hint: { color: Colors.textMuted, fontSize: 12, lineHeight: 17 },
   photoRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 14, marginTop: 8 },
   row2: { flexDirection: 'row', gap: 10 },
   secondaryBtn: {
@@ -572,58 +381,15 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.bgElevated,
   },
   secondaryBtnTxt: { color: Colors.accent, fontSize: 13, fontWeight: '600' },
-  matchCount: {
-    color: Colors.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
-    marginTop: 2,
-  },
-  card: {
-    borderRadius: Radii.xl,
-    borderWidth: 1,
-    borderColor: Colors.borderStrong,
-    backgroundColor: Colors.bgElevated,
-    padding: 12,
-    gap: 4,
-  },
-  cardOn: {
-    borderColor: 'rgba(196,165,116,0.55)',
-    backgroundColor: Colors.accentSoft,
-  },
-  cardTop: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
-  cardPhoto: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: Colors.bgElevated,
-  },
-  cardPhotoEmpty: { alignItems: 'center', justifyContent: 'center' },
-  cardPhotoTxt: { color: Colors.accent, fontWeight: '800', fontSize: 16 },
-  cardBody: { flex: 1, minWidth: 0, gap: 2 },
-  cardName: { color: Colors.text, fontSize: 15, fontWeight: '700' },
-  cardRole: { color: Colors.accent, fontSize: 13, fontWeight: '600' },
-  cardMeta: { color: Colors.textSecondary, fontSize: 12 },
-  cardWhy: { color: Colors.textMuted, fontSize: 11, marginTop: 2, lineHeight: 15 },
-  choiceBtn: {
-    marginTop: 10,
-    paddingVertical: 10,
-    borderRadius: Radii.lg,
-    alignItems: 'center',
-    borderWidth: 1,
-  },
-  choiceYes: {
-    backgroundColor: Colors.accentSoft,
-    borderColor: 'rgba(196,165,116,0.5)',
-  },
-  choiceYesTxt: { color: Colors.accent, fontWeight: '700', fontSize: 13 },
-  manualLink: { paddingVertical: 10, alignItems: 'center' },
-  manualLinkTxt: {
-    color: Colors.accent,
-    fontSize: 13,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
   field: { marginBottom: 12 },
+  label: {
+    color: Colors.textMuted,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.2,
+    textTransform: 'uppercase',
+    marginBottom: 6,
+  },
   input: {
     borderWidth: 1,
     borderColor: Colors.borderStrong,
@@ -634,4 +400,5 @@ const styles = StyleSheet.create({
     color: Colors.text,
     fontSize: 15,
   },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
 });

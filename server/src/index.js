@@ -21,6 +21,7 @@ import {
   healConnectionSymmetry,
   healEdgesForUser,
   linkUsers,
+  introRevealedPeerIds,
   networkForUser,
   rowToPerson,
   unlinkUsers,
@@ -46,6 +47,7 @@ import {
   registerLivePhrase,
 } from './connect.js';
 import {
+  closeThread,
   ensureNoteTables,
   getThread,
   listThreads,
@@ -714,6 +716,10 @@ app.get('/people/:id/circle', async (req, res) => {
     }
     await healEdgesForUser(user.id);
     await healEdgesForUser(personId);
+    const revealed = await introRevealedPeerIds(user.id);
+
+    const viaRow = await query(`SELECT name, first_name FROM users WHERE id = $1`, [personId]);
+    const viaName = viaRow.rows[0]?.name || viaRow.rows[0]?.first_name || '';
 
     const { rows } = await query(
       `SELECT u.id, u.username, u.name, u.first_name, u.last_name, u.channel, u.credential,
@@ -721,18 +727,30 @@ app.get('/people/:id/circle', async (req, res) => {
               COALESCE(p.profession, 'Member') AS profession,
               COALESCE(p.bio, '') AS bio,
               COALESCE(p.photo, '') AS photo,
-              COALESCE(p.interests, '[]'::jsonb) AS interests
-       FROM connections c
-       JOIN users u ON u.id = c.person_id
+              COALESCE(p.interests, '[]'::jsonb) AS interests,
+              COALESCE(p.privacy, '{}'::jsonb) AS privacy
+       FROM (
+         SELECT person_id AS oid FROM connections WHERE user_id = $1
+         UNION
+         SELECT user_id AS oid FROM connections WHERE person_id = $1
+       ) x
+       JOIN users u ON u.id = x.oid
        LEFT JOIN profiles p ON p.user_id = u.id
-       WHERE c.user_id = $1 AND u.id <> $2
+       WHERE u.id <> $1 AND u.id <> $2
        ORDER BY u.created_at ASC`,
       [personId, user.id]
     );
 
     res.json({
       ok: true,
-      people: rows.map((r) => rowToPerson(r, 2, undefined)),
+      people: rows
+        .map((r) =>
+          rowToPerson(r, 2, viaName, personId, {
+            keepFoF: true,
+            revealIdentity: revealed.has(r.id),
+          })
+        )
+        .filter(Boolean),
     });
   } catch (err) {
     console.error(err);
@@ -831,16 +849,16 @@ app.post('/intros', async (req, res) => {
         : bridgeId;
     if (notifyUserId) {
       const titles = {
-        ask_her_circle: 'Intro request',
+        ask_her_circle: 'Introduction',
         offer_help: 'Offer to help',
-        introduce_her: 'Intro offer',
-        ask_bridge: 'Intro request',
+        introduce_her: 'Introduction',
+        ask_bridge: 'Introduction',
       };
       const bodies = {
-        ask_her_circle: `${user.name} wants you to introduce them to ${toName}${reason ? ` — "${reason}"` : '.'}`,
-        offer_help: `${user.name} offered to help${reason ? `: ${reason}` : '.'}`,
-        introduce_her: `${user.name} wants to introduce you to ${toName}.`,
-        ask_bridge: `${user.name} asked you for an intro to ${toName}${reason ? ` — "${reason}"` : '.'}`,
+        ask_her_circle: `${givenName(user.name)} asked you to introduce them to ${givenName(toName)}${reason ? ` — “${reason}”` : '.'}`,
+        offer_help: `${givenName(user.name)} offered to help${reason ? `: ${reason}` : '.'}`,
+        introduce_her: `${givenName(user.name)} would like to introduce you to ${givenName(toName)}.`,
+        ask_bridge: `${givenName(user.name)} asked you to introduce them to ${givenName(toName)}${reason ? ` — “${reason}”` : '.'}`,
       };
       await query(
         `INSERT INTO notifications (id, user_id, title, body, time_label, person_id, unread, action, ask_id)
@@ -902,6 +920,10 @@ app.get('/me/intros', async (req, res) => {
   }
 });
 
+function givenName(full) {
+  return String(full || '').trim().split(/\s+/)[0] || 'Someone';
+}
+
 app.post('/intros/:id/respond', async (req, res) => {
   try {
     const user = await userFromAuth(req);
@@ -920,13 +942,13 @@ app.post('/intros/:id/respond', async (req, res) => {
       for (const nid of [...new Set(notifyIds)]) {
         await query(
           `INSERT INTO notifications (id, user_id, title, body, time_label, unread, ask_id)
-           VALUES ($1,$2,'Intro declined',$3,'Just now',TRUE,$4)`,
+           VALUES ($1,$2,'Introduction declined',$3,'Just now',TRUE,$4)`,
           [
             newId('n'),
             nid,
             isTarget
-              ? `${user.name} declined sharing contact for the intro.`
-              : `${user.name} declined the introduction request.`,
+              ? `${givenName(user.name)} declined the introduction.`
+              : `${givenName(user.name)} declined to make the introduction.`,
             intro.id,
           ]
         );
@@ -941,7 +963,7 @@ app.post('/intros/:id/respond', async (req, res) => {
           await query(
             `INSERT INTO notifications (id, user_id, title, body, time_label, unread, ask_id)
              VALUES ($1,$2,'Offer accepted',$3,'Just now',TRUE,$4)`,
-            [newId('n'), intro.from_id, `${user.name} accepted your offer to help.`, intro.id]
+            [newId('n'), intro.from_id, `${givenName(user.name)} accepted your offer.`, intro.id]
           );
         }
         return res.json({ ok: true, status: 'accepted' });
@@ -950,22 +972,22 @@ app.post('/intros/:id/respond', async (req, res) => {
       await query(`UPDATE intro_requests SET status = 'awaiting_target' WHERE id = $1`, [intro.id]);
       await query(
         `INSERT INTO notifications (id, user_id, title, body, time_label, unread, action, ask_id)
-         VALUES ($1,$2,'Intro waiting on you',$3,'Just now',TRUE,'intro',$4)`,
+         VALUES ($1,$2,'Introduction',$3,'Just now',TRUE,'intro',$4)`,
         [
           newId('n'),
           intro.to_id,
-          `${user.name} wants to introduce you to ${intro.from_name}. Accept to share your preferred contact — this does not add them to your Circle.`,
+          `${givenName(user.name)} would like to introduce you to ${givenName(intro.from_name)}.`,
           intro.id,
         ]
       );
       if (intro.from_id) {
         await query(
           `INSERT INTO notifications (id, user_id, title, body, time_label, unread, ask_id)
-           VALUES ($1,$2,'Bridge approved',$3,'Just now',TRUE,$4)`,
+           VALUES ($1,$2,'Introduction',$3,'Just now',TRUE,$4)`,
           [
             newId('n'),
             intro.from_id,
-            `${user.name} approved — waiting on ${intro.to_name} to share contact.`,
+            `${givenName(user.name)} agreed to introduce you to ${givenName(intro.to_name)}.`,
             intro.id,
           ]
         );
@@ -978,17 +1000,25 @@ app.post('/intros/:id/respond', async (req, res) => {
         `UPDATE intro_requests SET status = 'channel_open', channel_revealed = TRUE WHERE id = $1`,
         [intro.id]
       );
-      const notifyIds = [intro.from_id, intro.bridge_id].filter(Boolean);
-      for (const nid of [...new Set(notifyIds)]) {
+      const requesterId = intro.from_id || intro.user_id;
+      const asker = givenName(intro.from_name);
+      const who = givenName(intro.to_name);
+      if (requesterId && requesterId !== user.id) {
         await query(
-          `INSERT INTO notifications (id, user_id, title, body, time_label, unread, ask_id)
-           VALUES ($1,$2,'Contact shared',$3,'Just now',TRUE,$4)`,
-          [
-            newId('n'),
-            nid,
-            `${intro.to_name} shared their preferred contact. They’re still not in your 1st circle unless you Connect.`,
-            intro.id,
-          ]
+          `INSERT INTO notifications (id, user_id, title, body, time_label, person_id, unread, action, ask_id)
+           VALUES ($1,$2,'Introduction',$3,'Just now',$4,TRUE,'note',$5)`,
+          [newId('n'), requesterId, `${who} accepted your intro.`, intro.to_id, intro.id]
+        );
+      }
+      if (
+        intro.bridge_id &&
+        intro.bridge_id !== user.id &&
+        intro.bridge_id !== requesterId
+      ) {
+        await query(
+          `INSERT INTO notifications (id, user_id, title, body, time_label, unread, action, ask_id)
+           VALUES ($1,$2,'Introduction',$3,'Just now',TRUE,'intro',$4)`,
+          [newId('n'), intro.bridge_id, `You linked ${asker} to ${who}.`, intro.id]
         );
       }
       return res.json({ ok: true, status: 'channel_open', channelRevealed: true });
@@ -1192,6 +1222,32 @@ app.get('/me/notifications', async (req, res) => {
     [user.id]
   );
   res.json({ ok: true, notifications: rows });
+});
+
+app.delete('/me/notifications', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    await query(`DELETE FROM notifications WHERE user_id = $1`, [user.id]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not clear updates.' });
+  }
+});
+
+app.delete('/me/notifications/:id', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const id = String(req.params.id || '').trim();
+    if (!id) return res.status(400).json({ ok: false, error: 'Missing update.' });
+    await query(`DELETE FROM notifications WHERE user_id = $1 AND id = $2`, [user.id, id]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not clear update.' });
+  }
 });
 
 app.post('/me/notifications/read', async (req, res) => {
@@ -1580,6 +1636,19 @@ app.post('/notes/:id/messages', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ ok: false, error: 'Could not send.' });
+  }
+});
+
+app.post('/notes/:id/close', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const result = await closeThread(user.id, req.params.id);
+    if (!result.ok) return res.status(404).json({ ok: false, error: result.error });
+    res.json({ ok: true, thread: result.thread });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not close chat.' });
   }
 });
 

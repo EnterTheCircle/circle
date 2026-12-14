@@ -136,6 +136,8 @@ export default function IntroductionsWeb() {
   };
 
   const noteLine = (n: NoteThreadDto) => {
+    if (n.status === 'closed') return 'Chat closed';
+    if (n.status === 'expired') return 'Conversation ended';
     if (n.waitingOnThem) return 'Waiting for their reply';
     if (n.preview) return n.preview;
     if (n.openTo) return `Open to ${n.openTo}`;
@@ -259,7 +261,7 @@ export default function IntroductionsWeb() {
                 <View style={styles.actions}>
                   {['approved', 'connected'].includes(tone) && item.viewerRole !== 'bridge' ? (
                     <PrimaryButton
-                      title="Write"
+                      title="Note"
                       onPress={() => {
                         const peerId = item.viewerRole === 'target' ? item.fromId : item.toId;
                         if (!peerId) return;
@@ -283,7 +285,7 @@ export default function IntroductionsWeb() {
           );
         })}
         {tab === 'notes' && noteThreads.length === 0 ? (
-          <Text style={styles.empty}>No notes yet. Open someone in Circle and tap Write.</Text>
+          <Text style={styles.empty}>No notes yet. Open someone in Circle and tap Note.</Text>
         ) : null}
         {tab !== 'notes' && list.length === 0 ? (
           <Text style={styles.empty}>

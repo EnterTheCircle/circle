@@ -12,17 +12,21 @@ import {
   Text,
   View,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import Svg, { Circle, Path } from 'react-native-svg';
 import {
   ME,
   Person,
   activeCircle,
+  getPerson,
   isIdentityHidden,
-  portrait,
-  reachThroughCircle,
+  locationStateAbbr,
+  privacyPublicLine,
 } from '@/constants/mockData';
 import { Colors, Fonts } from '@/constants/theme';
+import { useApp } from '@/context/AppContext';
 import { avatarSource } from '@/lib/avatars';
+import { orbitFirstLabel } from '@/lib/inputLimits';
 import { layerIsKnown, ORBIT_LAYER_RING } from '@/lib/orbitVisual';
 
 type Props = {
@@ -31,6 +35,8 @@ type Props = {
   height?: number;
   focusId?: string;
   highlightId?: string | null;
+  /** New Circle bond — pulse the spoke to this person for a few seconds. */
+  celebrateId?: string | null;
   mePerson?: Person;
   onFocusPerson?: (p: Person) => void;
   onOpenProfile: (p: Person) => void;
@@ -65,90 +71,46 @@ type SimEdge = {
 
 type Cam = { x: number; y: number; scale: number };
 
-/** Seed roster — used only when the live circle is empty so Orbit still matches the approved look. */
-const SEED_DIRECT: {
-  id: string;
-  name: string;
-  role: string;
-  kind: 'men' | 'women';
-  n: number;
-  color: string;
-}[] = [
-  { id: 'fx-misha', name: 'Misha Volkov', role: 'Logo Designer', kind: 'women', n: 44, color: '#A78BFA' },
-  { id: 'fx-james', name: 'James Chen', role: 'Venture Capital', kind: 'men', n: 11, color: '#818CF8' },
-  { id: 'fx-alex', name: 'Alex Rivera', role: 'Web Designer', kind: 'men', n: 22, color: '#C4B5FD' },
-  { id: 'fx-nina', name: 'Nina Alvarez', role: 'Growth Ads', kind: 'women', n: 17, color: '#FB7185' },
-  { id: 'fx-priya', name: 'Priya Shah', role: 'Product Lead', kind: 'women', n: 32, color: '#34D399' },
-  { id: 'fx-omar', name: 'Omar Haddad', role: 'Chef', kind: 'men', n: 41, color: '#FBBF24' },
-  { id: 'fx-sam', name: 'Sam Ortiz', role: 'Engineer', kind: 'men', n: 15, color: '#67E8F9' },
-  { id: 'fx-lena', name: 'Lena Brooks', role: 'Attorney', kind: 'women', n: 28, color: '#F472B6' },
-];
 
-const SEED_KNOWN: {
-  id: string;
-  name: string;
-  role: string;
-  kind: 'men' | 'women';
-  n: number;
-  color: string;
-}[] = [
-  { id: 'fxk-jamie', name: 'Jamie Cole', role: 'Contacts', kind: 'women', n: 8, color: '#9CA3AF' },
-  { id: 'fxk-devon', name: 'Devon Blake', role: 'Search', kind: 'men', n: 29, color: '#9CA3AF' },
-  { id: 'fxk-riley', name: 'Riley Ng', role: 'Contacts', kind: 'women', n: 41, color: '#9CA3AF' },
-  { id: 'fxk-casey', name: 'Casey Wu', role: 'Search', kind: 'men', n: 3, color: '#9CA3AF' },
-  { id: 'fxk-morgan', name: 'Morgan Lee', role: 'Contacts', kind: 'women', n: 18, color: '#9CA3AF' },
-];
-
-/** Appear only when drilling into a Direct — that person's neighborhood. */
-const SEED_SECOND: {
-  id: string;
-  name: string;
-  role: string;
-  via: string;
-  kind: 'men' | 'women';
-  n: number;
-  color: string;
-}[] = [
-  { id: 'fx2-kai', name: 'Kai Mendel', role: 'Illustrator', via: 'fx-misha', kind: 'men', n: 52, color: '#A3E635' },
-  { id: 'fx2-rue', name: 'Rue Patel', role: 'Brand Strategist', via: 'fx-misha', kind: 'women', n: 21, color: '#C4A574' },
-  { id: 'fx2-jon', name: 'Jon Park', role: 'Angel', via: 'fx-james', kind: 'men', n: 33, color: '#94A3B8' },
-  { id: 'fx2-ava', name: 'Ava Kim', role: 'Operator', via: 'fx-james', kind: 'women', n: 12, color: '#818CF8' },
-  { id: 'fx2-teo', name: 'Teo Alvarez', role: 'Frontend', via: 'fx-alex', kind: 'men', n: 48, color: '#67E8F9' },
-  { id: 'fx2-mira', name: 'Mira Sol', role: 'Motion', via: 'fx-alex', kind: 'women', n: 39, color: '#F9A8D4' },
-  { id: 'fx2-ben', name: 'Ben Cruz', role: 'Media Buyer', via: 'fx-nina', kind: 'men', n: 19, color: '#FB7185' },
-  { id: 'fx2-zoe', name: 'Zoe Hart', role: 'Copywriter', via: 'fx-nina', kind: 'women', n: 26, color: '#FDBA74' },
-  { id: 'fx2-ian', name: 'Ian Cole', role: 'PM', via: 'fx-priya', kind: 'men', n: 7, color: '#34D399' },
-  { id: 'fx2-nova', name: 'Nova Reed', role: 'Researcher', via: 'fx-priya', kind: 'women', n: 55, color: '#5EEAD4' },
-  { id: 'fx2-luis', name: 'Luis Ortega', role: 'Sommelier', via: 'fx-omar', kind: 'men', n: 61, color: '#FBBF24' },
-  { id: 'fx2-cara', name: 'Cara Nguyen', role: 'Counsel', via: 'fx-lena', kind: 'women', n: 9, color: '#F472B6' },
-];
-
-function seedPerson(
-  row: { id: string; name: string; role: string; kind: 'men' | 'women'; n: number; color: string },
-  degree: 1 | 2,
-  opts?: { viaName?: string; layer?: 'circle' | 'known' }
-): Person {
-  const firstName = row.name.split(/\s+/)[0] || row.name;
-  const last = row.name.split(/\s+/)[1] || '';
-  return {
-    id: row.id,
-    name: row.name,
-    firstName,
-    profession: row.role,
-    location: 'New York, NY',
-    interests: [],
-    bio: '',
-    degree,
-    color: row.color,
-    initials: `${firstName[0] || ''}${last[0] || ''}`.toUpperCase(),
-    photo: portrait(row.kind, row.n),
-    via: opts?.viaName,
-    layer: opts?.layer || 'circle',
-  };
+function OrbitPhoto({ photo, dim }: { photo?: string; dim?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <Image
+      source={avatarSource(failed ? '' : photo)}
+      style={[styles.photo, dim && styles.photoDim]}
+      onError={() => setFailed(true)}
+    />
+  );
 }
 
-/** Live network only — never inject demo seeds into a shipping Orbit. */
-function liveRootPeople(): { directs: Person[]; known: Person[] } {
+function orbitCaption(person: Person, hidden: boolean) {
+  if (hidden) {
+    const line = privacyPublicLine(person);
+    return line === 'Private' ? '?' : line.replace(' · ', ' | ');
+  }
+  const name = orbitFirstLabel(
+    person.firstName || person.name.split(/\s+/)[0] || '',
+    person.initials
+  );
+  const st = person.showLocation === false ? null : locationStateAbbr(person.location);
+  return st ? `${name} | ${st}` : name;
+}
+
+/** Prefer React network state; fall back to module live cache. */
+function liveRootPeople(
+  networkFirst: Person[],
+  knownPeople: Person[]
+): { directs: Person[]; known: Person[] } {
+  const fromCtx = networkFirst.length > 0 || knownPeople.length > 0;
+  if (fromCtx) {
+    const circleIds = new Set(networkFirst.map((p) => p.id));
+    return {
+      directs: networkFirst.map((p) => ({ ...p, degree: 1 as const, layer: 'circle' as const })),
+      known: knownPeople
+        .filter((p) => !circleIds.has(p.id))
+        .map((p) => ({ ...p, degree: 1 as const, layer: 'known' as const })),
+    };
+  }
   const circle = activeCircle();
   return {
     directs: circle.filter((p) => !layerIsKnown(p)),
@@ -156,14 +118,76 @@ function liveRootPeople(): { directs: Person[]; known: Person[] } {
   };
 }
 
-function liveDrillNeighbors(egoId: string, egoFirstName: string): Person[] {
-  return reachThroughCircle()
-    .filter((p) => p.viaId === egoId || p.via === egoFirstName)
-    .map((p) => ({
+function viaMatches(p: Person, egoId: string, egoFirstName: string) {
+  const via = (p.via || '').trim();
+  const viaFirst = via.split(/\s+/)[0] || '';
+  if ((p.bridges || []).some((b) => b.id === egoId)) return true;
+  return (
+    p.viaId === egoId ||
+    via === egoFirstName ||
+    viaFirst === egoFirstName ||
+    via.toLowerCase().startsWith(egoFirstName.toLowerCase())
+  );
+}
+
+function liveDrillNeighbors(
+  egoId: string,
+  egoFirstName: string,
+  networkSecond: Person[],
+  extra: Person[]
+): Person[] {
+  const fromSecond = networkSecond.filter((p) => viaMatches(p, egoId, egoFirstName));
+  const byId = new Map<string, Person>();
+  for (const p of [...fromSecond, ...extra]) {
+    if (p.id === egoId || p.id === 'me') continue;
+    byId.set(p.id, {
       ...p,
-      degree: 1 as const,
+      // Keep person.degree (usually 2) so ghost / confidential still apply.
       layer: (p.layer === 'known' ? 'known' : 'circle') as 'circle' | 'known',
-    }));
+    });
+  }
+  return Array.from(byId.values());
+}
+
+function hash(id: string) {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
+  return Math.abs(h);
+}
+
+function quadPath(x1: number, y1: number, x2: number, y2: number, bend: number) {
+  const mx = (x1 + x2) / 2 + (y2 - y1) * bend;
+  const my = (y1 + y2) / 2 - (x2 - x1) * bend;
+  return `M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`;
+}
+
+/** Stop spokes at avatar edges so lines don’t run through faces / name labels. */
+function spokePath(
+  x1: number,
+  y1: number,
+  r1: number,
+  x2: number,
+  y2: number,
+  r2: number,
+  bend: number
+) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  const pad = 3;
+  return quadPath(
+    x1 + ux * (r1 + pad),
+    y1 + uy * (r1 + pad),
+    x2 - ux * (r2 + pad),
+    y2 - uy * (r2 + pad),
+    bend
+  );
+}
+
+function worldSizeFor(vw: number, vh: number) {
+  return Math.max(1400, Math.floor(Math.max(vw, vh) * 3.2));
 }
 
 function emptySeatPerson(i: number): Person {
@@ -183,38 +207,40 @@ function emptySeatPerson(i: number): Person {
   };
 }
 
-function hash(id: string) {
-  let h = 0;
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
-  return Math.abs(h);
-}
-
-function quadPath(x1: number, y1: number, x2: number, y2: number, bend: number) {
-  const mx = (x1 + x2) / 2 + (y2 - y1) * bend;
-  const my = (y1 + y2) / 2 - (x2 - x1) * bend;
-  return `M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`;
-}
-
-function worldSizeFor(vw: number, vh: number) {
-  return Math.max(1400, Math.floor(Math.max(vw, vh) * 3.2));
-}
-
-/** Settled rings: Circle Directs inner, Known outer — calm first frame, no FoF. */
+/** Inner ring: real Circle people + invite seats, evenly spaced. Known stays outer. */
 function placeSettledRoot(
   directs: { id: string }[],
   known: { id: string }[],
+  emptyCount: number,
   cx: number,
   cy: number
 ) {
   const directPos = new Map<string, { x: number; y: number }>();
+  const emptyPos: { i: number; x: number; y: number }[] = [];
   const R1 = 118;
-  directs.forEach((d, i) => {
-    const ang = (i / Math.max(directs.length, 1)) * Math.PI * 2 - Math.PI / 2;
-    directPos.set(d.id, { x: cx + Math.cos(ang) * R1, y: cy + Math.sin(ang) * R1 });
-  });
+  const total = Math.max(directs.length + emptyCount, 1);
+  const personAt = new Set<number>();
+  if (directs.length) {
+    for (let i = 0; i < directs.length; i++) {
+      let slot = Math.round((i * total) / directs.length) % total;
+      while (personAt.has(slot)) slot = (slot + 1) % total;
+      personAt.add(slot);
+    }
+  }
+  let pi = 0;
+  let ei = 0;
+  for (let i = 0; i < total; i++) {
+    const ang = (i / total) * Math.PI * 2 - Math.PI / 2;
+    const x = cx + Math.cos(ang) * R1;
+    const y = cy + Math.sin(ang) * R1;
+    if (personAt.has(i) && pi < directs.length) {
+      directPos.set(directs[pi++].id, { x, y });
+    } else {
+      emptyPos.push({ i: ei++, x, y });
+    }
+  }
   const knownPos = new Map<string, { x: number; y: number }>();
   const R_KNOWN = 195;
-  // Offset Known angles so they sit in the gaps between Directs.
   const knownBias = Math.PI / Math.max(directs.length * 2, 2);
   known.forEach((k, i) => {
     const ang =
@@ -224,7 +250,28 @@ function placeSettledRoot(
       y: cy + Math.sin(ang) * R_KNOWN,
     });
   });
-  return { directPos, knownPos };
+  return { directPos, knownPos, emptyPos };
+}
+
+function fitCam(nodes: SimNode[], vw: number, vh: number, world: number): Cam {
+  if (!nodes.length) return { x: world / 2, y: world / 2, scale: 1 };
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const n of nodes) {
+    const r = (n.r || 28) + (n.empty ? 4 : 16);
+    minX = Math.min(minX, n.x - r);
+    maxX = Math.max(maxX, n.x + r);
+    minY = Math.min(minY, n.y - r);
+    maxY = Math.max(maxY, n.y + r + 14);
+  }
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const w = Math.max(120, maxX - minX);
+  const h = Math.max(120, maxY - minY);
+  const scale = Math.min(1.08, (vw - 28) / w, (vh - 40) / h);
+  return { x: cx, y: cy, scale: Math.max(0.78, scale) };
 }
 
 function buildStars(world: number, count = 110) {
@@ -246,15 +293,26 @@ function buildGraph(
   egoId: string | null,
   world: number,
   _includeReach: boolean,
-  mePerson?: Person
+  mePerson: Person | undefined,
+  networkFirst: Person[],
+  knownPeople: Person[],
+  networkSecond: Person[],
+  drillExtra: Person[]
 ): { nodes: SimNode[]; edges: SimEdge[]; egoName: string } {
   const you = mePerson || ME;
   const cx = world / 2;
   const cy = world / 2;
   const nodes: SimNode[] = [];
   const edges: SimEdge[] = [];
+  const edgeKey = new Set<string>();
+  const pushEdge = (e: SimEdge) => {
+    const key = e.a < e.b ? `${e.a}|${e.b}` : `${e.b}|${e.a}`;
+    if (edgeKey.has(key)) return;
+    edgeKey.add(key);
+    edges.push(e);
+  };
   const byId = new Map<string, SimNode>();
-  const { directs: rootDirects, known: rootKnown } = liveRootPeople();
+  const { directs: rootDirects, known: rootKnown } = liveRootPeople(networkFirst, knownPeople);
 
   const addNode = (
     person: Person,
@@ -288,40 +346,43 @@ function buildGraph(
     const fromRoot =
       rootDirects.find((p) => p.id === egoId) ||
       rootKnown.find((p) => p.id === egoId) ||
-      SEED_DIRECT.find((d) => d.id === egoId);
-    const egoPerson: Person =
-      fromRoot && 'firstName' in fromRoot && 'profession' in fromRoot
-        ? (fromRoot as Person)
-        : fromRoot
-          ? seedPerson(fromRoot as (typeof SEED_DIRECT)[number], 1)
-          : ({
-              id: egoId,
-              name: 'Friend',
-              firstName: 'Friend',
-              profession: '',
-              location: '',
-              interests: [],
-              bio: '',
-              degree: 1,
-              color: Colors.accent,
-              initials: '?',
-              photo: '',
-              layer: 'circle',
-            } as Person);
+      getPerson(egoId);
+    const egoPerson: Person = fromRoot || {
+      id: egoId,
+      name: 'Friend',
+      firstName: 'Friend',
+      profession: '',
+      location: '',
+      interests: [],
+      bio: '',
+      degree: 1,
+      color: Colors.accent,
+      initials: '?',
+      photo: '',
+      layer: 'circle',
+    };
     const core = addNode({ ...egoPerson, id: egoId }, 0, { x: cx, y: cy });
 
-    addNode(
-      { ...you, id: 'me', degree: 1, layer: 'circle' },
-      1,
-      { x: cx - 110, y: cy + 20 }
+    const theirs = liveDrillNeighbors(
+      egoId,
+      egoPerson.firstName || 'Friend',
+      networkSecond,
+      drillExtra
     );
-    edges.push({ a: core.id, b: 'me', strength: 1, kind: 1 });
-
-    // Neighbors look like this Direct's ring (sim degree 1) but stay person.degree 2
-    // so Orbit "Ask for intro" requests an intro instead of re-drilling.
-    const theirs = liveDrillNeighbors(egoId, egoPerson.firstName || 'Friend');
-    theirs.forEach((p, i) => {
-      const ang = (i / Math.max(theirs.length, 1)) * Math.PI * 2 - Math.PI / 2;
+    const ring: { kind: 'me' | 'person'; person?: Person }[] = [{ kind: 'me' }];
+    theirs.forEach((p) => ring.push({ kind: 'person', person: p }));
+    const emptyCount = Math.max(0, 8 - ring.length);
+    const total = ring.length + emptyCount;
+    ring.forEach((slot, i) => {
+      const ang = (i / Math.max(total, 1)) * Math.PI * 2 - Math.PI / 2;
+      const x = cx + Math.cos(ang) * 120;
+      const y = cy + Math.sin(ang) * 120;
+      if (slot.kind === 'me') {
+        addNode({ ...you, id: 'me', degree: 1, layer: 'circle' }, 1, { x, y });
+        pushEdge({ a: core.id, b: 'me', strength: 1, kind: 1 });
+        return;
+      }
+      const p = slot.person!;
       addNode(
         {
           ...p,
@@ -331,20 +392,32 @@ function buildGraph(
           layer: p.layer === 'known' ? 'known' : 'circle',
         },
         1,
-        {
-          viaName: egoPerson.firstName,
-          x: cx + Math.cos(ang) * 120,
-          y: cy + Math.sin(ang) * 120,
-        }
+        { viaName: egoPerson.firstName, x, y }
       );
-      edges.push({ a: core.id, b: p.id, strength: 1, kind: 1 });
+      pushEdge({ a: core.id, b: p.id, strength: 1, kind: 1 });
     });
+    for (let i = 0; i < emptyCount; i++) {
+      const idx = ring.length + i;
+      const ang = (idx / Math.max(total, 1)) * Math.PI * 2 - Math.PI / 2;
+      const seat = emptySeatPerson(i);
+      const n = addNode(seat, 1, {
+        x: cx + Math.cos(ang) * 120,
+        y: cy + Math.sin(ang) * 120,
+      });
+      n.empty = true;
+      n.r = 28;
+      n.z = 0.2;
+      n.vx = 0;
+      n.vy = 0;
+      pushEdge({ a: core.id, b: seat.id, strength: 0.2, kind: 3 });
+    }
 
     return { nodes, edges, egoName: egoPerson.firstName };
   }
 
-  // —— Root: Circle Directs (green) + Known (gray) + empty invite seats ——
-  const settled = placeSettledRoot(rootDirects, rootKnown, cx, cy);
+  // —— Root: live Circle + Known, plus invite seats so the ring isn’t a thin line ——
+  const emptyCount = Math.max(1, 8 - rootDirects.length);
+  const settled = placeSettledRoot(rootDirects, rootKnown, emptyCount, cx, cy);
   const core = addNode({ ...you, id: 'me' }, 0, { x: cx, y: cy });
   rootDirects.forEach((p) => {
     const pos = settled.directPos.get(p.id);
@@ -353,7 +426,7 @@ function buildGraph(
       1,
       pos ? { x: pos.x, y: pos.y } : undefined
     );
-    edges.push({ a: core.id, b: p.id, strength: 1, kind: 1 });
+    pushEdge({ a: core.id, b: p.id, strength: 1, kind: 1 });
   });
   rootKnown.forEach((p) => {
     const pos = settled.knownPos.get(p.id);
@@ -364,29 +437,18 @@ function buildGraph(
     );
     n.r = 26;
     n.z = 0.45;
-    edges.push({ a: core.id, b: p.id, strength: 0.55, kind: 2 });
+    pushEdge({ a: core.id, b: p.id, strength: 0.55, kind: 2 });
   });
-
-  // Empty dotted seats with faint spokes — tap opens Add (Known / Circle).
-  const filled = rootDirects.length + rootKnown.length;
-  const emptyCount = Math.max(3, Math.min(6, 8 - filled));
-  const R_EMPTY = 155;
-  const emptyBias = Math.PI / 5;
-  for (let i = 0; i < emptyCount; i++) {
-    const ang =
-      (i / Math.max(emptyCount, 1)) * Math.PI * 2 - Math.PI / 2 + emptyBias;
-    const seat = emptySeatPerson(i);
-    const n = addNode(seat, 1, {
-      x: cx + Math.cos(ang) * R_EMPTY,
-      y: cy + Math.sin(ang) * R_EMPTY,
-    });
+  settled.emptyPos.forEach((pos) => {
+    const seat = emptySeatPerson(pos.i);
+    const n = addNode(seat, 1, { x: pos.x, y: pos.y });
     n.empty = true;
     n.r = 28;
     n.z = 0.2;
     n.vx = 0;
     n.vy = 0;
-    edges.push({ a: core.id, b: seat.id, strength: 0.2, kind: 3 });
-  }
+    pushEdge({ a: core.id, b: seat.id, strength: 0.2, kind: 3 });
+  });
 
   return { nodes, edges, egoName: you.firstName || 'You' };
 }
@@ -397,12 +459,16 @@ export function ForceNetworkGraph({
   height,
   focusId,
   highlightId,
+  celebrateId,
   mePerson,
   onFocusPerson,
   onOpenProfile,
   onInvite,
   includeReach = true,
 }: Props) {
+  // Subscribe so orbit rebuilds when /me/network lands (Discover already did).
+  const { networkFirst, networkSecond, knownPeople, fetchPersonCircle } = useApp();
+  const [drillExtra, setDrillExtra] = useState<Person[]>([]);
   const vw = Math.max(280, Math.floor(width ?? size));
   const vh = Math.max(280, Math.floor(height ?? size));
   const world = worldSizeFor(vw, vh);
@@ -437,14 +503,47 @@ export function ForceNetworkGraph({
   /** Once a pinch starts, ignore pan until release — prevents dx/dy drift. */
   const pinchActiveRef = useRef(false);
 
-  const graphKey = `galaxy-drill|${drillId || 'root'}|${includeReach}|${world}|${vw}x${vh}|${mePerson?.name || ''}`;
+  useEffect(() => {
+    if (!drillId) {
+      setDrillExtra([]);
+      return;
+    }
+    let cancelled = false;
+    void fetchPersonCircle(drillId).then((people) => {
+      if (!cancelled) setDrillExtra(people || []);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [drillId, fetchPersonCircle]);
+
+  const networkSig = useMemo(() => {
+    const ids = [
+      ...networkFirst.map((p) => p.id),
+      ...networkSecond.map((p) => p.id),
+      ...knownPeople.map((p) => `k:${p.id}`),
+      ...drillExtra.map((p) => `d:${p.id}`),
+    ].sort();
+    return ids.join(',');
+  }, [networkFirst, networkSecond, knownPeople, drillExtra]);
+
+  const graphKey = `galaxy-drill|${drillId || 'root'}|${includeReach}|${world}|${vw}x${vh}|${mePerson?.name || ''}|${networkSig}`;
   const stars = useMemo(() => buildStars(world), [world]);
   /** After load/drill, keep forces asleep until user pans or taps. */
   const asleepRef = useRef(true);
   camRef.current = cam;
 
   const reloadGraph = (ego: string | null, preservePositions?: Map<string, { x: number; y: number }>) => {
-    const built = buildGraph(ego, world, includeReach, mePerson);
+    const built = buildGraph(
+      ego,
+      world,
+      includeReach,
+      mePerson,
+      networkFirst,
+      knownPeople,
+      networkSecond,
+      drillExtra
+    );
     if (preservePositions) {
       built.nodes.forEach((n) => {
         const prev = preservePositions.get(n.id);
@@ -461,11 +560,12 @@ export function ForceNetworkGraph({
     });
     simRef.current = { nodes: built.nodes, edges: built.edges };
     asleepRef.current = true;
+    return built;
   };
 
   useEffect(() => {
-    reloadGraph(drillId);
-    setCam({ x: world / 2, y: world / 2, scale: 1 });
+    const built = reloadGraph(drillId);
+    setCam(fitCam(built.nodes, vw, vh, world));
     selectedIdRef.current = null;
     activeIdsRef.current = null;
     interactUntilRef.current = 0;
@@ -832,6 +932,12 @@ export function ForceNetworkGraph({
   const onNodePress = (n: SimNode) => {
     wake();
     // Back: center ego or "You" while drilled → full galaxy.
+    // Second tap on the Direct you drilled into → their profile. Chevron exits.
+    if (drillId && (n.id === drillId || (n.degree === 0 && n.id !== 'me'))) {
+      selectedIdRef.current = n.id;
+      onOpenProfile(n.person);
+      return;
+    }
     if (drillId && (n.degree === 0 || n.id === 'me')) {
       exitDrill();
       return;
@@ -855,6 +961,10 @@ export function ForceNetworkGraph({
 
   const sorted = [...nodes].sort((a, b) => a.z - b.z);
   const t = tick * 0.032;
+  const egoNode =
+    nodes.find((n) => n.degree === 0) ||
+    (drillId ? byId[drillId] : byId.me) ||
+    null;
 
   return (
     <View style={[styles.viewport, { width: vw, height: vh }]} {...pan.panHandlers}>
@@ -883,11 +993,13 @@ export function ForceNetworkGraph({
             const b = byId[e.b];
             if (!a || !b) return null;
             // Hide edges to frozen nodes during transition so the web doesn't thrash visually.
+            const ra = Math.max(8, (a.r || 24) * 0.45);
+            const rb = Math.max(8, (b.r || 24) * 0.45);
             if (frozen && (!frozen.has(a.id) || !frozen.has(b.id))) {
               return (
                 <Path
                   key={`fe-${i}`}
-                  d={quadPath(a.x, a.y, b.x, b.y, 0.08)}
+                  d={spokePath(a.x, a.y, ra, b.x, b.y, rb, 0.08)}
                   stroke="rgba(156,163,175,0.25)"
                   strokeWidth={0.7}
                   strokeDasharray="3 7"
@@ -897,15 +1009,20 @@ export function ForceNetworkGraph({
               );
             }
             const hot = !!highlightId && (a.id === highlightId || b.id === highlightId);
+            const celebrating =
+              !!celebrateId &&
+              ((a.id === celebrateId && (b.id === 'me' || b.degree === 0)) ||
+                (b.id === celebrateId && (a.id === 'me' || a.degree === 0)));
+            const blip = celebrating ? 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(t * 7.5)) : 1;
             const isDirect = e.kind === 1;
             const isEmptySpoke = e.kind === 3;
-            const bend = (isDirect ? 0.05 : 0.1) + Math.sin(t * 0.35 + i) * 0.015;
+            const bend = isDirect ? 0.02 : 0.1 + Math.sin(t * 0.35 + i) * 0.015;
             return (
               <Path
                 key={`fe-${i}`}
-                d={quadPath(a.x, a.y, b.x, b.y, isEmptySpoke ? 0.04 : bend)}
+                d={spokePath(a.x, a.y, ra, b.x, b.y, rb, isEmptySpoke ? 0.04 : bend)}
                 stroke={
-                  hot
+                  celebrating || hot
                     ? Colors.accent
                     : isEmptySpoke
                       ? 'rgba(196,165,116,0.35)'
@@ -913,10 +1030,25 @@ export function ForceNetworkGraph({
                         ? ORBIT_LAYER_RING.circle
                         : 'rgba(156,163,175,0.85)'
                 }
-                strokeWidth={hot ? 2.4 : isEmptySpoke ? 1 : isDirect ? 1.7 : 0.95}
-                strokeDasharray={isDirect ? undefined : isEmptySpoke ? '2 8' : '4 6'}
+                strokeWidth={
+                  celebrating ? 2.8 + blip * 0.9 : hot ? 2.4 : isEmptySpoke ? 1 : isDirect ? 1.7 : 0.95
+                }
+                // Circle = solid. Dash is only Known (gray) or empty seats.
+                {...(!isDirect
+                  ? { strokeDasharray: isEmptySpoke ? '2 8' : '4 6' }
+                  : { strokeDasharray: '0' })}
                 fill="none"
-                opacity={hot ? 0.95 : isEmptySpoke ? 0.28 : isDirect ? 0.5 : 0.2}
+                opacity={
+                  celebrating
+                    ? blip
+                    : hot
+                      ? 0.95
+                      : isEmptySpoke
+                        ? 0.28
+                        : isDirect
+                          ? 0.72
+                          : 0.2
+                }
                 strokeLinecap="round"
               />
             );
@@ -969,7 +1101,9 @@ export function ForceNetworkGraph({
           const isSecond = n.degree === 2;
           const draw = n.r * (isKnown || isSecond ? 0.92 : 0.88 + n.z * 0.22);
           const hit = Math.max(draw, isKnown || isSecond ? 40 : 48);
-          const hot = highlightId === n.id || selectedIdRef.current === n.id;
+          const celebrating = !!celebrateId && n.id === celebrateId;
+          const hot =
+            celebrating || highlightId === n.id || selectedIdRef.current === n.id;
           const hidden = isIdentityHidden(n.person);
           const isFrozen = !!(frozen && !frozen.has(n.id));
           const ring = hot
@@ -981,6 +1115,9 @@ export function ForceNetworkGraph({
                 : isCircleDirect
                   ? ORBIT_LAYER_RING.circle
                   : 'rgba(156,163,175,0.7)';
+          const celebrateScale = celebrating
+            ? 1 + 0.08 * (0.5 + 0.5 * Math.sin(t * 7.5))
+            : 1;
 
           return (
             <Pressable
@@ -989,27 +1126,36 @@ export function ForceNetworkGraph({
               hitSlop={10}
               disabled={isFrozen}
               accessibilityRole="button"
-              accessibilityLabel={n.person.firstName || n.person.name || 'Person'}
+              accessibilityLabel={
+                hidden
+                  ? privacyPublicLine(n.person) || 'Confidential'
+                  : n.person.firstName || n.person.name || 'Person'
+              }
               style={{
                 position: 'absolute',
                 left: n.x - hit / 2,
                 top: n.y - hit / 2,
                 width: hit,
                 height: hit,
+                overflow: 'visible',
                 zIndex:
                   Math.round(15 + n.z * 70) +
-                  (n.degree === 0 ? 50 : isCircleDirect ? 20 : isKnown ? 8 : 0),
+                  (n.degree === 0 ? 50 : isCircleDirect ? 20 : isKnown ? 8 : 0) +
+                  (celebrating ? 40 : 0),
                 alignItems: 'center',
                 justifyContent: 'center',
                 opacity: isFrozen
                   ? 0.18
                   : n.degree === 0
                     ? 1
-                    : isCircleDirect
-                      ? 0.95
-                      : isKnown
-                        ? 0.62
-                        : 0.42,
+                    : celebrating
+                      ? 1
+                      : isCircleDirect
+                        ? 0.95
+                        : isKnown
+                          ? 0.62
+                          : 0.42,
+                transform: celebrating ? [{ scale: celebrateScale }] : undefined,
               }}
             >
               <View
@@ -1021,7 +1167,13 @@ export function ForceNetworkGraph({
                     height: draw,
                     borderRadius: draw / 2,
                     borderColor: ring,
-                    borderWidth: n.degree === 0 ? 2.5 : isCircleDirect ? 2 : 1.1,
+                    borderWidth: celebrating
+                      ? 2.6
+                      : n.degree === 0
+                        ? 2.5
+                        : isCircleDirect
+                          ? 2
+                          : 1.1,
                     borderStyle: isKnown ? 'dashed' : 'solid',
                     backgroundColor: hidden ? '#1E1E2A' : Colors.bgElevated,
                     shadowColor:
@@ -1038,25 +1190,48 @@ export function ForceNetworkGraph({
                 {hidden ? (
                   <Text style={styles.q}>?</Text>
                 ) : (
-                  <Image
-                    source={avatarSource(n.person.photo)}
-                    style={[styles.photo, (isKnown || isSecond) && styles.photoDim]}
-                  />
+                  <OrbitPhoto photo={n.person.photo} dim={isKnown || isSecond} />
                 )}
               </View>
-              {n.degree === 0 || isCircleDirect || (isKnown && !isFrozen) || hot ? (
-                <Text
-                  style={isKnown ? styles.labelDim : styles.label}
-                  numberOfLines={1}
-                  pointerEvents="none"
-                >
-                  {n.person.firstName}
-                </Text>
-              ) : isSecond && (hot || n.z > 0.4) && !isFrozen ? (
-                <Text style={styles.labelDim} numberOfLines={1} pointerEvents="none">
-                  {n.viaName ? `via ${n.viaName}` : n.person.firstName}
-                </Text>
-              ) : null}
+              {(() => {
+                const showMain =
+                  n.degree === 0 || isCircleDirect || (isKnown && !isFrozen) || hot;
+                const showSecond = !showMain && isSecond && (hot || n.z > 0.4) && !isFrozen;
+                if (!showMain && !showSecond) return null;
+                // Push name outward from ego so spokes don’t run through the label
+                // (vertical Surya↔Arjun case was the worst).
+                let lx = 0;
+                let ly = draw / 2 + 10;
+                if (egoNode && n.id !== egoNode.id) {
+                  const dx = n.x - egoNode.x;
+                  const dy = n.y - egoNode.y;
+                  const len = Math.hypot(dx, dy) || 1;
+                  const dist = draw / 2 + 14;
+                  lx = (dx / len) * dist;
+                  ly = (dy / len) * dist;
+                }
+                const caption = showSecond
+                  ? n.viaName
+                    ? `via ${n.viaName}`
+                    : orbitCaption(n.person, hidden)
+                  : orbitCaption(n.person, hidden);
+                return (
+                  <Text
+                    style={[
+                      isKnown || showSecond ? styles.labelDim : styles.label,
+                      styles.labelOut,
+                      {
+                        left: hit / 2 + lx - 54,
+                        top: hit / 2 + ly - 7,
+                      },
+                    ]}
+                    numberOfLines={1}
+                    pointerEvents="none"
+                  >
+                    {caption}
+                  </Text>
+                );
+              })()}
             </Pressable>
           );
         })}
@@ -1064,7 +1239,7 @@ export function ForceNetworkGraph({
 
       {drillId ? (
         <Pressable style={styles.backChip} onPress={exitDrill} hitSlop={8} accessibilityLabel="Back">
-          <Text style={styles.backTxt}>←</Text>
+          <Ionicons name="chevron-back" size={22} color={Colors.text} />
         </Pressable>
       ) : null}
     </View>
@@ -1100,22 +1275,27 @@ const styles = StyleSheet.create({
   photoDim: { opacity: 0.72 },
   q: { color: '#F8FAFC', fontWeight: '700', fontSize: 16 },
   label: {
-    marginTop: 4,
     color: 'rgba(245,236,220,0.95)',
     fontFamily: Fonts.sansSemi,
-    fontSize: 11,
-    width: 88,
+    fontSize: 10,
+    width: 108,
+    textAlign: 'center',
+    textShadowColor: 'rgba(2,6,23,0.95)',
+    textShadowRadius: 6,
+    textShadowOffset: { width: 0, height: 1 },
+  },
+  labelDim: {
+    color: 'rgba(168,162,158,0.8)',
+    fontFamily: Fonts.sansMedium,
+    fontSize: 9,
+    width: 108,
     textAlign: 'center',
     textShadowColor: 'rgba(2,6,23,0.9)',
     textShadowRadius: 5,
   },
-  labelDim: {
-    marginTop: 3,
-    color: 'rgba(168,162,158,0.75)',
-    fontFamily: Fonts.sansMedium,
-    fontSize: 9,
-    width: 84,
-    textAlign: 'center',
+  labelOut: {
+    position: 'absolute',
+    marginTop: 0,
   },
   backChip: {
     position: 'absolute',
@@ -1130,11 +1310,5 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(28,25,22,0.72)',
     borderWidth: 1,
     borderColor: 'rgba(196,165,116,0.35)',
-  },
-  backTxt: {
-    color: Colors.accent,
-    fontFamily: Fonts.sansSemi,
-    fontSize: 18,
-    marginTop: -1,
   },
 });

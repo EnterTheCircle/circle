@@ -24,7 +24,10 @@ import {
   getPerson,
   initialsFromName,
   isActionableReceivedIntro,
+  isBridgeContactNotice,
   isMockPersonId,
+  noteOpenForNotification,
+  polishNotification,
   personBridges,
   setCircleMode,
   setKnownNetwork,
@@ -39,6 +42,7 @@ import { claimLiveWord, getIdentityId, normalizeWord } from '@/lib/identityCode'
 import { hapticSuccess, hapticWarning } from '@/lib/feedback';
 import { loadFiveContactPreviews } from '@/lib/deviceContacts';
 import { isShareablePhoto, toShareablePhoto } from '@/lib/avatars';
+import { notifyInboxItem, requestInboxPermission } from '@/lib/introNotifications';
 
 export type AddFiveKnownResult =
   | { ok: true; added: number }
@@ -105,10 +109,8 @@ export type SavedPerson = {
 
 export type NotificationSettings = {
   newConnections: boolean;
-  professional: boolean;
-  sharedInterests: boolean;
-  localDiscoveries: boolean;
-  verification: boolean;
+  intros: boolean;
+  notes: boolean;
 };
 
 export type PrivacySettings = {
@@ -235,6 +237,8 @@ type AppContextValue = {
   fetchPersonCircle: (personId: string) => Promise<Person[]>;
   notifications: AppNotification[];
   markNotificationsRead: () => void;
+  clearNotifications: () => Promise<void>;
+  clearNotification: (id: string) => Promise<void>;
   unreadCount: number;
   notificationSettings: NotificationSettings;
   toggleNotificationSetting: (key: keyof NotificationSettings) => void;
@@ -311,7 +315,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     languages: [],
     photo: defaultAvatar('circle-member'),
     first10k: true,
-    openTo: 'Catch-up, intros, work',
+    openTo: 'Catch-up, Opportunities, Work',
     orbitInitials: '',
   });
   const [saved, setSaved] = useState<SavedPerson[]>([]);
@@ -320,10 +324,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
   const [notificationSettings, setNotificationSettings] = useState<NotificationSettings>({
     newConnections: true,
-    professional: true,
-    sharedInterests: true,
-    localDiscoveries: true,
-    verification: true,
+    intros: true,
+    notes: true,
   });
   const [privacy, setPrivacy] = useState<PrivacySettings>(DEFAULT_PRIVACY);
   const [privacySaving, setPrivacySaving] = useState(false);
@@ -345,6 +347,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   connectionRecordsRef.current = connectionRecords;
   const networkSecondRef = useRef(networkSecond);
   networkSecondRef.current = networkSecond;
+  /** Recently added Circle peers — keep optimistic until server catches up (~20s). */
+  const pendingCircleUntilRef = useRef<Map<string, number>>(new Map());
+  const notificationSettingsRef = useRef(notificationSettings);
+  notificationSettingsRef.current = notificationSettings;
+  const introsRef = useRef(intros);
+  introsRef.current = intros;
+  const seenNotifIdsRef = useRef<Set<string> | null>(null);
+  const clearedNotifIdsRef = useRef<Set<string>>(new Set());
 
   const persistKnown = useCallback((people: Person[]) => {
     setKnownPeople(people);
@@ -380,13 +390,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       .filter((p) => !isMockPersonId(p.id))
       .map(usablePhoto);
     const byId = new Map(first.map((p) => [p.id, { ...p, degree: 1 as const, layer: 'circle' as const }]));
-    const localCircle = new Set(
-      connectionRecordsRef.current.filter((r) => r.layer === 'circle').map((r) => r.personId)
-    );
-    // Keep locally proven Circle people if the server row is still catching up.
+    const now = Date.now();
+    // Only keep optimistic Circle adds for a short window — never resurrect removed peers.
     setNetworkFirst((prev) => {
+      for (const [id, until] of [...pendingCircleUntilRef.current.entries()]) {
+        if (until <= now || byId.has(id)) pendingCircleUntilRef.current.delete(id);
+      }
       for (const p of prev) {
-        if (!byId.has(p.id) && localCircle.has(p.id) && !isMockPersonId(p.id)) {
+        const until = pendingCircleUntilRef.current.get(p.id);
+        if (
+          until &&
+          until > now &&
+          !byId.has(p.id) &&
+          !isMockPersonId(p.id)
+        ) {
           byId.set(p.id, { ...p, degree: 1, layer: 'circle' });
         }
       }
@@ -396,22 +413,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return merged;
     });
     setNetworkSecond(second);
+    // Prune local Circle records the server no longer lists (other side removed you).
+    const serverCircleIds = new Set(first.map((p) => p.id));
+    for (const [id, until] of pendingCircleUntilRef.current.entries()) {
+      if (until > now) serverCircleIds.add(id);
+    }
+    const prunedRecs = connectionRecordsRef.current.filter(
+      (r) => r.layer !== 'circle' || serverCircleIds.has(r.personId)
+    );
+    if (prunedRecs.length !== connectionRecordsRef.current.length) {
+      connectionRecordsRef.current = prunedRecs;
+      persistRecords(prunedRecs);
+    }
     // Server Known (soft) — merge; drop anyone who is already Circle (first).
-    const circleIds = new Set([...first.map((p) => p.id), ...localCircle]);
+    const circleIds = new Set(serverCircleIds);
     const serverKnown = ((res.known || []) as Person[])
       .filter((p) => !isMockPersonId(p.id) && !circleIds.has(p.id))
-      .map((p) => ({ ...p, degree: 1 as const, layer: 'known' as const }));
+      .map((p) => ({
+        ...p,
+        degree: 1 as const,
+        layer: 'known' as const,
+        contactChannel: undefined,
+        contactHandle: '',
+      }));
     setKnownPeople((prev) => {
       const byId = new Map(
         prev.filter((p) => !circleIds.has(p.id)).map((p) => [p.id, p] as const)
       );
       for (const p of serverKnown) byId.set(p.id, { ...byId.get(p.id), ...p });
-      const next = Array.from(byId.values());
+      const next = Array.from(byId.values()).map((p) => ({
+        ...p,
+        contactChannel: undefined,
+        contactHandle: '',
+      }));
       setKnownNetwork(next);
       void AsyncStorage.setItem(KNOWN_KEY, JSON.stringify(next));
       return next;
     });
-  }, [demoMode]);
+  }, [demoMode, persistRecords]);
 
   useEffect(() => {
     let cancelled = false;
@@ -562,7 +601,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             languages: Array.isArray(parsed.languages) ? parsed.languages : [],
             photo: hasRealPhoto(parsed.photo) ? parsed.photo! : defaultAvatar(),
             first10k: false,
-            openTo: parsed.openTo || 'Catch-up, intros, work',
+            openTo: parsed.openTo || 'Catch-up, Opportunities, Work',
             orbitInitials: parsed.orbitInitials || '',
           };
           setProfile(next);
@@ -583,7 +622,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             languages: [],
             photo: defaultAvatar(),
             first10k: false,
-            openTo: 'Catch-up, intros, work',
+            openTo: 'Catch-up, Opportunities, Work',
             orbitInitials: '',
           };
           setProfile(next);
@@ -904,6 +943,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setLiveNetwork({ first: [], second: [] });
     setNetworkFirst([]);
     setNetworkSecond([]);
+    seenNotifIdsRef.current = null;
     showToast('Signed out');
   }, [persistOnboarding, showToast]);
 
@@ -955,12 +995,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast(res.error || 'Could not save profile');
         return false;
       }
+      void refreshNetwork();
       return true;
     } catch {
       showToast('Could not save profile');
       return false;
     }
-  }, [showToast]);
+  }, [showToast, refreshNetwork]);
 
   const rememberPerson = useCallback(
     (personId: string, category?: SavedCategory) => {
@@ -1040,8 +1081,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       personId: n.person_id,
       unread: !!n.unread,
       action:
-        n.action === 'connect' || n.action === 'intro'
-          ? (n.action as 'connect' | 'intro')
+        n.action === 'connect' || n.action === 'intro' || n.action === 'note'
+          ? (n.action as 'connect' | 'intro' | 'note')
           : undefined,
       askId: n.ask_id || undefined,
     }));
@@ -1059,8 +1100,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         seen.add(key);
         out.push(n);
       }
-      return out;
+      return out
+        .filter((n) => !clearedNotifIdsRef.current.has(n.id))
+        .map((n) => polishNotification(n, introsRef.current));
     });
+    const primed = seenNotifIdsRef.current;
+    if (primed === null) {
+      seenNotifIdsRef.current = new Set(remote.map((n) => n.id));
+      return;
+    }
+    const settings = notificationSettingsRef.current;
+    for (const n of remote) {
+      if (primed.has(n.id) || !n.unread) continue;
+      primed.add(n.id);
+      if (isBridgeContactNotice(n, introsRef.current)) continue;
+      const isNote = !!n.askId && n.askId.startsWith('note_');
+      const opensNote = noteOpenForNotification(n, introsRef.current);
+      if (isNote && !settings.notes) continue;
+      if (n.action === 'connect' && !settings.newConnections) continue;
+      if (!isNote && n.action !== 'connect' && !settings.intros) continue;
+      const url = isNote
+        ? `/note/${n.askId}`
+        : opensNote && 'peerId' in opensNote
+          ? `/note/new?peerId=${encodeURIComponent(opensNote.peerId)}${
+              opensNote.introId ? `&introId=${encodeURIComponent(opensNote.introId)}` : ''
+            }`
+          : n.action === 'connect'
+            ? '/connect'
+            : '/introductions';
+      void notifyInboxItem({ title: n.title, body: n.body, url });
+    }
   }, [demoMode]);
 
   const refreshLive = useCallback(async () => {
@@ -1075,6 +1144,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!onboardingReady || !hasSignedUp || demoMode) return;
+    void requestInboxPermission();
     void refreshLive();
     // Near-live: peers see Circle/photo/profile/intro changes within ~8s while app is open.
     const id = setInterval(() => {
@@ -1106,9 +1176,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const token = await getApiToken();
       if (!token) return localFoF();
       const res = await api.personCircle(token, personId);
-      const remote = res.ok ? ((res.people || []) as Person[]) : [];
-      if (remote.length) return remote;
-      return localFoF();
+      const remote = (res.ok ? ((res.people || []) as Person[]) : []).filter(
+        (p) => p && p.id && p.id !== personId
+      );
+      const byId = new Map<string, Person>();
+      for (const p of [...localFoF(), ...remote]) {
+        if (!p?.id || p.id === personId) continue;
+        byId.set(p.id, p);
+      }
+      return Array.from(byId.values());
     },
     [demoMode]
   );
@@ -1124,6 +1200,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             return;
           }
           await refreshIntros();
+          // Reveal ghost identity once contact is shared.
+          if (action === 'accept') void refreshNetwork();
           if (action === 'decline') {
             hapticWarning();
             showToast('Declined');
@@ -1132,7 +1210,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             showToast('Approved · waiting on them');
           } else if (res.status === 'channel_open') {
             hapticSuccess();
-            showToast('Contact shared');
+            showToast('Introduction accepted');
           } else {
             hapticSuccess();
             showToast('Done');
@@ -1159,24 +1237,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast('Updated');
       }
     },
-    [demoMode, intros, persistIntros, refreshIntros, showToast]
+    [demoMode, intros, persistIntros, refreshIntros, refreshNetwork, showToast]
   );
 
   const pushIntro = useCallback(
-    async (draft: IntroRequest, apiBody: Record<string, unknown>) => {
+    async (draft: IntroRequest, apiBody: Record<string, unknown>): Promise<boolean> => {
       if (apiEnabled && !demoMode) {
         const token = await getApiToken();
-        if (token) {
-          const res = await api.createIntro(token, apiBody);
-          if (!res.ok) {
-            showToast(res.error);
-            return;
-          }
-          await refreshIntros();
-          return;
+        if (!token) {
+          showToast('Sign in again to send intros');
+          return false;
         }
+        const res = await api.createIntro(token, apiBody);
+        if (!res.ok) {
+          showToast(res.error);
+          return false;
+        }
+        await refreshIntros();
+        return true;
       }
       persistIntros([draft, ...intros]);
+      return true;
     },
     [demoMode, intros, persistIntros, refreshIntros, showToast]
   );
@@ -1237,17 +1318,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast('Pick who should introduce you');
         return false;
       }
-      void pushIntro(draft, {
-        kind: 'ask_bridge',
-        toId: personId,
-        toName: draft.toName,
-        bridgeId,
-        bridgeName: mutual,
-        reason: cleanReason,
-        targetConfidential: draft.targetConfidential,
-      });
-      // Bridge is notified server-side — don't local-push on the requester device.
-      showToast(`Intro requested · waiting on ${mutual.split(' ')[0]}`);
+      void (async () => {
+        const ok = await pushIntro(draft, {
+          kind: 'ask_bridge',
+          toId: personId,
+          toName: draft.toName,
+          bridgeId,
+          bridgeName: mutual,
+          reason: cleanReason,
+          targetConfidential: draft.targetConfidential,
+        });
+        if (ok) {
+          showToast(`Intro requested · waiting on ${mutual.split(' ')[0]}`);
+        }
+      })();
       return true;
     },
     [isIntroRateLimited, profile.name, pushIntro, showToast]
@@ -1273,7 +1357,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         status: 'pending',
         targetConfidential: !!target.confidential || target.degree >= 2,
       };
-      await pushIntro(draft, {
+      const ok = await pushIntro(draft, {
         kind: 'ask_her_circle',
         toId: target.id,
         toName: draft.toName,
@@ -1281,7 +1365,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         bridgeName: bridge.name,
         targetConfidential: draft.targetConfidential,
       });
-      showToast(`Asked ${bridge.firstName} to introduce you`);
+      if (ok) showToast(`Asked ${bridge.firstName} to introduce you`);
     },
     [profile.name, pushIntro, showToast]
   );
@@ -1301,7 +1385,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         mutual: person.name,
         status: 'pending',
       };
-      await pushIntro(draft, {
+      const ok = await pushIntro(draft, {
         kind: 'offer_help',
         toId: person.id,
         toName: person.name,
@@ -1309,7 +1393,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         bridgeName: person.name,
         reason: note.trim(),
       });
-      showToast(`Offer sent to ${person.firstName}`);
+      if (ok) showToast(`Offer sent to ${person.firstName}`);
     },
     [profile.name, pushIntro, showToast]
   );
@@ -1329,14 +1413,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         mutual: person.name,
         status: 'pending',
       };
-      await pushIntro(draft, {
+      const ok = await pushIntro(draft, {
         kind: 'introduce_her',
         toId: fromMyCircle.id,
         toName: fromMyCircle.name,
         bridgeId: person.id,
         bridgeName: person.name,
       });
-      showToast(`Offered to introduce ${person.firstName} to ${fromMyCircle.firstName}`);
+      if (ok) {
+        showToast(`Offered to introduce ${person.firstName} to ${fromMyCircle.firstName}`);
+      }
     },
     [profile.name, pushIntro, showToast]
   );
@@ -1352,6 +1438,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!token) return;
         await api.markNotificationsRead(token);
       })();
+    }
+  }, []);
+
+  const clearNotifications = useCallback(async () => {
+    setNotifications((prev) => {
+      for (const n of prev) clearedNotifIdsRef.current.add(n.id);
+      return [];
+    });
+    if (!apiEnabled || demoModeRef.current) return;
+    try {
+      const token = await getApiToken();
+      if (!token) return;
+      await api.clearNotifications(token);
+    } catch {
+      /* kept off this device either way */
+    }
+  }, []);
+
+  const clearNotification = useCallback(async (id: string) => {
+    const key = String(id || '').trim();
+    if (!key) return;
+    clearedNotifIdsRef.current.add(key);
+    setNotifications((prev) => prev.filter((n) => n.id !== key));
+    if (!apiEnabled || demoModeRef.current) return;
+    try {
+      const token = await getApiToken();
+      if (!token) return;
+      await api.clearNotification(token, key);
+    } catch {
+      /* kept off this device either way */
     }
   }, []);
 
@@ -1600,6 +1716,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const removeFromCircle = useCallback(
     async (personId: string) => {
       if (!personId || personId === 'me') return false;
+      pendingCircleUntilRef.current.delete(personId);
       const nextRecs = connectionRecordsRef.current.filter((r) => r.personId !== personId);
       connectionRecordsRef.current = nextRecs;
       persistRecords(nextRecs);
@@ -1635,6 +1752,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         prev.includes(personId) ? prev : [personId, ...prev]
       );
       const method = opts?.method || 'link';
+      pendingCircleUntilRef.current.set(personId, Date.now() + 20_000);
       persistKnown(knownPeople.filter((p) => p.id !== personId));
       const rec: ConnectionRecord = {
         personId,
@@ -1752,8 +1870,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const unreadCount = useMemo(
-    () => notifications.filter((n) => n.unread).length,
-    [notifications]
+    () => notifications.filter((n) => n.unread && !isBridgeContactNotice(n, intros)).length,
+    [notifications, intros]
   );
 
   /** Bell: unread updates + intros needing action (avoid double-counting intro notifs). */
@@ -1762,7 +1880,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       intros.filter(isActionableReceivedIntro).map((i) => i.id)
     );
     const unreadOther = notifications.filter(
-      (n) => n.unread && !(n.askId && actionableAskIds.has(n.askId))
+      (n) =>
+        n.unread &&
+        !isBridgeContactNotice(n, intros) &&
+        !(n.askId && actionableAskIds.has(n.askId))
     ).length;
     const pendingNotes = notes.filter((t) => t.unread && t.status === 'open').length;
     return unreadOther + pendingIntroCount + pendingNotes;
@@ -1818,6 +1939,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       fetchPersonCircle,
       notifications,
       markNotificationsRead,
+      clearNotifications,
+      clearNotification,
       unreadCount,
       notificationSettings,
       toggleNotificationSetting,
@@ -1900,6 +2023,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       fetchPersonCircle,
       notifications,
       markNotificationsRead,
+      clearNotifications,
+      clearNotification,
       unreadCount,
       notificationSettings,
       toggleNotificationSetting,
