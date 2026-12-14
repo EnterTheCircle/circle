@@ -47,9 +47,9 @@ function parsePrivacy(raw) {
  * In-reach (degree 2): FoF discovery, ghost mode, profession/interests.
  * Returns null when FoF discovery is off (caller should drop the person).
  */
-export function applyPrivacyToPerson(person, privacy, degree) {
+export function applyPrivacyToPerson(person, privacy, degree, opts = {}) {
   const priv = privacy || {};
-  if (degree === 2 && priv.allowFoFDiscovery === false) return null;
+  if (degree === 2 && priv.allowFoFDiscovery === false && !opts.keepFoF) return null;
 
   const next = { ...person };
   if (priv.showProfession === false) next.showProfession = false;
@@ -66,10 +66,12 @@ export function applyPrivacyToPerson(person, privacy, degree) {
     next.email = undefined;
   }
 
-  if (degree === 2 && priv.ghostToSecond === true) {
+  // Ghost to 2nds: ? avatar, no name/photo. Profession + place stay public unless toggled off.
+  // Skip once an intro is accepted — they can Message with a real identity.
+  if (degree === 2 && priv.ghostToSecond === true && !opts.revealIdentity) {
     next.ghostToSecond = true;
     next.confidential = true;
-    next.name = next.profession || 'Confidential';
+    next.name = 'Confidential';
     next.firstName = 'Confidential';
     next.photo = '';
     next.initials = '?';
@@ -85,7 +87,23 @@ export function applyPrivacyToPerson(person, privacy, degree) {
   return next;
 }
 
-export function rowToPerson(row, degree = 1, via, viaId) {
+/** Peers whose identity is open after an accepted intro (not Circle). */
+export async function introRevealedPeerIds(userId) {
+  if (!userId) return new Set();
+  const { rows } = await query(
+    `SELECT DISTINCT CASE
+       WHEN from_id = $1 THEN to_id
+       ELSE from_id
+     END AS peer_id
+     FROM intro_requests
+     WHERE status IN ('channel_open', 'accepted')
+       AND (from_id = $1 OR to_id = $1)`,
+    [userId]
+  ).catch(() => ({ rows: [] }));
+  return new Set(rows.map((r) => r.peer_id).filter(Boolean));
+}
+
+export function rowToPerson(row, degree = 1, via, viaId, opts) {
   const name = row.name || 'Member';
   const interests = Array.isArray(row.interests)
     ? row.interests
@@ -125,7 +143,7 @@ export function rowToPerson(row, degree = 1, via, viaId) {
     username: degree === 1 ? row.username : undefined,
     layer: 'circle',
   };
-  return applyPrivacyToPerson(base, parsePrivacy(row.privacy), degree);
+  return applyPrivacyToPerson(base, parsePrivacy(row.privacy), degree, opts);
 }
 
 /**
@@ -166,6 +184,15 @@ export async function findFounder() {
  */
 export async function ensureSuryaUser() {
   return findSurya();
+}
+
+export async function insertNotification({ userId, title, body, personId, action, askId }) {
+  if (!userId || !title) return;
+  await query(
+    `INSERT INTO notifications (id, user_id, title, body, time_label, person_id, unread, action, ask_id)
+     VALUES ($1,$2,$3,$4,'Just now',$5,TRUE,$6,$7)`,
+    [newId('n'), userId, title, body || '', personId || null, action || null, askId || null]
+  ).catch(() => {});
 }
 
 export async function linkUsers(a, b) {
@@ -226,7 +253,14 @@ export async function knownForUser(userId) {
     .map((r) => {
       const person = rowToPerson(r, 1, undefined);
       if (!person) return null;
-      return { ...person, layer: 'known', source: 'contacts' };
+      // Soft Known is not Circle — never ship preferred contact.
+      return {
+        ...person,
+        layer: 'known',
+        source: 'contacts',
+        contactChannel: undefined,
+        contactHandle: '',
+      };
     })
     .filter(Boolean);
 }
@@ -313,6 +347,7 @@ export async function healConnectionSymmetry() {
 
 export async function networkForUser(userId, username) {
   await healEdgesForUser(userId);
+  const revealed = await introRevealedPeerIds(userId);
   const first = await query(
     `SELECT u.id, u.username, u.name, u.first_name, u.last_name, u.channel, u.credential,
             COALESCE(p.location, '') AS location,
@@ -371,7 +406,9 @@ export async function networkForUser(userId, username) {
   for (const r of second.rows) {
     const viaId = r.via_id || undefined;
     const viaName = r.via_name || undefined;
-    const person = rowToPerson(r, 2, viaName, viaId);
+    const person = rowToPerson(r, 2, viaName, viaId, {
+      revealIdentity: revealed.has(r.id),
+    });
     if (!person) continue;
     const existing = secondById.get(r.id);
     if (!existing) {
