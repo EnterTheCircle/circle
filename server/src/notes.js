@@ -86,7 +86,7 @@ export function heuristicCheck(body) {
     return { ok: false, code: 'pitch', reason: 'Links feel like a pitch. Say it in a sentence instead.' };
   }
   if (PHONE_RE.test(text)) {
-    return { ok: false, code: 'contact_ask', reason: 'Don’t drop a number here. That’s a later gift.' };
+    return { ok: false, code: 'contact_ask', reason: 'Don’t share a phone number here — keep that off Circle.' };
   }
   return { ok: true, code: 'ok', reason: '' };
 }
@@ -349,12 +349,20 @@ export function serializeThread(thread, messages, meId, peer, extras = {}) {
 async function hydrateThread(thread, userId) {
   const messages = await loadMessages(thread.id);
   const peerId = thread.a_id === userId ? thread.b_id : thread.a_id;
-  const [peer, openTo, myOpenTo] = await Promise.all([
+  const [peer, openTo, myOpenTo, rel] = await Promise.all([
     peerRow(peerId),
     openToFor(peerId),
     openToFor(userId),
+    assertCanNote(userId, peerId, thread.intro_id || undefined),
   ]);
-  return serializeThread(thread, messages, userId, peer, { openTo, myOpenTo });
+  const serialized = serializeThread(thread, messages, userId, peer, { openTo, myOpenTo });
+  // History stays for former participants; sending requires a live Circle/intro link.
+  if (!rel.ok) {
+    serialized.canSend = false;
+    serialized.waitingOnThem = false;
+    serialized.relationshipEnded = true;
+  }
+  return serialized;
 }
 
 export async function listThreads(userId) {
@@ -476,24 +484,35 @@ export async function sendMessage(userId, threadId, body) {
     recent,
     peerName: peer.firstName,
   }).catch(() => null);
-  // Gate: AI reject stands unless keywords clearly match Open to.
-  // No AI: still enforce Open to so topics aren’t a free pass.
-  // Ongoing chats (both sides have written) get a softer pass — hard heuristics already ran.
+  // Gate: Open to always applies on first messages.
+  // AI can only soft-block when keywords don’t match; AI “ok” alone never bypasses Open to.
+  // Reciprocated threads stay softer (hard heuristics already ran) but still need topicOk or AI ok.
   const continued = reciprocated(messages, thread.a_id, thread.b_id);
-  if (ai) {
-    if (!ai.ok && !topicOk) {
+  if (!topicOk) {
+    if (!continued) {
+      return {
+        ok: false,
+        code: (ai && !ai.ok && ai.code) || 'off_topic',
+        error: ai && !ai.ok && ai.reason
+          ? `${ai.reason} They’re open to ${openTo}. Not sent.`
+          : `Stay on what they’re open to: ${openTo}. Not sent.`,
+      };
+    }
+    // Ongoing chat: allow only if AI explicitly ok (or AI unavailable → still block off-topic).
+    if (ai && !ai.ok) {
       return {
         ok: false,
         code: ai.code || 'off_topic',
         error: `${ai.reason || 'That doesn’t fit this conversation.'} They’re open to ${openTo}. Not sent.`,
       };
     }
-  } else if (!topicOk && !continued) {
-    return {
-      ok: false,
-      code: 'off_topic',
-      error: `Stay on what they’re open to: ${openTo}. Not sent.`,
-    };
+    if (!ai) {
+      return {
+        ok: false,
+        code: 'off_topic',
+        error: `Stay on what they’re open to: ${openTo}. Not sent.`,
+      };
+    }
   }
   const mid = newId('nmsg');
   const text = String(body).trim().slice(0, NOTE_MAX);

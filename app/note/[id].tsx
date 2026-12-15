@@ -181,7 +181,7 @@ export default function NoteScreen() {
     const name = thread.peer?.firstName || 'them';
     Alert.alert(
       'Close chat?',
-      `You and ${name} won’t be able to send notes here until someone opens a new one.`,
+      `This conversation will stop. You or ${name} can start a new note later if you both still want to talk.`,
       [
         { text: 'Keep open', style: 'cancel' },
         {

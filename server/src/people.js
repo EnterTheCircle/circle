@@ -297,7 +297,7 @@ export async function applyReferral({ joinerId, code }) {
   await insertNotification({
     userId: inviter.id,
     title: `${first} joined via your invite`,
-    body: `${first} soft-added you as Known — finish Circle when you’re ready.`,
+    body: `${first} saved you as Known — add them to Circle when you’re both ready.`,
     personId: joinerId,
     action: 'connect',
   });
@@ -383,7 +383,7 @@ export async function resolveKnownPendingOnSignup(newUserId, phoneRaw, joinerNam
         newId('n'),
         row.user_id,
         `${first} joined Circle`,
-        `${first} is on Circle now — add them to your Circle when you’re ready.`,
+        `${first} is on Circle now. Use phrase or QR together to add them to Circle.`,
         newUserId,
       ]
     );

@@ -3,6 +3,7 @@
  * Mutual Known (both soft-added each other by phone/user id) → one-sided finish.
  * Otherwise → two-sided confirm.
  */
+import { randomBytes } from 'crypto';
 import { newId } from './auth.js';
 import { query } from './db.js';
 import { areConnected, areMutualKnown, insertNotification, linkUsers } from './people.js';
@@ -118,28 +119,37 @@ export async function registerLivePhrase(user) {
   const now = Date.now();
   const bucket = bucketOf(now);
   let word = '';
-  for (let salt = 0; salt < 40; salt++) {
-    const candidate = pair(hash(`${user.id}:live:${bucket}:${salt}`));
-    const existing = await query(
-      `SELECT user_id FROM phrase_claims WHERE bucket = $1 AND phrase = $2 LIMIT 1`,
-      [bucket, candidate]
+  for (let salt = 0; salt < 48; salt++) {
+    const candidate =
+      salt < 40
+        ? pair(hash(`${user.id}:live:${bucket}:${salt}`))
+        : pair(hash(`${user.id}:live:${bucket}:fb:${salt}:${user.id}`));
+    const { rows } = await query(
+      `INSERT INTO phrase_claims (bucket, phrase, user_id, user_name)
+       VALUES ($1,$2,$3,$4)
+       ON CONFLICT (bucket, phrase) DO UPDATE SET
+         user_name = EXCLUDED.user_name,
+         created_at = NOW()
+       WHERE phrase_claims.user_id = EXCLUDED.user_id
+       RETURNING phrase, user_id`,
+      [bucket, candidate, user.id, user.name || 'Member']
     );
-    if (!existing.rows.length || existing.rows[0].user_id === user.id) {
-      word = candidate;
+    // Own row updated/inserted, or conflict belonged to someone else (no RETURNING).
+    if (rows[0]?.user_id === user.id) {
+      word = rows[0].phrase;
       break;
     }
   }
-  if (!word) word = pair(hash(`${user.id}:live:${bucket}:fallback`));
-
-  await query(
-    `INSERT INTO phrase_claims (bucket, phrase, user_id, user_name)
-     VALUES ($1,$2,$3,$4)
-     ON CONFLICT (bucket, phrase) DO UPDATE SET
-       user_id = EXCLUDED.user_id,
-       user_name = EXCLUDED.user_name,
-       created_at = NOW()`,
-    [bucket, word, user.id, user.name || 'Member']
-  );
+  if (!word) {
+    // Last resort unique-ish claim — still never overwrite another user.
+    word = pair(hash(`${user.id}:live:${bucket}:last:${randomBytes(4).toString('hex')}`));
+    await query(
+      `INSERT INTO phrase_claims (bucket, phrase, user_id, user_name)
+       VALUES ($1,$2,$3,$4)
+       ON CONFLICT (bucket, phrase) DO NOTHING`,
+      [bucket, word, user.id, user.name || 'Member']
+    );
+  }
 
   // Drop claims older than 2 buckets
   await query(`DELETE FROM phrase_claims WHERE bucket < $1`, [bucket - 2]);
@@ -270,29 +280,16 @@ export async function confirmPhrase({ user, theirPhrase, myName }) {
     return { ok: false, status: 400, error: 'That’s your phrase. Type theirs.' };
   }
 
-  // Completing: I type activator's frozen phrase (I'm the peer).
+  // Completing: I must be the named peer (never match peer_id IS NULL — hijack risk).
   let { rows } = await query(
     `SELECT * FROM phrase_pending
      WHERE status = 'pending' AND expires_at > NOW()
        AND activator_phrase = $1
-       AND (peer_id IS NULL OR peer_id = $2)
+       AND peer_id = $2
      ORDER BY activated_at DESC
      LIMIT 1`,
     [typed, user.id]
   );
-
-  // Or: they activated with my live phrase; I confirm by typing their activator phrase —
-  // already covered above. Also allow match where peer_phrase is my current/prior claim.
-  if (!rows[0]) {
-    const alt = await query(
-      `SELECT * FROM phrase_pending
-       WHERE status = 'pending' AND expires_at > NOW()
-         AND peer_id = $1 AND activator_phrase = $2
-       ORDER BY activated_at DESC LIMIT 1`,
-      [user.id, typed]
-    );
-    rows = alt.rows;
-  }
 
   const hit = rows[0];
   if (!hit) {
@@ -310,12 +307,20 @@ export async function confirmPhrase({ user, theirPhrase, myName }) {
     };
   }
 
-  await query(
+  const { rows: claimed } = await query(
     `UPDATE phrase_pending
      SET status = 'connected', peer_id = $2, peer_name = $3
-     WHERE id = $1`,
+     WHERE id = $1 AND status = 'pending' AND expires_at > NOW()
+     RETURNING *`,
     [hit.id, user.id, myName || user.name || 'Member']
   );
+  if (!claimed[0]) {
+    return {
+      ok: false,
+      status: 410,
+      error: 'That connection already finished or expired.',
+    };
+  }
   await linkUsers(hit.activator_id, user.id);
   const myLabel = myName || user.name || 'Member';
   await insertNotification({
@@ -375,9 +380,8 @@ export async function listPendingForUser(userId) {
 }
 
 function randomInviteToken() {
-  const a = Math.random().toString(36).slice(2, 8);
-  const b = Math.random().toString(36).slice(2, 6);
-  return `c-${a}-${b}`;
+  const hex = randomBytes(8).toString('hex');
+  return `c-${hex.slice(0, 6)}-${hex.slice(6, 10)}`;
 }
 
 export async function mintInviteToken(user) {
@@ -421,7 +425,7 @@ export async function consumeInviteToken({ user, token }) {
   const row = rows[0];
   if (!row) return { ok: false, status: 404, error: 'That invite isn’t valid.' };
   if (row.used) {
-    return { ok: false, status: 410, error: 'This invite already burned. Ask them to regenerate.' };
+    return { ok: false, status: 410, error: 'This invite was already used. Ask them for a new one.' };
   }
   if (row.owner_id === user.id) {
     return { ok: false, status: 400, error: 'That’s your own invite.' };
@@ -430,12 +434,20 @@ export async function consumeInviteToken({ user, token }) {
   const myLabel = user.name || 'Member';
   const ownerLabel = row.owner_name || 'Someone';
 
-  // Already Circle — burn code, don't spawn a confirm ask (Known cleared on link).
+  // Atomic burn — only one redeemer wins if two people hit the same code.
+  const { rows: burned } = await query(
+    `UPDATE invite_tokens
+     SET used = TRUE, burned_at = NOW(), redeemed_by = $2
+     WHERE token = $1 AND used = FALSE
+     RETURNING *`,
+    [row.token, user.id]
+  );
+  if (!burned[0]) {
+    return { ok: false, status: 410, error: 'This invite was already used. Ask them for a new one.' };
+  }
+
+  // Already Circle — don't spawn a confirm ask (Known cleared on link).
   if (await areConnected(user.id, row.owner_id)) {
-    await query(
-      `UPDATE invite_tokens SET used = TRUE, burned_at = NOW(), redeemed_by = $2 WHERE token = $1`,
-      [row.token, user.id]
-    );
     return {
       ok: true,
       status: 'connected',
@@ -447,11 +459,6 @@ export async function consumeInviteToken({ user, token }) {
   }
 
   const mutual = await areMutualKnown(user.id, row.owner_id);
-
-  await query(
-    `UPDATE invite_tokens SET used = TRUE, burned_at = NOW(), redeemed_by = $2 WHERE token = $1`,
-    [row.token, user.id]
-  );
 
   // Both soft-added each other → one scan / link open completes Circle.
   if (mutual) {
@@ -537,7 +544,15 @@ export async function confirmInvitePending({ user, pendingId }) {
     return { ok: false, status: 410, error: 'That invite request expired.' };
   }
 
-  await query(`UPDATE invite_pending SET status = 'connected' WHERE id = $1`, [id]);
+  const { rows: claimed } = await query(
+    `UPDATE invite_pending SET status = 'connected'
+     WHERE id = $1 AND status = 'pending' AND expires_at > NOW()
+     RETURNING *`,
+    [id]
+  );
+  if (!claimed[0]) {
+    return { ok: false, status: 410, error: 'That invite request expired.' };
+  }
   await linkUsers(row.owner_id, row.redeemer_id);
   const ownerLabel = user.name || row.owner_name || 'Member';
   await insertNotification({

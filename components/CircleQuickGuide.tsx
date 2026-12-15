@@ -143,7 +143,7 @@ function ConnectExplain() {
           <View style={styles.sceneMid}>
             <Ionicons name="person-outline" size={15} color={Colors.accent} />
             <Text style={styles.sceneChip}>Either of you finishes</Text>
-            <Text style={styles.sceneHint}>phrase · QR · link</Text>
+            <Text style={styles.sceneHint}>phrase · QR · invite</Text>
           </View>
           <MiniNode kind="known" label="Them" />
         </View>
@@ -165,7 +165,7 @@ function ConnectExplain() {
           <View style={styles.sceneMid}>
             <Ionicons name="people-outline" size={15} color={Colors.textSecondary} />
             <Text style={styles.sceneChipMuted}>You + them confirm</Text>
-            <Text style={styles.sceneHintMuted}>same phrase · QR · link</Text>
+            <Text style={styles.sceneHintMuted}>same phrase · QR · invite</Text>
           </View>
           <MiniNode kind="alone" label="Them" />
         </View>

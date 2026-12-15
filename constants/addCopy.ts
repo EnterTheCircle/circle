@@ -1,39 +1,39 @@
 /**
- * Two-layer model — plain language.
- * Known = soft-add from contacts (phone identity)
- * Circle = hard-add via phrase / QR / link
- * Both Known → one-sided proof finishes Circle; otherwise both sides act.
+ * Two-layer model — plain language for members.
+ * Known = saved from contacts (phone identity)
+ * Circle = deliberate connect via phrase / QR / invite
+ * Both Known → one proof finishes Circle; otherwise both sides act.
  */
 
 export const ADD_COPY = {
   knowThem: 'Save as Known',
   knownLayer: 'Known',
-  knownSection: 'Known — soft added',
+  knownSection: 'Known',
   knowThemBlurb:
-    'Soft-add from contacts (matched by phone). When they join Circle, you’ll be notified.',
+    'Save people from your contacts (matched by phone). When they join Circle, you’ll be notified.',
 
   addToCircle: 'Add to Circle',
-  circleSection: 'Circle — deliberate connect',
-  addToCircleBlurb: 'Phrase, QR, or link. Easier when you’re both already Known.',
+  circleSection: 'Circle',
+  addToCircleBlurb: 'Phrase, QR, or invite. Faster when you’re both already Known.',
 
   sendInvite: 'Invite',
   sendInviteBlurb:
-    'Share your invite. They’re soft-added for you; when they join, you’re on their Known.',
+    'Share your invite. They’re saved as Known for you; when they join, you’re on their Known.',
   rowAdd: 'Add',
 
   makeMutual: 'Add to Circle',
   makeMutualBlurb:
-    'If you’re both Known, either of you finishes with phrase / QR / link. If not, both confirm.',
+    'If you’re both Known, either of you finishes with phrase / QR / invite. If not, both confirm.',
 
   softLabel: 'Known',
   hardLabel: 'Circle',
-  softHint: 'Soft added · matched by phone',
-  hardHint: 'Deliberate · phrase, QR, or link',
+  softHint: 'Saved · matched by phone',
+  hardHint: 'Deliberate · phrase, QR, or invite',
 
   explainerTitle: 'Known or Circle?',
   explainerLead:
-    'Known is a soft add from your contacts. Circle is deliberate. Both Known → one proof. Otherwise both sides.',
+    'Known is people you’ve saved from contacts. Circle is deliberate. Both Known → one proof. Otherwise both sides confirm.',
 
-  inviteLandsInKnown: 'Invites start as Known. Circle still needs a phrase, QR, or link.',
+  inviteLandsInKnown: 'Invites start as Known. Circle still needs a phrase, QR, or invite confirm.',
   reconnectPerk: 'When they join, you’ll be notified to add them to Circle.',
 } as const;

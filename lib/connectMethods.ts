@@ -118,7 +118,7 @@ export async function peekInvite(token: string): Promise<
     }
     return { ok: false, error: 'That invite isn’t valid.' };
   }
-  if (invite.used) return { ok: false, error: 'This invite already burned. Ask them to regenerate.' };
+  if (invite.used) return { ok: false, error: 'This invite was already used. Ask them for a new one.' };
   return { ok: true, invite };
 }
 

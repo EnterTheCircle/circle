@@ -192,7 +192,7 @@ export default function ConnectContactsScreen() {
       return c.phones.some((p) => String(p).replace(/\D/g, '').length >= 10);
     });
     if (!withPhoneOrMatch.length) {
-      showToast('Need a phone number to soft-add');
+      showToast('Need a phone number to save as Known');
       return;
     }
     const n = confirmAddKnownPeople(peopleFromContacts(withPhoneOrMatch));
@@ -247,8 +247,8 @@ export default function ConnectContactsScreen() {
       void refreshNetwork();
       showToast(
         selectedList.length === 1
-          ? `Invite ready · ${first} soft-added`
-          : `Invite ready · ${selectedList.length} soft-added`
+          ? `Invite ready · ${first} saved as Known`
+          : `Invite ready · ${selectedList.length} saved as Known`
       );
     } finally {
       setBusy(false);

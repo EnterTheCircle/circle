@@ -16,10 +16,12 @@ import {
   addKnownLink,
   addKnownPending,
   applyReferral,
+  areConnected,
   backfillFounderConnections,
   findSurya,
   findUserByFirstName,
   getOrCreateReferralCode,
+  insertNotification,
   knownForUser,
   knownPhoneKey,
   listKnownPending,
@@ -102,10 +104,11 @@ async function requireFounder(req, res) {
     return null;
   }
   if (isFounderUsername(user.username)) return user;
-  // Also accept the real Surya Khanna row (phone / name), not only reserved usernames.
+  // Phone / reserved username only — never grant founder by display name alone.
   try {
-    const surya = await findSurya();
-    if (surya && surya.id === user.id) return user;
+    const digits = String(user.phone || '').replace(/\D/g, '');
+    const last10 = digits.length >= 10 ? digits.slice(-10) : '';
+    if (last10 === '9297861716' || digits === '19297861716') return user;
   } catch {
     /* ignore */
   }
@@ -413,12 +416,12 @@ app.post('/auth/signup', async (req, res) => {
       ]
     );
 
-    // Every new account gets existing Surya Khanna in Circle (no new Surya user).
+    // Cold start: land founder on Known (one-way), not forced Circle — proof still required.
     try {
       const surya = await findSurya();
-      if (surya?.id) await linkUsers(id, surya.id);
+      if (surya?.id) await addKnownLink(id, surya.id);
     } catch (linkErr) {
-      console.error('surya link on signup failed', linkErr);
+      console.error('surya known on signup failed', linkErr);
     }
 
     // Soft-Known contacts who saved this phone → Known + notify “add them to Circle”.
@@ -595,7 +598,18 @@ app.delete('/me/circle/:personId', async (req, res) => {
     if (!personId || personId === user.id) {
       return res.status(400).json({ ok: false, error: 'Cannot remove that person.' });
     }
+    const wasLinked = await areConnected(user.id, personId);
     await unlinkUsers(user.id, personId);
+    if (wasLinked) {
+      const myLabel = givenName(user.name) || 'Someone';
+      await insertNotification({
+        userId: personId,
+        title: 'Circle updated',
+        body: `${myLabel} removed the Circle connection.`,
+        personId: user.id,
+        action: 'connect',
+      }).catch(() => {});
+    }
     res.json({ ok: true });
   } catch (err) {
     console.error(err);
@@ -760,7 +774,7 @@ app.get('/people/:id/circle', async (req, res) => {
        LIMIT 1`,
       [user.id, personId]
     );
-    if (!link.rows.length && !isFounderUsername(user.username)) {
+    if (!link.rows.length) {
       return res.status(403).json({ ok: false, error: 'Only available for people in your circle.' });
     }
     await healEdgesForUser(user.id);
@@ -986,8 +1000,21 @@ app.post('/intros/:id/respond', async (req, res) => {
     const isTarget = intro.to_id === user.id;
 
     if (action === 'decline') {
-      await query(`UPDATE intro_requests SET status = 'declined' WHERE id = $1`, [intro.id]);
-      const notifyIds = [intro.from_id, intro.bridge_id].filter((id) => id && id !== user.id);
+      const isRequester = intro.from_id === user.id || intro.user_id === user.id;
+      if (!isBridge && !isTarget && !isRequester) {
+        return res.status(403).json({ ok: false, error: 'Only people on this intro can decline.' });
+      }
+      // Once the channel is open, don’t let a third party (or stale tap) kill messaging.
+      if (['channel_open', 'accepted', 'declined'].includes(intro.status)) {
+        return res.status(400).json({ ok: false, error: 'This intro can’t be declined anymore.' });
+      }
+      await query(
+        `UPDATE intro_requests SET status = 'declined' WHERE id = $1 AND status NOT IN ('channel_open','accepted','declined')`,
+        [intro.id]
+      );
+      const notifyIds = [intro.from_id, intro.bridge_id, intro.to_id].filter(
+        (id) => id && id !== user.id
+      );
       for (const nid of [...new Set(notifyIds)]) {
         await query(
           `INSERT INTO notifications (id, user_id, title, body, time_label, unread, ask_id)
@@ -1242,20 +1269,19 @@ app.post('/contacts/match', async (req, res) => {
     }
     if (phones.length) {
       const { rows } = await query(
-        `SELECT id, name, email, phone FROM users
+        `SELECT id, name, phone FROM users
          WHERE id <> $1
-         LIMIT 5000`,
-        [user.id]
+           AND RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '\\D', '', 'g'), 10) = ANY($2::text[])
+         LIMIT 200`,
+        [user.id, phones]
       );
-      const want = new Set(phones);
       for (const r of rows) {
         const key = knownPhoneKey(r.phone || '');
-        if (!key || !want.has(key)) continue;
+        if (!key) continue;
         if (matches.some((m) => m.userId === r.id)) continue;
         matches.push({
           userId: r.id,
           name: r.name,
-          email: String(r.email || '').toLowerCase(),
           phoneKey: key,
         });
       }
@@ -1310,6 +1336,13 @@ app.post('/known', async (req, res) => {
     const phone = String(req.body.phone || '').trim();
     const name = String(req.body.name || '').trim();
     if (personId && personId !== user.id) {
+      const exists = await query(`SELECT id, name FROM users WHERE id = $1`, [personId]);
+      if (!exists.rows[0]) {
+        return res.status(404).json({ ok: false, error: 'That person isn’t on Circle.' });
+      }
+      if (await areConnected(user.id, personId)) {
+        return res.json({ ok: true, mode: 'circle', personId, alreadyConnected: true });
+      }
       await addKnownLink(user.id, personId);
       return res.json({ ok: true, mode: 'link', personId });
     }
@@ -1317,12 +1350,25 @@ app.post('/known', async (req, res) => {
     if (key.length < 10) {
       return res.status(400).json({ ok: false, error: 'Need a Circle member or a phone number.' });
     }
-    // If they already signed up, link immediately.
-    const { rows } = await query(`SELECT id, name, phone FROM users WHERE id <> $1 LIMIT 5000`, [
-      user.id,
-    ]);
-    const hit = rows.find((r) => knownPhoneKey(r.phone || '') === key);
+    // If they already signed up, link immediately (SQL phone key — no full table scan).
+    const { rows } = await query(
+      `SELECT id, name FROM users
+       WHERE id <> $1
+         AND RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '\\D', '', 'g'), 10) = $2
+       LIMIT 1`,
+      [user.id, key]
+    );
+    const hit = rows[0];
     if (hit) {
+      if (await areConnected(user.id, hit.id)) {
+        return res.json({
+          ok: true,
+          mode: 'circle',
+          personId: hit.id,
+          name: hit.name,
+          alreadyConnected: true,
+        });
+      }
       await addKnownLink(user.id, hit.id);
       return res.json({ ok: true, mode: 'link', personId: hit.id, name: hit.name });
     }
@@ -1331,6 +1377,25 @@ app.post('/known', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ ok: false, error: 'Could not save Known.' });
+  }
+});
+
+app.delete('/known/:personId', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const personId = String(req.params.personId || '').trim();
+    if (!personId || personId === user.id) {
+      return res.status(400).json({ ok: false, error: 'Cannot remove that person.' });
+    }
+    await query(`DELETE FROM known_links WHERE user_id = $1 AND person_id = $2`, [
+      user.id,
+      personId,
+    ]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not remove from Known.' });
   }
 });
 
@@ -1642,21 +1707,24 @@ async function boot() {
     void expireInactiveThreads().catch(() => {});
   }, 60 * 60 * 1000);
   await healConnectionSymmetry().catch((err) => console.warn('heal connections', err));
-  try {
-    const surya = await findSurya();
-    if (!surya) {
-      console.warn('Surya Khanna account not found — skip circle backfill (will not create one)');
-    } else {
-      const result = await backfillFounderConnections();
-      const nimish = await findUserByFirstName('Nimish');
-      // Keep Nimish as FoF through Arjun on Surya's orbit — not a Direct via founder backfill.
-      if (nimish?.id) await unlinkUsers(surya.id, nimish.id);
-      console.log(
-        `using existing Surya (${surya.username || surya.name}); circle links backfilled: ${result.linked}`
-      );
+  // Do not mass-link every user ↔ founder on boot — that undid Remove from Circle.
+  // Opt-in only: FOUNDER_CIRCLE_BACKFILL=1 (legacy cold-start; prefer Known + proof).
+  if (String(process.env.FOUNDER_CIRCLE_BACKFILL || '').trim() === '1') {
+    try {
+      const surya = await findSurya();
+      if (!surya) {
+        console.warn('Surya Khanna account not found — skip circle backfill');
+      } else {
+        const result = await backfillFounderConnections();
+        const nimish = await findUserByFirstName('Nimish');
+        if (nimish?.id) await unlinkUsers(surya.id, nimish.id);
+        console.log(
+          `FOUNDER_CIRCLE_BACKFILL: ${surya.username || surya.name}; linked=${result.linked}`
+        );
+      }
+    } catch (err) {
+      console.error('surya backfill failed', err);
     }
-  } catch (err) {
-    console.error('surya backfill failed', err);
   }
   app.listen(PORT, () => {
     console.log(`circle-api listening on ${PORT}`);

@@ -1148,16 +1148,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const isNote = !!n.askId && n.askId.startsWith('note_');
       const opensNote = noteOpenForNotification(n, introsRef.current);
       if (isNote && !settings.notes) continue;
-      if (n.action === 'connect' && !settings.newConnections) continue;
-      if (!isNote && n.action !== 'connect' && !settings.intros) continue;
+      if ((n.action === 'connect' || n.action === 'invite_confirm') && !settings.newConnections) {
+        continue;
+      }
+      if (
+        !isNote &&
+        n.action !== 'connect' &&
+        n.action !== 'invite_confirm' &&
+        !settings.intros
+      ) {
+        continue;
+      }
       const url = isNote
         ? `/note/${n.askId}`
         : opensNote && 'peerId' in opensNote
           ? `/note/new?peerId=${encodeURIComponent(opensNote.peerId)}${
               opensNote.introId ? `&introId=${encodeURIComponent(opensNote.introId)}` : ''
             }`
-          : n.action === 'connect'
-            ? '/connect'
+          : n.action === 'connect' || n.action === 'invite_confirm'
+            ? n.personId
+              ? `/person/${n.personId}`
+              : '/connect'
             : '/introductions';
       void notifyInboxItem({ title: n.title, body: n.body, url });
     }
@@ -1589,7 +1600,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       showToast(
         person.pendingPhone && (person.id.startsWith('contact:') || person.id.startsWith('invite:'))
-          ? `${person.firstName} soft-added · we’ll notify you when they join`
+          ? `${person.firstName} saved as Known · we’ll notify you when they join`
           : `${person.firstName} — saved to Known`
       );
     },

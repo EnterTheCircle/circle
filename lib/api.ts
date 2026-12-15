@@ -273,14 +273,22 @@ export const api = {
     body: { personId?: string; phone?: string; name?: string },
     token?: string
   ) =>
-    request<{ mode: 'link' | 'pending'; personId?: string; phoneKey?: string; name?: string }>(
-      '/known',
-      {
-        method: 'POST',
-        token,
-        body: JSON.stringify(body),
-      }
-    ),
+    request<{
+      mode: 'link' | 'pending' | 'circle';
+      personId?: string;
+      phoneKey?: string;
+      name?: string;
+      alreadyConnected?: boolean;
+    }>('/known', {
+      method: 'POST',
+      token,
+      body: JSON.stringify(body),
+    }),
+  removeKnown: (token: string, personId: string) =>
+    request(`/known/${encodeURIComponent(personId)}`, {
+      method: 'DELETE',
+      token,
+    }),
   referralGet: (token: string) =>
     request<{ code: string }>('/referral', { token }),
   referralApply: (body: { code: string }, token?: string) =>
