@@ -5,16 +5,14 @@ import {
   Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
-import { Ionicons } from '@expo/vector-icons';
 import { Colors, Fonts, Radii } from '@/constants/theme';
-import { openToLabel, parseOpenTo } from '@/lib/openTo';
+import { OPEN_TO_OPTIONS, parseOpenTo } from '@/lib/openTo';
 import { INTRO_NOTE_MAX, validateIntroNote } from '@/lib/introNote';
 
 type Props = {
@@ -32,8 +30,7 @@ type Props = {
 
 /**
  * Confirm before opening an intro channel.
- * Always Circle Pulse — never hand off phone / iMessage here.
- * Optional short note goes only to the bridge.
+ * Keep copy short — optional note to the bridge, then open.
  */
 export function ShareContactConfirm({
   visible,
@@ -46,7 +43,9 @@ export function ShareContactConfirm({
 }: Props) {
   const who = (personName || 'Them').trim().split(/\s+/)[0] || 'Them';
   const bridge = (bridgeName || 'your bridge').trim().split(/\s+/)[0] || 'your bridge';
-  const topics = parseOpenTo(openTo).map((id) => openToLabel(id));
+  const topics = parseOpenTo(openTo)
+    .map((id) => OPEN_TO_OPTIONS.find((o) => o.id === id)?.short || id)
+    .filter(Boolean);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
 
@@ -83,21 +82,9 @@ export function ShareContactConfirm({
         <Pressable style={styles.dim} onPress={busy ? undefined : close} accessibilityLabel="Close" />
         <View style={styles.card}>
           <BlurView intensity={36} tint="dark" style={StyleSheet.absoluteFill} />
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            bounces={false}
-            contentContainerStyle={styles.inner}
-          >
-            <View style={styles.iconWrap}>
-              <Ionicons name="chatbubble-ellipses-outline" size={22} color={Colors.accent} />
-            </View>
-
-            <Text style={styles.eyebrow}>Circle Pulse</Text>
-            <Text style={styles.title}>Open a Pulse with {who}?</Text>
-            <Text style={styles.body}>
-              Warm intro — no cold email, no cold pitches. {who} can reach you here only on topics
-              you’re open to.
-            </Text>
+          <View style={styles.inner}>
+            <Text style={styles.title}>Pulse with {who}?</Text>
+            <Text style={styles.body}>Chat in Circle — on topics you’re open to.</Text>
 
             {topics.length ? (
               <View style={styles.topics}>
@@ -109,14 +96,13 @@ export function ShareContactConfirm({
               </View>
             ) : null}
 
-            <Text style={styles.noteLabel}>Optional note to {bridge}</Text>
             <TextInput
               value={note}
               onChangeText={(t) => {
                 setNote(t.slice(0, INTRO_NOTE_MAX));
                 if (error) setError('');
               }}
-              placeholder="e.g. Happy to connect — thanks for the intro"
+              placeholder={`Optional note to ${bridge}`}
               placeholderTextColor={Colors.textMuted}
               style={styles.noteInput}
               multiline
@@ -133,34 +119,42 @@ export function ShareContactConfirm({
               </Text>
             </View>
 
-            <Text style={styles.hint}>You can close the chat anytime.</Text>
-
             <Pressable
-              onPress={() => submit(note, true)}
-              disabled={busy || !note.trim()}
+              onPress={() => submit(note.trim() ? note : '')}
+              disabled={busy}
               style={({ pressed }) => [
                 styles.primary,
                 pressed && { opacity: 0.88 },
-                (busy || !note.trim()) && { opacity: 0.55 },
+                busy && { opacity: 0.55 },
               ]}
               accessibilityRole="button"
             >
-              <Text style={styles.primaryTxt}>{busy ? 'Opening…' : 'Open with note'}</Text>
+              <Text style={styles.primaryTxt}>
+                {busy ? 'Opening…' : note.trim() ? 'Open with note' : 'Open Pulse'}
+              </Text>
             </Pressable>
 
-            <Pressable
-              onPress={() => submit('')}
-              disabled={busy}
-              style={({ pressed }) => [styles.secondary, pressed && { opacity: 0.85 }]}
-              accessibilityRole="button"
-            >
-              <Text style={styles.secondaryTxt}>Open without a note</Text>
-            </Pressable>
+            {note.trim() ? (
+              <Pressable
+                onPress={() => submit('')}
+                disabled={busy}
+                style={styles.skip}
+                accessibilityRole="button"
+              >
+                <Text style={styles.skipTxt}>Open without a note</Text>
+              </Pressable>
+            ) : (
+              <Pressable onPress={close} disabled={busy} style={styles.skip} accessibilityRole="button">
+                <Text style={styles.skipTxt}>Not now</Text>
+              </Pressable>
+            )}
 
-            <Pressable onPress={close} disabled={busy} style={styles.skip} accessibilityRole="button">
-              <Text style={styles.skipTxt}>Not now</Text>
-            </Pressable>
-          </ScrollView>
+            {note.trim() ? (
+              <Pressable onPress={close} disabled={busy} style={styles.skipQuiet} accessibilityRole="button">
+                <Text style={styles.skipQuietTxt}>Not now</Text>
+              </Pressable>
+            ) : null}
+          </View>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -184,28 +178,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(214,180,119,0.28)',
     backgroundColor: Colors.bgCard,
-    maxHeight: '88%',
   },
   inner: {
     padding: 20,
     gap: 10,
-  },
-  iconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Colors.accentSoft,
-    borderWidth: 1,
-    borderColor: 'rgba(214,180,119,0.35)',
-  },
-  eyebrow: {
-    color: Colors.accent,
-    fontSize: 11,
-    fontFamily: Fonts.sansSemi,
-    letterSpacing: 1,
-    textTransform: 'uppercase',
   },
   title: {
     color: Colors.text,
@@ -223,6 +199,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
+    marginTop: 2,
   },
   topicChip: {
     paddingHorizontal: 10,
@@ -237,16 +214,8 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: Fonts.sansMedium,
   },
-  noteLabel: {
-    color: Colors.textMuted,
-    fontSize: 11,
-    fontFamily: Fonts.sansSemi,
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
-    marginTop: 4,
-  },
   noteInput: {
-    minHeight: 56,
+    minHeight: 52,
     maxHeight: 88,
     borderWidth: 1,
     borderColor: Colors.borderStrong,
@@ -258,6 +227,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: Fonts.sans,
     textAlignVertical: 'top',
+    marginTop: 4,
   },
   noteMeta: {
     flexDirection: 'row',
@@ -266,40 +236,32 @@ const styles = StyleSheet.create({
   },
   noteError: { color: Colors.danger, fontSize: 12, flex: 1, paddingRight: 8 },
   noteCount: { color: Colors.textMuted, fontSize: 11, fontFamily: Fonts.sansMedium },
-  hint: {
-    color: Colors.textMuted,
-    fontSize: 12,
-    fontFamily: Fonts.sans,
-  },
   primary: {
     backgroundColor: Colors.accent,
     borderRadius: Radii.full,
     paddingVertical: 13,
     alignItems: 'center',
-    marginTop: 4,
+    marginTop: 6,
   },
   primaryTxt: {
     color: Colors.bg,
     fontFamily: Fonts.sansBold,
     fontSize: 15,
   },
-  secondary: {
-    borderRadius: Radii.full,
-    borderWidth: 1,
-    borderColor: Colors.borderStrong,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  secondaryTxt: {
-    color: Colors.text,
-    fontFamily: Fonts.sansSemi,
-    fontSize: 14,
-  },
   skip: {
     alignItems: 'center',
     paddingVertical: 10,
   },
   skipTxt: {
+    color: Colors.text,
+    fontSize: 14,
+    fontFamily: Fonts.sansSemi,
+  },
+  skipQuiet: {
+    alignItems: 'center',
+    paddingBottom: 4,
+  },
+  skipQuietTxt: {
     color: Colors.textMuted,
     fontSize: 13,
     fontFamily: Fonts.sansMedium,

@@ -197,11 +197,20 @@ export async function ensureSuryaUser() {
 
 export async function insertNotification({ userId, title, body, personId, action, askId }) {
   if (!userId || !title) return;
-  await query(
-    `INSERT INTO notifications (id, user_id, title, body, time_label, person_id, unread, action, ask_id)
-     VALUES ($1,$2,$3,$4,'Just now',$5,TRUE,$6,$7)`,
-    [newId('n'), userId, title, body || '', personId || null, action || null, askId || null]
-  ).catch(() => {});
+  try {
+    await query(
+      `INSERT INTO notifications (id, user_id, title, body, time_label, person_id, unread, action, ask_id)
+       VALUES ($1,$2,$3,$4,'Just now',$5,TRUE,$6,$7)`,
+      [newId('n'), userId, title, body || '', personId || null, action || null, askId || null]
+    );
+  } catch (err) {
+    console.warn('insertNotification failed', {
+      userId,
+      action,
+      askId,
+      error: err?.message || String(err),
+    });
+  }
 }
 
 export async function linkUsers(a, b) {

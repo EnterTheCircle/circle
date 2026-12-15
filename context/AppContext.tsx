@@ -1185,20 +1185,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       askId: n.ask_id || undefined,
     }));
     setNotifications((prev) => {
-      const byId = new Map<string, AppNotification>();
-      for (const n of remote) byId.set(n.id, n);
-      for (const n of prev) {
-        if (!byId.has(n.id)) byId.set(n.id, n);
-      }
-      const seen = new Set<string>();
-      const out: AppNotification[] = [];
-      for (const n of byId.values()) {
-        const key = `${n.title}|${n.body}|${n.personId || ''}|${n.action || ''}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push(n);
-      }
-      return out
+      // Prefer server rows by id — never collapse distinct Pulses that share title/body.
+      const remoteIds = new Set(remote.map((n) => n.id));
+      const prevOnly = prev.filter((n) => !remoteIds.has(n.id));
+      return [...remote, ...prevOnly]
         .filter((n) => !clearedNotifIdsRef.current.has(n.id))
         .map((n) => polishNotification(n, introsRef.current));
     });
@@ -1212,7 +1202,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (primed.has(n.id) || !n.unread) continue;
       primed.add(n.id);
       if (isBridgeContactNotice(n, introsRef.current)) continue;
-      const isNote = !!n.askId && n.askId.startsWith('note_');
+      const isNote =
+        n.action === 'note' || (!!n.askId && n.askId.startsWith('note_'));
       const opensNote = noteOpenForNotification(n, introsRef.current);
       if (isNote && !settings.notes) continue;
       if ((n.action === 'connect' || n.action === 'invite_confirm') && !settings.newConnections) {

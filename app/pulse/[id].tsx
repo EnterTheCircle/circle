@@ -98,7 +98,7 @@ export default function NoteScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<{ scrollToEnd: (opts?: { animated?: boolean }) => void } | null>(null);
-  const { showToast, refreshNotes } = useApp();
+  const { showToast, refreshNotes, refreshNotifications } = useApp();
   const [thread, setThread] = useState<NoteThreadDto | null>(null);
   const [openError, setOpenError] = useState('');
   const [draft, setDraft] = useState('');
@@ -260,12 +260,20 @@ export default function NoteScreen() {
         setGateBody(body);
         setReported(false);
         setDraft(body);
+        showToast(
+          res.code === 'waiting'
+            ? 'Waiting on their reply'
+            : res.code === 'off_topic' || res.code === 'pitch' || res.code === 'spam'
+              ? 'Not delivered — outside their open topics'
+              : res.error || 'Not delivered'
+        );
         return;
       }
       hapticSuccess();
       setDraft('');
       setThread(res.thread);
       void refreshNotes();
+      void refreshNotifications();
     } finally {
       setBusy(false);
     }

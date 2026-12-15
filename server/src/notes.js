@@ -3,6 +3,7 @@
  */
 import { newId } from './auth.js';
 import { query } from './db.js';
+import { insertNotification } from './people.js';
 
 export const NOTE_MAX = 300;
 export const NOTE_STREAK = 2;
@@ -848,18 +849,18 @@ export async function sendMessage(userId, threadId, body) {
   );
   const { rows: me } = await query(`SELECT name FROM users WHERE id = $1`, [userId]);
   const fromName = firstName(me[0]?.name || 'Someone');
-  await query(
-    `INSERT INTO notifications (id, user_id, title, body, time_label, person_id, unread, action, ask_id)
-     VALUES ($1,$2,$3,$4,'Just now',$5,TRUE,'note',$6)`,
-    [
-      newId('n'),
-      peerId,
-      `Pulse from ${fromName}`,
-      text.slice(0, 80),
-      userId,
-      thread.id,
-    ]
-  ).catch(() => {});
+  try {
+    await insertNotification({
+      userId: peerId,
+      title: `Pulse from ${fromName}`,
+      body: text.slice(0, 80),
+      personId: userId,
+      action: 'note',
+      askId: thread.id,
+    });
+  } catch (err) {
+    console.warn('pulse notify failed', thread.id, err?.message || err);
+  }
   const fresh = await getThread(userId, thread.id);
   return { ok: true, thread: fresh };
 }
@@ -1087,11 +1088,14 @@ async function deliverAllowedGateReport(report) {
   );
   const { rows: me } = await query(`SELECT name FROM users WHERE id = $1`, [userId]);
   const fromName = firstName(me[0]?.name || 'Someone');
-  await query(
-    `INSERT INTO notifications (id, user_id, title, body, time_label, person_id, unread, action, ask_id)
-     VALUES ($1,$2,$3,$4,'Just now',$5,TRUE,'note',$6)`,
-    [newId('n'), peerId, `Pulse from ${fromName}`, text.slice(0, 80), userId, thread.id]
-  ).catch(() => {});
+  await insertNotification({
+    userId: peerId,
+    title: `Pulse from ${fromName}`,
+    body: text.slice(0, 80),
+    personId: userId,
+    action: 'note',
+    askId: thread.id,
+  });
   return { delivered: true, detail: 'Sent into the Pulse chat.' };
 }
 
@@ -1210,18 +1214,14 @@ export async function closeThread(userId, threadId) {
   const peerId = raw.a_id === userId ? raw.b_id : raw.a_id;
   const { rows: me } = await query(`SELECT name FROM users WHERE id = $1`, [userId]);
   const fromName = firstName(me[0]?.name || 'Someone');
-  await query(
-    `INSERT INTO notifications (id, user_id, title, body, time_label, person_id, unread, action, ask_id)
-     VALUES ($1,$2,$3,$4,'Just now',$5,TRUE,'note',$6)`,
-    [
-      newId('n'),
-      peerId,
-      `${fromName} closed the Pulse`,
-      'This chat is closed. A new intro is needed to Pulse again.',
-      userId,
-      raw.id,
-    ]
-  ).catch(() => {});
+  await insertNotification({
+    userId: peerId,
+    title: `${fromName} closed the Pulse`,
+    body: 'This chat is closed. Open again from Intros when you’re ready.',
+    personId: userId,
+    action: 'note',
+    askId: raw.id,
+  });
   const fresh = await getThread(userId, raw.id);
   return { ok: true, thread: fresh };
 }
