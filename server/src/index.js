@@ -1133,6 +1133,8 @@ app.put('/me/profile', async (req, res) => {
     const photo = has('photo') ? f.photo ?? null : null;
     const interests = has('interests') ? f.interests ?? [] : null;
     const openTo = has('openTo') || has('open_to') ? f.openTo ?? null : null;
+    const dateOfBirth =
+      has('dateOfBirth') || has('date_of_birth') || has('dob') ? f.dateOfBirth ?? null : null;
     const privacy = b.privacy && typeof b.privacy === 'object' ? b.privacy : null;
 
     await query(
@@ -1148,6 +1150,7 @@ app.put('/me/profile', async (req, res) => {
            interests = COALESCE($10::jsonb, interests),
            privacy = COALESCE($11::jsonb, privacy),
            open_to = COALESCE($12, open_to),
+           date_of_birth = COALESCE($13, date_of_birth),
            updated_at = NOW()
        WHERE user_id = $1`,
       [
@@ -1163,6 +1166,7 @@ app.put('/me/profile', async (req, res) => {
         interests ? JSON.stringify(interests) : null,
         privacy ? JSON.stringify(privacy) : null,
         openTo,
+        dateOfBirth,
       ]
     );
 

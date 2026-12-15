@@ -132,6 +132,7 @@ export async function migrate() {
     ALTER TABLE profiles ADD COLUMN IF NOT EXISTS pronouns TEXT NOT NULL DEFAULT '';
     ALTER TABLE profiles ADD COLUMN IF NOT EXISTS privacy JSONB NOT NULL DEFAULT '{}'::jsonb;
     ALTER TABLE profiles ADD COLUMN IF NOT EXISTS open_to TEXT NOT NULL DEFAULT 'Catch-up, Opportunities, Work';
+    ALTER TABLE profiles ADD COLUMN IF NOT EXISTS date_of_birth TEXT NOT NULL DEFAULT '';
 
     CREATE TABLE IF NOT EXISTS phone_otps (
       phone TEXT PRIMARY KEY,

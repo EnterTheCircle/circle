@@ -5,7 +5,7 @@ export const OPEN_TO_OPTIONS = [
   { id: 'Opportunities', label: 'Professional opportunities', short: 'Opportunities', icon: 'briefcase-outline', chip: 'Share opportunity' },
   { id: 'Work', label: 'Work-related discussions', short: 'Work', icon: 'construct-outline', chip: 'Work question' },
   { id: 'Events', label: 'Event invitations', short: 'Events', icon: 'calendar-outline', chip: 'Event invite' },
-  { id: 'Advice', label: 'Advice and mentorship', short: 'Advice', icon: 'bulb-outline', chip: 'Ask for advice' },
+  { id: 'Advice', label: 'Advice and mentorship', short: 'Advice and mentorship', icon: 'bulb-outline', chip: 'Ask for advice' },
 ] as const;
 
 export type OpenToChip = (typeof OPEN_TO_OPTIONS)[number]['id'];

@@ -5,15 +5,15 @@ import { Colors, Fonts, Spacing } from '@/constants/theme';
 const SECTIONS: { title: string; body: string }[] = [
   {
     title: 'What we collect',
-    body: 'Phone number (account key), optional email, name, profile photo, city, profession, interests, Open to topics, device contacts you choose to share for matching, and usage events needed to run Circle Pulse and intros.',
+    body: 'Phone number (account key), optional email, name, date of birth (age check only), profile photo, city, profession, interests, Open to topics, device contacts you choose to share for matching, and usage events needed to run Circle Pulse and intros.',
   },
   {
     title: 'How we use it',
-    body: 'To create your account, show people you know, power warm introductions, deliver Circle Pulse, and keep the product secure. We do not sell your personal data.',
+    body: 'To create your account, confirm you are 18+, show people you know, power warm introductions, deliver Circle Pulse, and keep the product secure. We do not sell your personal data.',
   },
   {
     title: 'Who can see what',
-    body: 'Direct Circle connections see more of your profile. Friends-of-friends follow your privacy toggles (including Ghost mode). Pulse stays between participants. Contact details you type in a Pulse are shared only with that person.',
+    body: 'Direct Circle connections see more of your profile. Date of birth is never shown to other members. Friends-of-friends follow your privacy toggles (including Ghost mode). Pulse stays between participants. Contact details you type in a Pulse are shared only with that person.',
   },
   {
     title: 'Retention & deletion',

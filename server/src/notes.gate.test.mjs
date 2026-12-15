@@ -50,6 +50,11 @@ const cases = [
   ['Buy crypto now', floor, { ok: false, code: 'spam', reason: 'Spam.' }, true],
   ['Anything at all', floorOnly, null, true],
   ['', floor, null, false],
+  // Safety always — even with Open floor
+  ['What the fuck', floor, null, false],
+  ['See data:image/png;base64,aaaa', open, null, false],
+  ['Here’s my file report.pdf', open, null, false],
+  ['Hey shit happens', open, null, false],
 ];
 
 let fail = 0;

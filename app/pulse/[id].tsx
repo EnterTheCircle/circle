@@ -38,6 +38,7 @@ import {
   promptForChip,
   type OpenToChip,
 } from '@/lib/openTo';
+import { clientPulseSafety } from '@/lib/pulseSafety';
 
 const MAX = 240;
 const localOpenToKey = (threadId: string) => `circle.pulse.myOpenTo.${threadId}`;
@@ -233,6 +234,16 @@ export default function NoteScreen() {
     if (!thread || busy) return;
     const body = text.trim();
     if (!body) return;
+    const safe = clientPulseSafety(body);
+    if (!safe.ok) {
+      hapticWarning();
+      setGate(safe.error);
+      setGateCode(/attach/i.test(safe.error) ? 'attachment' : 'profanity');
+      setGateBody(body);
+      setReported(false);
+      setDraft(body);
+      return;
+    }
     hapticLight();
     setBusy(true);
     clearGate();

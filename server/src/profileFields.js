@@ -141,6 +141,36 @@ export function sanitizeProfileBody(b = {}) {
     out.bio = clamp(b.bio, 240);
   }
 
+  if (has('dateOfBirth') || has('date_of_birth') || has('dob')) {
+    const raw = scrubText(b.dateOfBirth ?? b.date_of_birth ?? b.dob ?? '');
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+    if (!m) {
+      errors.push('Date of birth is required.');
+    } else {
+      const y = Number(m[1]);
+      const mo = Number(m[2]);
+      const d = Number(m[3]);
+      const birth = new Date(Date.UTC(y, mo - 1, d));
+      const valid =
+        birth.getUTCFullYear() === y &&
+        birth.getUTCMonth() === mo - 1 &&
+        birth.getUTCDate() === d;
+      if (!valid) {
+        errors.push('Enter a valid date of birth.');
+      } else {
+        const now = new Date();
+        let age = now.getUTCFullYear() - y;
+        const hadBirthday =
+          now.getUTCMonth() > mo - 1 ||
+          (now.getUTCMonth() === mo - 1 && now.getUTCDate() >= d);
+        if (!hadBirthday) age -= 1;
+        if (age < 18) errors.push('You must be 18 or older to join Circle.');
+        else if (age > 120) errors.push('Enter a valid date of birth.');
+        else out.dateOfBirth = raw;
+      }
+    }
+  }
+
   if (errors.length) return { ok: false, error: errors[0] };
   return { ok: true, fields: out };
 }

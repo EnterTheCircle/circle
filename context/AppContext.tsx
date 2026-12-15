@@ -173,6 +173,8 @@ type ProfileState = {
   first10k: boolean;
   /** What they’re open to on Circle notes */
   openTo: string;
+  /** YYYY-MM-DD — account only, never shown to others */
+  dateOfBirth: string;
   /** 2–3 letters on orbit when first name is long */
   orbitInitials: string;
 };
@@ -323,6 +325,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     photo: defaultAvatar('circle-member'),
     first10k: true,
     openTo: 'Catch-up, Opportunities, Work',
+    dateOfBirth: '',
     orbitInitials: '',
   });
   const [saved, setSaved] = useState<SavedPerson[]>([]);
@@ -632,6 +635,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             photo: hasRealPhoto(parsed.photo) ? parsed.photo! : defaultAvatar(),
             first10k: false,
             openTo: parsed.openTo || 'Catch-up, Opportunities, Work',
+            dateOfBirth: parsed.dateOfBirth || '',
             orbitInitials: parsed.orbitInitials || '',
           };
           setProfile(next);
@@ -653,6 +657,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             photo: defaultAvatar(),
             first10k: false,
             openTo: 'Catch-up, Opportunities, Work',
+            dateOfBirth: '',
             orbitInitials: '',
           };
           setProfile(next);
@@ -697,6 +702,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     linkedinHandle:
                       str(pr.linkedin_handle) || str(pr.linkedinHandle) || prev.linkedinHandle,
                     openTo: str(pr.open_to) || str(pr.openTo) || prev.openTo,
+                    dateOfBirth:
+                      str(pr.date_of_birth) ||
+                      str(pr.dateOfBirth) ||
+                      prev.dateOfBirth ||
+                      '',
                   };
                   // Local has a picture the server can't share — convert and push.
                   if (!isShareablePhoto(serverPhoto) && hasRealPhoto(prev.photo)) {
@@ -930,6 +940,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           linkedinHandle:
             str(pr.linkedin_handle) || str(pr.linkedinHandle) || prev.linkedinHandle,
           openTo: str(pr.open_to) || str(pr.openTo) || prev.openTo,
+          dateOfBirth:
+            str(pr.date_of_birth) || str(pr.dateOfBirth) || prev.dateOfBirth || '',
         };
         if (!isShareablePhoto(serverPhoto) && hasRealPhoto(prev.photo)) {
           void (async () => {
@@ -1032,6 +1044,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       'interests',
       'linkedinHandle',
       'openTo',
+      'dateOfBirth',
     ] as const;
     const body: Record<string, unknown> = {};
     for (const k of keys) {

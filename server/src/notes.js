@@ -78,9 +78,22 @@ function firstName(full) {
 const SOCIAL_OFFTOPIC =
   /\b(party|parties|rave|club|nightlife|hook\s*up|hookup|netflix and chill|dtf|down bad|booty|netflix\s*&\s*chill|one[\s-]?night|friends with benefits|fwb|tinder|hinge|bumble|dating|date me|wanna date|let'?s date|come over|come thru|come through|drinks tonight|get drinks|get wasted|get lit|smash|netflix)\b/i;
 
+/** Always blocked — Pulse is text-only. */
+const ATTACHMENT_BLOCK =
+  /data:image\/|data:application\/|data:video\/|data:audio\/|file:\/\/|content:\/\/|blob:|!\[[^\]]*\]\([^)]+\)|\[attachment\]|\b(sent\s+an?\s+)?attachment\b|\b(photo|image|video|file|document)\s+attached\b|\.(pdf|docx?|xlsx?|pptx?|zip|rar|7z|heic|mov|mp4|avi)(\b|$)/i;
+
+const PROFANITY_BLOCK =
+  /\b(fuck(?:ing|ed|er)?|shit(?:ty|hole)?|bitch(?:es|y)?|asshole|cunt|cock|dick|pussy|bastard|motherfuck(?:er|ing)?|nigg(?:a|er)|fag(?:got)?|retard(?:ed)?|whore|slut|rape(?:d|ist)?|suck\s*my|go\s*to\s*hell)\b/i;
+
 /** Open floor — recipient allows any topic in this Pulse (no topic gate). */
 export function isOpenFloor(openTo) {
   return /\bopen[\s-]?floor\b/i.test(String(openTo || ''));
+}
+
+function looksLikeAttachment(text) {
+  if (ATTACHMENT_BLOCK.test(text)) return true;
+  if (/[A-Za-z0-9+/]{120,}={0,2}/.test(String(text).replace(/\s/g, ''))) return true;
+  return false;
 }
 
 export function heuristicCheck(body, openTo) {
@@ -89,7 +102,22 @@ export function heuristicCheck(body, openTo) {
   if (text.length > NOTE_MAX) {
     return { ok: false, code: 'too_long', reason: `Keep it under ${NOTE_MAX} characters.` };
   }
-  // Open floor: length/empty only — no topic / social blocks.
+  // Always on — even with Open floor.
+  if (looksLikeAttachment(text)) {
+    return {
+      ok: false,
+      code: 'attachment',
+      reason: 'Pulse is text only for now — no attachments.',
+    };
+  }
+  if (PROFANITY_BLOCK.test(text)) {
+    return {
+      ok: false,
+      code: 'profanity',
+      reason: 'Keep it respectful — that language isn’t allowed on Pulse.',
+    };
+  }
+  // Open floor: after safety checks, skip topic / social blocks.
   if (isOpenFloor(openTo)) {
     return { ok: true, code: 'ok', reason: '' };
   }
@@ -184,7 +212,8 @@ export function gateNoteBody(body, openTo, ai = null) {
   if (!heur.ok) {
     return { ok: false, code: heur.code, error: heur.reason };
   }
-  // Open floor — no topic / AI veto. Reciprocal streak still enforced on send.
+  // Open floor — no topic / AI veto after safety heuristics.
+  // Reciprocal streak still enforced on send.
   if (isOpenFloor(open)) {
     return { ok: true, code: 'ok', error: '' };
   }

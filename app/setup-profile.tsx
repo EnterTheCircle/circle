@@ -24,6 +24,7 @@ import {
 } from '@/lib/openTo';
 import { LIMITS, derivedInitials, nameNeedsInitials } from '@/lib/inputLimits';
 import { validateProfileFields } from '@/lib/profileFields';
+import { composeDobIso, parseDobIso, type DobParts } from '@/lib/dob';
 
 function splitName(full: string) {
   const parts = full.trim().split(/\s+/).filter(Boolean);
@@ -56,6 +57,7 @@ export default function SetupProfileScreen() {
   const [busy, setBusy] = useState(false);
   const [openChips, setOpenChips] = useState<string[]>(() => parseOpenTo(profile.openTo));
   const [openFloor, setOpenFloor] = useState(() => hasOpenFloor(profile.openTo));
+  const [dob, setDob] = useState<DobParts>(() => parseDobIso(profile.dateOfBirth));
   const [orbitInitials, setOrbitInitials] = useState(
     profile.orbitInitials || derivedInitials(seeded.firstName, seeded.lastName)
   );
@@ -77,6 +79,7 @@ export default function SetupProfileScreen() {
       pronouns,
       interests,
       photo: shareable || undefined,
+      dateOfBirth: composeDobIso(dob),
     });
     if (!checked.ok) {
       showToast(checked.error);
@@ -99,6 +102,7 @@ export default function SetupProfileScreen() {
         company: checked.company,
         pronouns: checked.pronouns,
         interests: checked.interests,
+        dateOfBirth: checked.dateOfBirth,
         languages: languages
           .split(/[,/|]/)
           .map((s) => s.trim())
@@ -138,7 +142,7 @@ export default function SetupProfileScreen() {
 
       <Text style={styles.title}>Make this you</Text>
       <Text style={styles.subtitle}>
-        First name, last name, location, and profession are required so people can recognize you.
+        Name, date of birth, location, and profession are required so people can recognize you.
       </Text>
 
       <View style={styles.photoRow}>
@@ -207,6 +211,47 @@ export default function SetupProfileScreen() {
           autoCapitalize="characters"
         />
       ) : null}
+
+      <Text style={styles.label}>Date of birth *</Text>
+      <View style={styles.dobRow}>
+        <TextInput
+          value={dob.month}
+          onChangeText={(t) =>
+            setDob((p) => ({ ...p, month: t.replace(/\D/g, '').slice(0, 2) }))
+          }
+          placeholder="MM"
+          placeholderTextColor={Colors.textMuted}
+          keyboardType="number-pad"
+          maxLength={2}
+          style={[styles.input, styles.dobInput]}
+          accessibilityLabel="Birth month"
+        />
+        <TextInput
+          value={dob.day}
+          onChangeText={(t) =>
+            setDob((p) => ({ ...p, day: t.replace(/\D/g, '').slice(0, 2) }))
+          }
+          placeholder="DD"
+          placeholderTextColor={Colors.textMuted}
+          keyboardType="number-pad"
+          maxLength={2}
+          style={[styles.input, styles.dobInput]}
+          accessibilityLabel="Birth day"
+        />
+        <TextInput
+          value={dob.year}
+          onChangeText={(t) =>
+            setDob((p) => ({ ...p, year: t.replace(/\D/g, '').slice(0, 4) }))
+          }
+          placeholder="YYYY"
+          placeholderTextColor={Colors.textMuted}
+          keyboardType="number-pad"
+          maxLength={4}
+          style={[styles.input, styles.dobYear]}
+          accessibilityLabel="Birth year"
+        />
+      </View>
+      <Text style={styles.dobHint}>Private · you must be 18+</Text>
 
       <Field
         label="Pronouns (optional)"
@@ -413,5 +458,13 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     marginTop: 8,
     marginBottom: 16,
+  },
+  dobRow: { flexDirection: 'row', gap: 8, marginBottom: 4 },
+  dobInput: { flex: 1, textAlign: 'center' },
+  dobYear: { flex: 1.4, textAlign: 'center' },
+  dobHint: {
+    color: Colors.textMuted,
+    fontSize: 11,
+    marginBottom: 12,
   },
 });

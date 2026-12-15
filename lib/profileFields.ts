@@ -1,6 +1,7 @@
 import { LIMITS, clampField } from '@/lib/inputLimits';
 import { isKnownUsLocation } from '@/lib/usLocations';
 import { isShareablePhoto } from '@/lib/avatars';
+import { validateDobIso } from '@/lib/dob';
 
 /** Strip control chars / zero-width junk. */
 export function scrubText(raw: string): string {
@@ -58,6 +59,8 @@ export type ProfileFieldInput = {
   pronouns?: string;
   interests?: string | string[];
   photo?: string | null;
+  /** YYYY-MM-DD — required on signup / profile save. */
+  dateOfBirth?: string;
 };
 
 export type ProfileFieldResult =
@@ -71,11 +74,12 @@ export type ProfileFieldResult =
       company: string;
       pronouns: string;
       interests: string[];
+      dateOfBirth: string;
       photo?: string;
     }
   | { ok: false; error: string };
 
-/** Required: first, last, location, profession. Optional: company, pronouns, interests. */
+/** Required: first, last, location, profession, date of birth. Optional: company, pronouns, interests. */
 export function validateProfileFields(input: ProfileFieldInput): ProfileFieldResult {
   const firstName = sanitizeNamePart(input.firstName, LIMITS.firstName);
   const lastName = sanitizeNamePart(input.lastName, LIMITS.lastName);
@@ -108,6 +112,9 @@ export function validateProfileFields(input: ProfileFieldInput): ProfileFieldRes
     return { ok: false, error: 'Pronouns look invalid.' };
   }
 
+  const dob = validateDobIso(String(input.dateOfBirth || ''));
+  if (!dob.ok) return { ok: false, error: dob.error };
+
   let photo: string | undefined;
   if (input.photo != null && String(input.photo).trim()) {
     const p = String(input.photo).trim();
@@ -131,6 +138,7 @@ export function validateProfileFields(input: ProfileFieldInput): ProfileFieldRes
     company,
     pronouns,
     interests,
+    dateOfBirth: dob.iso,
     photo,
   };
 }
