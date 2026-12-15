@@ -5,11 +5,12 @@ import { Avatar, PrimaryButton } from '@/components/ui';
 import { activeCircle } from '@/constants/mockData';
 import { Colors, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
+import { canMessagePerson } from '@/lib/introGate';
 import { pickTodaysPerson } from '@/lib/todaysPerson';
 
 export function TodaysPersonCard() {
   const router = useRouter();
-  const { connectionRecords, markReachedOut, confirmCatchUp, showToast } = useApp();
+  const { connectionRecords, markReachedOut, confirmCatchUp, showToast, intros, notes } = useApp();
   const [caughtUp, setCaughtUp] = useState(false);
 
   const pick = useMemo(
@@ -19,6 +20,8 @@ export function TodaysPersonCard() {
 
   if (!pick || caughtUp) return null;
   const { person, reason } = pick;
+  const showMessage =
+    person.layer === 'known' || canMessagePerson(person, intros, notes);
 
   return (
     <View style={styles.card}>
@@ -36,6 +39,7 @@ export function TodaysPersonCard() {
         </View>
       </Pressable>
       <View style={styles.actions}>
+        {showMessage ? (
         <PrimaryButton
           title={person.layer === 'known' ? 'Add to Circle' : 'Message'}
           onPress={async () => {
@@ -54,6 +58,7 @@ export function TodaysPersonCard() {
           }}
           style={{ flex: 1 }}
         />
+        ) : null}
         <PrimaryButton
           title="We caught up"
           variant="secondary"

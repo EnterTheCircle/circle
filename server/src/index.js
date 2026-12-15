@@ -1927,7 +1927,13 @@ app.post('/notes', async (req, res) => {
     const peerId = String(req.body.peerId || '');
     const introId = req.body.introId ? String(req.body.introId) : '';
     const result = await openThread(user.id, peerId, introId);
-    if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
+    if (!result.ok) {
+      return res.status(400).json({
+        ok: false,
+        error: result.error,
+        code: result.code || undefined,
+      });
+    }
     res.json({ ok: true, thread: result.thread });
   } catch (err) {
     console.error(err);

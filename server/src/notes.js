@@ -542,17 +542,27 @@ export async function openThread(userId, peerId, introId) {
   const { rows: existing } = await query(`SELECT * FROM note_threads WHERE pair_key = $1`, [key]);
   if (existing[0]) {
     const thread = await maybeExpire(existing[0]);
-    // Closed is deliberate — do not reopen from Message. Expired may resume.
+    // Closed is deliberate — only a *new* intro channel may reopen.
     if (thread.status === 'closed') {
-      const fresh = await getThread(userId, thread.id);
-      return {
-        ok: false,
-        code: 'closed',
-        error: 'This Pulse was closed. Ask for a new intro if you want to talk again.',
-        thread: fresh,
-      };
-    }
-    if (thread.status === 'expired') {
+      const reopenIntroId = gate.intro?.id || introId || null;
+      const freshIntro = reopenIntroId && reopenIntroId !== thread.intro_id;
+      if (!freshIntro) {
+        const fresh = await getThread(userId, thread.id);
+        return {
+          ok: false,
+          code: 'closed',
+          error: 'This Pulse was closed. Ask for a new intro if you want to talk again.',
+          thread: fresh,
+        };
+      }
+      await query(
+        `UPDATE note_threads
+         SET status = 'open', intro_id = $2,
+             expires_at = NOW() + ($3 || ' days')::interval, updated_at = NOW()
+         WHERE id = $1`,
+        [thread.id, reopenIntroId, String(NOTE_TTL_DAYS)]
+      );
+    } else if (thread.status === 'expired') {
       await query(
         `UPDATE note_threads
          SET status = 'open', intro_id = COALESCE($2, intro_id),
@@ -603,12 +613,11 @@ export async function openThread(userId, peerId, introId) {
       ]
     );
   } catch (err) {
-    // Parallel openThread races hit UNIQUE(pair_key) — reuse the winner.
+    // Parallel openThread races hit UNIQUE(pair_key) — reuse the winner (same closed rules).
     if (err && (err.code === '23505' || /unique|duplicate/i.test(String(err.message || '')))) {
       const { rows: raced } = await query(`SELECT * FROM note_threads WHERE pair_key = $1`, [key]);
       if (raced[0]) {
-        const fresh = await getThread(userId, raced[0].id);
-        return { ok: true, thread: fresh };
+        return openThread(userId, peerId, introId);
       }
     }
     throw err;
