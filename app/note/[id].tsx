@@ -489,6 +489,8 @@ export default function NoteScreen() {
             ) : null}
             {closed ? (
               <Text style={styles.wait}>Chat closed. Open a new note to continue.</Text>
+            ) : thread?.relationshipEnded ? (
+              <Text style={styles.wait}>Notes aren’t available anymore</Text>
             ) : thread?.waitingOnThem ? (
               <Text style={styles.wait}>Waiting for {peer?.firstName || 'them'} to reply</Text>
             ) : thread?.status === 'expired' ? (
@@ -579,7 +581,17 @@ export default function NoteScreen() {
                     setDraft(t.slice(0, MAX));
                     if (gate) clearGate();
                   }}
-                  placeholder={locked ? 'Waiting on them' : 'Write a note…'}
+                  placeholder={
+                    locked
+                      ? thread?.relationshipEnded
+                        ? 'Notes aren’t available'
+                        : thread?.waitingOnThem
+                          ? 'Waiting on them'
+                          : closed
+                            ? 'Chat closed'
+                            : 'Can’t send right now'
+                      : 'Write a note…'
+                  }
                   placeholderTextColor={Colors.textMuted}
                   style={styles.input}
                   multiline

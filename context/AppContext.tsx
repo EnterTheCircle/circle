@@ -219,7 +219,7 @@ type AppContextValue = {
   pendingIntroCount: number;
   /** Unread updates + intros that need Approve/Share (bell badge). */
   attentionCount: number;
-  respondIntro: (id: string, action: 'accept' | 'decline') => Promise<void>;
+  respondIntro: (id: string, action: 'accept' | 'decline') => Promise<boolean>;
   refreshNotifications: () => Promise<void>;
   /** 2nd-degree: ask a specific mutual (or primary via) to intro you to this person */
   requestIntro: (
@@ -1242,25 +1242,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const res = await api.respondIntro(token, id, action);
           if (!res.ok) {
             showToast(res.error);
-            return;
+            return false;
           }
           await refreshIntros();
-          // Reveal ghost identity once contact is shared.
+          // Reveal ghost identity once Notes are open.
           if (action === 'accept') void refreshNetwork();
           if (action === 'decline') {
             hapticWarning();
             showToast('Declined');
           } else if (res.status === 'awaiting_target') {
             hapticSuccess();
-            showToast('Approved · waiting on them');
+            showToast('Approved · waiting on them to open Notes');
           } else if (res.status === 'channel_open') {
             hapticSuccess();
-            showToast('Introduction accepted');
+            showToast('Notes open');
           } else {
             hapticSuccess();
             showToast('Done');
           }
-          return;
+          return true;
         }
       }
       persistIntros(
@@ -1281,6 +1281,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         hapticSuccess();
         showToast('Updated');
       }
+      return true;
     },
     [demoMode, intros, persistIntros, refreshIntros, refreshNetwork, showToast]
   );

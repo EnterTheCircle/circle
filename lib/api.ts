@@ -25,6 +25,8 @@ export type NoteThreadDto = {
   myOpenTo?: string;
   canSend: boolean;
   waitingOnThem: boolean;
+  /** True when Circle/intro link is gone — history may remain but sending is locked. */
+  relationshipEnded?: boolean;
   consecutive: number;
   reciprocated: boolean;
   unread: boolean;

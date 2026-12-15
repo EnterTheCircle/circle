@@ -77,20 +77,20 @@ function subtitle(item: IntroRequest, tab: 'received' | 'sent', tone: StatusTone
 
   if (tab === 'sent') {
     if (tone === 'pending') return `You asked ${bridge} to introduce you to ${target}`;
-    if (tone === 'approved') return `${bridge} approved · waiting on ${target} to share`;
+    if (tone === 'approved') return `${bridge} approved · waiting on ${target} to open Notes`;
     if (tone === 'connected') return `${bridge} introduced you to ${target}`;
     if (tone === 'rejected') return `${bridge} declined the intro to ${target}`;
     return '';
   }
   if (item.viewerRole === 'target') {
     if (tone === 'approved') return `${from} wants to meet you · via ${bridge}`;
-    if (tone === 'connected') return `You shared with ${from}`;
+    if (tone === 'connected') return `Notes open with ${from}`;
     if (tone === 'rejected') return `You declined ${from}`;
     return `${from} via ${bridge}`;
   }
   // bridge
   if (tone === 'pending') return `${from} asked you to introduce them to ${target}`;
-  if (tone === 'approved') return `You approved · waiting on ${target} to share`;
+  if (tone === 'approved') return `You approved · waiting on ${target} to open Notes`;
   if (tone === 'connected') return `You linked ${from} and ${target}`;
   if (tone === 'rejected') return `You declined ${from} → ${target}`;
   return `${from} → ${target}`;
@@ -231,6 +231,7 @@ function IntroductionsNative() {
   const noteLine = (n: NoteThreadDto) => {
     if (n.status === 'closed') return 'Chat closed';
     if (n.status === 'expired') return 'Ended · 5 days inactive';
+    if (n.relationshipEnded) return 'Notes aren’t available anymore';
     if (n.waitingOnThem) return 'Waiting for their reply';
     if (n.preview) return n.preview;
     if (n.openTo) return `Open to ${n.openTo}`;
@@ -255,10 +256,19 @@ function IntroductionsNative() {
 
   const confirmShare = async () => {
     if (!shareIntro) return;
+    const peerId = shareIntro.fromId;
+    const introId = shareIntro.id;
     setShareBusy(true);
     try {
-      await onRespond(shareIntro.id, 'accept');
+      const ok = await respondIntro(introId, 'accept');
+      if (!ok) return;
       setShareIntro(null);
+      if (peerId) {
+        router.push({
+          pathname: '/note/[id]',
+          params: { id: 'new', peerId, introId },
+        });
+      }
     } finally {
       setShareBusy(false);
     }
@@ -390,7 +400,7 @@ function IntroductionsNative() {
               {canAct ? (
                 <View style={styles.actionsCol}>
                   <PrimaryButton
-                    title={item.status === 'awaiting_target' ? 'Share' : 'Approve'}
+                    title={item.status === 'awaiting_target' ? 'Open note' : 'Approve'}
                     onPress={() => onTapShareOrApprove(item)}
                   />
                   <Pressable
@@ -406,7 +416,7 @@ function IntroductionsNative() {
                   {['approved', 'connected'].includes(tone) &&
                   item.viewerRole !== 'bridge' ? (
                     <PrimaryButton
-                      title="Message"
+                      title="Note"
                       onPress={() => {
                         hapticLight();
                         const peerId =

@@ -323,6 +323,7 @@ export function serializeThread(thread, messages, meId, peer, extras = {}) {
     myOpenTo: extras.myOpenTo || 'Catch-up, Opportunities, Work',
     canSend,
     waitingOnThem,
+    relationshipEnded: false,
     consecutive: lastFrom === meId ? count : 0,
     reciprocated: reciprocated(messages, thread.a_id, thread.b_id),
     unread: messages.length > 0 && lastFrom !== meId,
@@ -408,11 +409,23 @@ export async function openThread(userId, peerId, introId) {
   const id = newId('note');
   const topic = topicFromIntro(gate.intro);
   const [a, b] = [userId, peerId].sort();
-  await query(
-    `INSERT INTO note_threads (id, pair_key, intro_id, a_id, b_id, topic, status, expires_at)
-     VALUES ($1,$2,$3,$4,$5,$6,'open', NOW() + ($7 || ' days')::interval)`,
-    [id, key, gate.intro?.id || introId || null, a, b, topic, String(NOTE_TTL_DAYS)]
-  );
+  try {
+    await query(
+      `INSERT INTO note_threads (id, pair_key, intro_id, a_id, b_id, topic, status, expires_at)
+       VALUES ($1,$2,$3,$4,$5,$6,'open', NOW() + ($7 || ' days')::interval)`,
+      [id, key, gate.intro?.id || introId || null, a, b, topic, String(NOTE_TTL_DAYS)]
+    );
+  } catch (err) {
+    // Parallel openThread races hit UNIQUE(pair_key) — reuse the winner.
+    if (err && (err.code === '23505' || /unique|duplicate/i.test(String(err.message || '')))) {
+      const { rows: raced } = await query(`SELECT * FROM note_threads WHERE pair_key = $1`, [key]);
+      if (raced[0]) {
+        const fresh = await getThread(userId, raced[0].id);
+        return { ok: true, thread: fresh };
+      }
+    }
+    throw err;
+  }
   const fresh = await getThread(userId, id);
   return { ok: true, thread: fresh };
 }
