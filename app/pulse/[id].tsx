@@ -320,7 +320,7 @@ export default function NoteScreen() {
     const name = thread.peer?.firstName || 'them';
     Alert.alert(
       'Close chat?',
-      `This conversation will stop. You or ${name} can start a new Pulse later if you both still want to talk.`,
+      `This Pulse with ${name} will end. Message won’t be available again unless you open a new intro channel.`,
       [
         { text: 'Keep open', style: 'cancel' },
         {

@@ -13,6 +13,7 @@ import { useApp } from '@/context/AppContext';
 import type { NoteThreadDto } from '@/lib/api';
 import { hasRealPhoto } from '@/lib/avatars';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
+import { hasClosedMessageLink } from '@/lib/introGate';
 
 function firstName(full: string) {
   return (full || '').trim().split(/\s+/)[0] || full || 'Them';
@@ -312,7 +313,12 @@ export default function IntroductionsWeb() {
                 </View>
               ) : (
                 <View style={styles.actions}>
-                  {['approved', 'connected'].includes(tone) && item.viewerRole !== 'bridge' ? (
+                  {['approved', 'connected'].includes(tone) &&
+                  item.viewerRole !== 'bridge' &&
+                  !hasClosedMessageLink(
+                    item.viewerRole === 'target' ? item.fromId : item.toId,
+                    notes
+                  ) ? (
                     <PrimaryButton
                       title="Message"
                       onPress={() => {

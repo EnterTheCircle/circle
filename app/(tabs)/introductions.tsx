@@ -16,6 +16,7 @@ import { hasRealPhoto } from '@/lib/avatars';
 import IntroductionsWeb from '@/components/web/IntroductionsPage';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
 import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from '@/lib/feedback';
+import { hasClosedMessageLink } from '@/lib/introGate';
 import { PremiumBackdrop } from '@/components/PremiumBackdrop';
 
 export default function IntroductionsScreen() {
@@ -414,7 +415,11 @@ function IntroductionsNative() {
               ) : (
                 <View style={styles.actions}>
                   {['approved', 'connected'].includes(tone) &&
-                  item.viewerRole !== 'bridge' ? (
+                  item.viewerRole !== 'bridge' &&
+                  !hasClosedMessageLink(
+                    item.viewerRole === 'target' ? item.fromId : item.toId,
+                    notes
+                  ) ? (
                     <PrimaryButton
                       title="Message"
                       onPress={() => {

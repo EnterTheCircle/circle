@@ -542,7 +542,17 @@ export async function openThread(userId, peerId, introId) {
   const { rows: existing } = await query(`SELECT * FROM note_threads WHERE pair_key = $1`, [key]);
   if (existing[0]) {
     const thread = await maybeExpire(existing[0]);
-    if (thread.status === 'expired' || thread.status === 'closed') {
+    // Closed is deliberate — do not reopen from Message. Expired may resume.
+    if (thread.status === 'closed') {
+      const fresh = await getThread(userId, thread.id);
+      return {
+        ok: false,
+        code: 'closed',
+        error: 'This Pulse was closed. Ask for a new intro if you want to talk again.',
+        thread: fresh,
+      };
+    }
+    if (thread.status === 'expired') {
       await query(
         `UPDATE note_threads
          SET status = 'open', intro_id = COALESCE($2, intro_id),
@@ -977,7 +987,7 @@ export async function closeThread(userId, threadId) {
       newId('n'),
       peerId,
       `${fromName} closed the Pulse`,
-      'You can still open a new Pulse later if you’re both open to it.',
+      'This chat is closed. A new intro is needed to Pulse again.',
       userId,
       raw.id,
     ]

@@ -308,7 +308,7 @@ function CircleNative() {
                   (i.status === 'accepted' || i.status === 'channel_open')
               );
               if (isIdentityHidden(preview) && !introOk) return false;
-              return canMessagePerson(preview, intros);
+              return canMessagePerson(preview, intros, notes);
             })()}
             canAskIntro={canRequestIntroTo(preview.id, notes, intros)}
             bottomInset={0}

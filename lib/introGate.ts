@@ -17,6 +17,15 @@ export function hasActiveMessageLink(
   return (notes || []).some((n) => n.peer?.id === peerId && n.status === 'open');
 }
 
+/** Deliberately closed Pulse — Message stays off until a new channel opens. */
+export function hasClosedMessageLink(
+  peerId: string | undefined,
+  notes: NoteLike[] | undefined
+): boolean {
+  if (!peerId) return false;
+  return (notes || []).some((n) => n.peer?.id === peerId && n.status === 'closed');
+}
+
 /** Already waiting on an intro to this person. */
 export function hasPendingIntroTo(
   peerId: string | undefined,
@@ -35,12 +44,15 @@ export function hasPendingIntroTo(
  * Who can open Pulse: mutual Circle Direct, or an intro that already opened
  * a channel (`channel_open` / `accepted`). Not mid-approval (`awaiting_target`).
  * Known soft-adds never unlock Pulse without an intro channel.
+ * Closed chats never show Message.
  */
 export function canMessagePerson(
   person: Messageable | undefined | null,
-  intros: IntroRequest[] | undefined
+  intros: IntroRequest[] | undefined,
+  notes?: NoteLike[] | undefined
 ): boolean {
   if (!person?.id) return false;
+  if (hasClosedMessageLink(person.id, notes)) return false;
   if (person.degree === 1 && person.layer !== 'known') return true;
   return (intros || []).some(
     (i) =>

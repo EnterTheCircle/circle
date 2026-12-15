@@ -174,7 +174,7 @@ export default function PersonDetail() {
     : person.showProfession === false
       ? ''
       : realProfession(person.profession);
-  const canNote = canMessagePerson(person, intros);
+  const canNote = canMessagePerson(person, intros, notes);
   const allowAskIntro = second && canRequestIntroTo(person.id, notes, intros);
 
   const openNote = () =>

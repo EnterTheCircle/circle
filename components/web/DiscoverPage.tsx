@@ -68,7 +68,7 @@ export default function DiscoverWeb() {
     router.push('/(tabs)/introductions');
   };
 
-  const canMessage = (person: Person) => canMessagePerson(person, intros);
+  const canMessage = (person: Person) => canMessagePerson(person, intros, notes);
 
   const openNote = (person: Person) => {
     router.push({

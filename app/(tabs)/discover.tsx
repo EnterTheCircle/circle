@@ -169,7 +169,7 @@ function DiscoverNative() {
     router.push(`/person/${p.id}`);
   };
 
-  const canMessage = (p: Person) => canMessagePerson(p, intros);
+  const canMessage = (p: Person) => canMessagePerson(p, intros, notes);
 
   return (
     <KeyboardAvoidingView
