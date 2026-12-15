@@ -151,6 +151,18 @@ export function ProfilePreview({
           </View>
         ) : null}
 
+        {/* After a closed Pulse, Message is gone — put Get introduced first so it isn’t buried. */}
+        {person.degree > 1 && person.id !== 'me' && !known && canAskIntro && !canMessage ? (
+          <View style={{ marginTop: 14 }}>
+            <IntroByPicker
+              person={person}
+              preferBridgeId={preferBridgeId}
+              variant="primary"
+              onRequest={onIntro}
+            />
+          </View>
+        ) : null}
+
         <View style={styles.actions}>
           {!hidden && canMessage && onMessage ? (
             <PrimaryButton title="Message" onPress={onMessage} style={{ flex: 1 }} />
@@ -172,12 +184,12 @@ export function ProfilePreview({
             style={{ marginTop: 8 }}
           />
         ) : null}
-        {person.degree > 1 && person.id !== 'me' && !known && canAskIntro ? (
+        {person.degree > 1 && person.id !== 'me' && !known && canAskIntro && canMessage ? (
           <View style={{ marginTop: 8 }}>
             <IntroByPicker
               person={person}
               preferBridgeId={preferBridgeId}
-              variant={hidden || !canMessage ? 'primary' : 'ghost'}
+              variant="ghost"
               onRequest={onIntro}
             />
           </View>

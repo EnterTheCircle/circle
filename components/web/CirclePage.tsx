@@ -27,6 +27,7 @@ import {
 } from '@/constants/mockData';
 import { Colors, Radii } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
+import { canMessagePerson, canRequestIntroTo } from '@/lib/introGate';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
 
 export default function CircleWeb() {
@@ -45,6 +46,8 @@ export default function CircleWeb() {
     networkFirst,
     networkSecond,
     refreshNetwork,
+    intros,
+    notes,
   } = useApp();
   const [zoom, setZoom] = useState(RING_ZOOM.reach);
   const [focusId, setFocusId] = useState('me');
@@ -307,10 +310,14 @@ export default function CircleWeb() {
                         onPress={() => rememberPerson(preview.id)}
                       />
                     ) : null}
-                    {preview.degree === 2 ? (
+                    {preview.degree === 2 && canRequestIntroTo(preview.id, notes, intros) ? (
                       <IntroByPicker
                         person={preview}
-                        variant={isGhostToSecond(preview) ? 'primary' : 'ghost'}
+                        variant={
+                          isGhostToSecond(preview) || !canMessagePerson(preview, intros, notes)
+                            ? 'primary'
+                            : 'ghost'
+                        }
                         onRequest={(bridge) => {
                           requestIntro(preview.id, undefined, bridge);
                           router.push('/introductions');

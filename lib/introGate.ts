@@ -1,6 +1,10 @@
 import type { IntroRequest } from '@/constants/mockData';
 
-type NoteLike = { peer?: { id?: string }; status?: string };
+type NoteLike = {
+  peer?: { id?: string };
+  status?: string;
+  relationshipEnded?: boolean;
+};
 
 type Messageable = {
   id: string;
@@ -14,7 +18,12 @@ export function hasActiveMessageLink(
   notes: NoteLike[] | undefined
 ): boolean {
   if (!peerId) return false;
-  return (notes || []).some((n) => n.peer?.id === peerId && n.status === 'open');
+  return (notes || []).some(
+    (n) =>
+      n.peer?.id === peerId &&
+      n.status === 'open' &&
+      !n.relationshipEnded
+  );
 }
 
 /** Deliberately closed Pulse — Message stays off until a new channel opens. */
@@ -44,7 +53,7 @@ export function hasPendingIntroTo(
  * Who can open Pulse: mutual Circle Direct, or an intro that already opened
  * a channel (`channel_open` / `accepted`). Not mid-approval (`awaiting_target`).
  * Known soft-adds never unlock Pulse without an intro channel.
- * Closed chats never show Message.
+ * Closed chats never show Message — ask for a fresh intro instead.
  */
 export function canMessagePerson(
   person: Messageable | undefined | null,
@@ -62,8 +71,9 @@ export function canMessagePerson(
 }
 
 /**
- * Allow “ask for intro to X” only when there’s no live chat with X
- * and no intro already in flight. After notes close/expire, ask is back.
+ * Allow “ask for intro to X” when there’s no live chat and no intro in flight.
+ * After a Pulse is closed (or the link ended), Get introduced must come back
+ * so a new channel can open — prior channel_open intros do not block this.
  */
 export function canRequestIntroTo(
   peerId: string | undefined,
@@ -71,6 +81,9 @@ export function canRequestIntroTo(
   intros: IntroRequest[] | undefined
 ): boolean {
   if (!peerId) return false;
+  // Closed / ended Pulse → ask is the path back. Don't let a stale "open"
+  // flag on a dead thread hide the CTA.
+  if (hasClosedMessageLink(peerId, notes)) return !hasPendingIntroTo(peerId, intros);
   if (hasActiveMessageLink(peerId, notes)) return false;
   if (hasPendingIntroTo(peerId, intros)) return false;
   return true;

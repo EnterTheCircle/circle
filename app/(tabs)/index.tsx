@@ -64,6 +64,7 @@ function CircleNative() {
     demoMode,
     startTour,
     refreshNetwork,
+    refreshNotes,
     networkFirst,
     networkSecond,
     intros,
@@ -137,11 +138,13 @@ function CircleNative() {
     return () => clearTimeout(clear);
   }, [params.celebrate]);
 
-  // Fresh Circle / photos whenever you land on Orbit.
+  // Fresh Circle / photos / Pulse state whenever you land on Orbit
+  // (so Get introduced returns after a closed chat).
   useFocusEffect(
     useCallback(() => {
       void refreshNetwork();
-    }, [refreshNetwork])
+      void refreshNotes();
+    }, [refreshNetwork, refreshNotes])
   );
 
   const bottomClear = Math.max(insets.bottom, 8) + TAB_CLEARANCE;
@@ -294,7 +297,7 @@ function CircleNative() {
 
       {preview ? (
         <View
-          style={[styles.previewDock, { bottom: Math.max(insets.bottom, 8) + 88 }]}
+          style={[styles.previewDock, { bottom: Math.max(insets.bottom, 8) + 100 }]}
           pointerEvents="box-none"
         >
           <ProfilePreview

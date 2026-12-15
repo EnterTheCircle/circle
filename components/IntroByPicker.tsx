@@ -24,7 +24,16 @@ export function IntroByPicker({
   const first = isIdentityHidden(person)
     ? 'them'
     : person.firstName || person.name.split(/\s+/)[0] || 'them';
-  const bridges = useMemo(() => personBridges(person), [person]);
+  const bridges = useMemo(() => {
+    const list = personBridges(person);
+    // Viewing from a member’s orbit — prefer that person as the bridge even if
+    // the profile payload only has a via name.
+    if (preferBridgeId && !list.some((b) => b.id === preferBridgeId)) {
+      const live = getPerson(preferBridgeId);
+      if (live) return [{ id: live.id, name: live.name }, ...list];
+    }
+    return list;
+  }, [person, preferBridgeId]);
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<{ id: string; name: string } | undefined>(undefined);
 
