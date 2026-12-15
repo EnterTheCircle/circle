@@ -28,7 +28,13 @@ import {
 import { Colors, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { realProfession } from '@/lib/profileDisplay';
-import { canMessagePerson, canRequestIntroTo } from '@/lib/introGate';
+import {
+  canMessagePerson,
+  canRequestIntroTo,
+  pendingIntroAsk,
+  pendingIntroAskMessage,
+  shouldShowAskIntro,
+} from '@/lib/introGate';
 import { INTRO_NOTE_MAX, validateIntroNote } from '@/lib/introNote';
 
 type Panel = 'none' | 'ask_second' | 'introduce' | 'remove';
@@ -177,7 +183,10 @@ export default function PersonDetail() {
       ? ''
       : realProfession(person.profession);
   const canNote = canMessagePerson(person, intros, notes);
-  const allowAskIntro = second && canRequestIntroTo(person.id, notes, intros);
+  const askPending = second && !!pendingIntroAsk(person.id, intros);
+  const allowAskIntro =
+    second && shouldShowAskIntro(person.id, notes) && canRequestIntroTo(person.id, notes, intros);
+  const showAskIntro = second && shouldShowAskIntro(person.id, notes);
 
   const openNote = () =>
     router.push({ pathname: '/pulse/[id]', params: { id: 'new', peerId: person.id } });
@@ -333,9 +342,18 @@ export default function PersonDetail() {
             />
           ) : null}
 
-          {allowAskIntro ? (
+          {showAskIntro ? (
             <IntroByPicker
               person={person}
+              disabled={askPending || !allowAskIntro}
+              onDisabledPress={() =>
+                showToast(
+                  pendingIntroAskMessage(
+                    pendingIntroAsk(person.id, intros),
+                    person.firstName || person.name
+                  )
+                )
+              }
               onRequest={(bridge) => {
                 setActiveBridge(bridge || null);
                 setPanel('ask_second');

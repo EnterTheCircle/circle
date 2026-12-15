@@ -25,7 +25,13 @@ import {
 } from '@/constants/mockData';
 import { Colors, Radii } from '@/constants/theme';
 import { rankDiscoverResults } from '@/lib/discoverRank';
-import { canMessagePerson, canRequestIntroTo } from '@/lib/introGate';
+import {
+  canMessagePerson,
+  canRequestIntroTo,
+  pendingIntroAsk,
+  pendingIntroAskMessage,
+  shouldShowAskIntro,
+} from '@/lib/introGate';
 import { orbitLayerTone } from '@/lib/orbitVisual';
 import { useApp } from '@/context/AppContext';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
@@ -59,6 +65,12 @@ export default function DiscoverWeb() {
     }
     if (person.degree === 1) {
       router.push({ pathname: '/(tabs)', params: { focus: person.id } });
+      return;
+    }
+    if (pendingIntroAsk(person.id, intros)) {
+      showToast(
+        pendingIntroAskMessage(pendingIntroAsk(person.id, intros), person.firstName || person.name)
+      );
       return;
     }
     if (!canRequestIntroTo(person.id, notes, intros)) return;
@@ -172,8 +184,22 @@ export default function DiscoverWeb() {
             person={detail}
             narrow={narrow}
             canMessage={canMessage(detail)}
-            canAskIntro={canRequestIntroTo(detail.id, notes, intros)}
+            canAskIntro={
+              shouldShowAskIntro(detail.id, notes) &&
+              canRequestIntroTo(detail.id, notes, intros)
+            }
+            askPending={
+              shouldShowAskIntro(detail.id, notes) && !!pendingIntroAsk(detail.id, intros)
+            }
             onAsk={askForIntro}
+            onAskPending={() =>
+              showToast(
+                pendingIntroAskMessage(
+                  pendingIntroAsk(detail.id, intros),
+                  detail.firstName || detail.name
+                )
+              )
+            }
             onMessage={openNote}
             onProfile={() => router.push(`/person/${detail.id}`)}
           />
@@ -261,10 +287,12 @@ function PersonPane({
             {canMessage && !ghost ? (
               <PrimaryButton title="Message" onPress={() => onMessage(person)} />
             ) : null}
-            {canAskIntro && !ghost ? (
+            {(canAskIntro || askPending) && !ghost ? (
               <IntroByPicker
                 person={person}
                 variant={canMessage ? 'ghost' : 'primary'}
+                disabled={askPending}
+                onDisabledPress={onAskPending}
                 onRequest={(bridge) => onAsk(person, bridge)}
               />
             ) : null}

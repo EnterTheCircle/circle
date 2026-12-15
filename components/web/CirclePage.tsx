@@ -27,7 +27,13 @@ import {
 } from '@/constants/mockData';
 import { Colors, Radii } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
-import { canMessagePerson, canRequestIntroTo } from '@/lib/introGate';
+import {
+  canMessagePerson,
+  canRequestIntroTo,
+  pendingIntroAsk,
+  pendingIntroAskMessage,
+  shouldShowAskIntro,
+} from '@/lib/introGate';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
 
 export default function CircleWeb() {
@@ -48,6 +54,7 @@ export default function CircleWeb() {
     refreshNetwork,
     intros,
     notes,
+    showToast,
   } = useApp();
   const [zoom, setZoom] = useState(RING_ZOOM.reach);
   const [focusId, setFocusId] = useState('me');
@@ -310,13 +317,25 @@ export default function CircleWeb() {
                         onPress={() => rememberPerson(preview.id)}
                       />
                     ) : null}
-                    {preview.degree === 2 && canRequestIntroTo(preview.id, notes, intros) ? (
+                    {preview.degree === 2 && shouldShowAskIntro(preview.id, notes) ? (
                       <IntroByPicker
                         person={preview}
                         variant={
                           isGhostToSecond(preview) || !canMessagePerson(preview, intros, notes)
                             ? 'primary'
                             : 'ghost'
+                        }
+                        disabled={
+                          !!pendingIntroAsk(preview.id, intros) ||
+                          !canRequestIntroTo(preview.id, notes, intros)
+                        }
+                        onDisabledPress={() =>
+                          showToast(
+                            pendingIntroAskMessage(
+                              pendingIntroAsk(preview.id, intros),
+                              preview.firstName || preview.name
+                            )
+                          )
                         }
                         onRequest={(bridge) => {
                           requestIntro(preview.id, undefined, bridge);

@@ -29,7 +29,14 @@ import { IntroByPicker } from '@/components/IntroByPicker';
 import { rankDiscoverResults } from '@/lib/discoverRank';
 import { locationStateAbbr } from '@/lib/usLocations';
 import { orbitLayerTone } from '@/lib/orbitVisual';
-import { canMessagePerson, canRequestIntroTo, hasActiveMessageLink } from '@/lib/introGate';
+import {
+  canMessagePerson,
+  canRequestIntroTo,
+  hasActiveMessageLink,
+  pendingIntroAsk,
+  pendingIntroAskMessage,
+  shouldShowAskIntro,
+} from '@/lib/introGate';
 import { useApp } from '@/context/AppContext';
 import DiscoverWeb from '@/components/web/DiscoverPage';
 import { PremiumBackdrop } from '@/components/PremiumBackdrop';
@@ -92,6 +99,7 @@ function DiscoverNative() {
     refreshNetwork,
     intros,
     notes,
+    showToast,
   } = useApp();
   const [query, setQuery] = useState('');
   const [dismissed, setDismissed] = useState<string[]>([]);
@@ -146,6 +154,10 @@ function DiscoverNative() {
     }
     if (p.degree === 1) {
       router.push({ pathname: '/(tabs)', params: { focus: p.id } });
+      return;
+    }
+    if (pendingIntroAsk(p.id, intros)) {
+      showToast(pendingIntroAskMessage(pendingIntroAsk(p.id, intros), p.firstName || p.name));
       return;
     }
     if (!canRequestIntroTo(p.id, notes, intros)) {
@@ -304,13 +316,22 @@ function DiscoverNative() {
                           <Text style={styles.primaryTxt}>Message</Text>
                         </Pressable>
                       ) : null}
-                      {canRequestIntroTo(person.id, notes, intros) && !hidden ? (
+                      {shouldShowAskIntro(person.id, notes) && !hidden ? (
                         <View
                           style={styles.introWrap}
                           onStartShouldSetResponder={() => true}
                         >
                           <IntroByPicker
                             person={person}
+                            disabled={!!pendingIntroAsk(person.id, intros)}
+                            onDisabledPress={() =>
+                              showToast(
+                                pendingIntroAskMessage(
+                                  pendingIntroAsk(person.id, intros),
+                                  person.firstName || person.name
+                                )
+                              )
+                            }
                             onRequest={(bridge) => askForIntro(person, bridge)}
                           />
                         </View>

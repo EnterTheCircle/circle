@@ -29,8 +29,15 @@ import { useApp } from '@/context/AppContext';
 import CircleWeb from '@/components/web/CirclePage';
 import { EmptyStateCoach } from '@/components/EmptyStateCoach';
 import { PremiumBackdrop } from '@/components/PremiumBackdrop';
-import { canMessagePerson, canRequestIntroTo } from '@/lib/introGate';
+import {
+  canMessagePerson,
+  canRequestIntroTo,
+  pendingIntroAsk,
+  pendingIntroAskMessage,
+  shouldShowAskIntro,
+} from '@/lib/introGate';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
+import { hapticLight } from '@/lib/feedback';
 
 const HELP_PULSE_KEY = 'circle.help.pulse.v1';
 const NATIVE = Platform.OS !== 'web';
@@ -69,6 +76,7 @@ function CircleNative() {
     networkSecond,
     intros,
     notes,
+    showToast,
   } = useApp();
   const [focusId, setFocusId] = useState('me');
   const [preview, setPreview] = useState<Person | null>(null);
@@ -313,7 +321,14 @@ function CircleNative() {
               if (isIdentityHidden(preview) && !introOk) return false;
               return canMessagePerson(preview, intros, notes);
             })()}
-            canAskIntro={canRequestIntroTo(preview.id, notes, intros)}
+            canAskIntro={
+              shouldShowAskIntro(preview.id, notes) &&
+              canRequestIntroTo(preview.id, notes, intros)
+            }
+            askPending={
+              shouldShowAskIntro(preview.id, notes) &&
+              !!pendingIntroAsk(preview.id, intros)
+            }
             bottomInset={0}
             onClose={() => setPreview(null)}
             onView={() => {
@@ -332,6 +347,11 @@ function CircleNative() {
               if (preview.id !== 'me') rememberPerson(preview.id);
             }}
             preferBridgeId={focusId !== 'me' ? focusId : preview.viaId}
+            onAskPending={() => {
+              hapticLight();
+              const pending = pendingIntroAsk(preview.id, intros);
+              showToast(pendingIntroAskMessage(pending, preview.firstName || preview.name));
+            }}
             onIntro={(picked) => {
               // Known soft-add: stay on orbit / add flow — don't fake an intro.
               if (preview.layer === 'known') {
@@ -339,10 +359,23 @@ function CircleNative() {
                 setPreview(null);
                 return;
               }
-              // Direct: drill into their neighborhood to pick who to ask them to introduce.
+              // Direct: drill into their circle to pick who to meet — blip their ring.
               if (preview.degree === 1) {
+                const first = preview.firstName || preview.name.split(/\s+/)[0] || 'them';
                 setFocusId(preview.id);
+                setCelebrateId(preview.id);
+                setTimeout(() => setCelebrateId(null), 2800);
+                showToast(`Pick someone in ${first}'s circle`);
                 setPreview(null);
+                return;
+              }
+              if (pendingIntroAsk(preview.id, intros)) {
+                showToast(
+                  pendingIntroAskMessage(
+                    pendingIntroAsk(preview.id, intros),
+                    preview.firstName || preview.name
+                  )
+                );
                 return;
               }
               const bridgeId =

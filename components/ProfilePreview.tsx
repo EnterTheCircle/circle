@@ -23,12 +23,14 @@ export function ProfilePreview({
   onMessage,
   onSave,
   onIntro,
+  onAskPending,
   onAddToCircle,
   onRemove,
   onClose,
   saved,
   canMessage,
   canAskIntro = true,
+  askPending = false,
   preferBridgeId,
   bottomInset = 0,
 }: {
@@ -37,6 +39,8 @@ export function ProfilePreview({
   onMessage?: () => void;
   onSave: () => void;
   onIntro: (bridge?: { id: string; name: string }) => void;
+  /** Dimmed Get introduced was tapped — already asked. */
+  onAskPending?: () => void;
   onAddToCircle?: () => void;
   onRemove?: () => void;
   onClose: () => void;
@@ -44,6 +48,8 @@ export function ProfilePreview({
   canMessage?: boolean;
   /** False when an open Pulse chat already exists with this person. */
   canAskIntro?: boolean;
+  /** Ask is already in flight — show Get introduced dimmed. */
+  askPending?: boolean;
   preferBridgeId?: string;
   bottomInset?: number;
 }) {
@@ -151,14 +157,20 @@ export function ProfilePreview({
           </View>
         ) : null}
 
-        {/* After a closed Pulse, Message is gone — put Get introduced first so it isn’t buried. */}
-        {person.degree > 1 && person.id !== 'me' && !known && canAskIntro && !canMessage ? (
+        {/* Get introduced: primary when Message is gone; dimmed when ask is already out. */}
+        {person.degree > 1 &&
+        person.id !== 'me' &&
+        !known &&
+        (canAskIntro || askPending) &&
+        !canMessage ? (
           <View style={{ marginTop: 14 }}>
             <IntroByPicker
               person={person}
               preferBridgeId={preferBridgeId}
               variant="primary"
+              disabled={askPending}
               onRequest={onIntro}
+              onDisabledPress={onAskPending}
             />
           </View>
         ) : null}
@@ -184,13 +196,19 @@ export function ProfilePreview({
             style={{ marginTop: 8 }}
           />
         ) : null}
-        {person.degree > 1 && person.id !== 'me' && !known && canAskIntro && canMessage ? (
+        {person.degree > 1 &&
+        person.id !== 'me' &&
+        !known &&
+        (canAskIntro || askPending) &&
+        canMessage ? (
           <View style={{ marginTop: 8 }}>
             <IntroByPicker
               person={person}
               preferBridgeId={preferBridgeId}
               variant="ghost"
+              disabled={askPending}
               onRequest={onIntro}
+              onDisabledPress={onAskPending}
             />
           </View>
         ) : null}

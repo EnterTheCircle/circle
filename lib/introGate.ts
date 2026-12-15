@@ -40,12 +40,45 @@ export function hasPendingIntroTo(
   peerId: string | undefined,
   intros: IntroRequest[] | undefined
 ): boolean {
-  if (!peerId) return false;
-  return (intros || []).some(
+  return !!pendingIntroAsk(peerId, intros);
+}
+
+/** The in-flight ask to meet this person (if any). */
+export function pendingIntroAsk(
+  peerId: string | undefined,
+  intros: IntroRequest[] | undefined
+): IntroRequest | undefined {
+  if (!peerId) return undefined;
+  return (intros || []).find(
     (i) =>
       i.toId === peerId &&
       i.type === 'sent' &&
       (i.status === 'pending' || i.status === 'awaiting_target')
+  );
+}
+
+/** Toast when they tap Get introduced while an ask is already out. */
+export function pendingIntroAskMessage(
+  intro: IntroRequest | undefined,
+  targetName?: string
+): string {
+  const bridge =
+    (intro?.bridgeName || intro?.mutual || 'them').trim().split(/\s+/)[0] || 'them';
+  const target =
+    (targetName || intro?.toName || 'them').trim().split(/\s+/)[0] || 'them';
+  return `Already asked ${bridge} to introduce you to ${target}`;
+}
+
+/** Prior intro already opened a channel with this person. */
+export function hasOpenIntroChannel(
+  peerId: string | undefined,
+  intros: IntroRequest[] | undefined
+): boolean {
+  if (!peerId) return false;
+  return (intros || []).some(
+    (i) =>
+      (i.toId === peerId || i.fromId === peerId) &&
+      (i.status === 'accepted' || i.status === 'channel_open')
   );
 }
 
@@ -69,17 +102,13 @@ export function canMessagePerson(
   if (!person?.id) return false;
   if (isDirectCircle(person)) return true;
   if (hasClosedMessageLink(person.id, notes)) return false;
-  return (intros || []).some(
-    (i) =>
-      (i.toId === person.id || i.fromId === person.id) &&
-      (i.status === 'accepted' || i.status === 'channel_open')
-  );
+  return hasOpenIntroChannel(person.id, intros);
 }
 
 /**
- * Allow “ask for intro to X” when there’s no live chat and no intro in flight.
- * After a Pulse is closed (or the link ended), Get introduced must come back
- * so a new channel can open — prior channel_open intros do not block this.
+ * Allow sending a new intro ask.
+ * Pending asks block a duplicate send (UI still shows a dimmed Get introduced).
+ * After a closed Pulse with no pending ask, they can request again.
  */
 export function canRequestIntroTo(
   peerId: string | undefined,
@@ -87,10 +116,19 @@ export function canRequestIntroTo(
   intros: IntroRequest[] | undefined
 ): boolean {
   if (!peerId) return false;
-  // Closed / ended Pulse → ask is the path back. Don't let a stale "open"
-  // flag on a dead thread hide the CTA.
-  if (hasClosedMessageLink(peerId, notes)) return !hasPendingIntroTo(peerId, intros);
   if (hasActiveMessageLink(peerId, notes)) return false;
   if (hasPendingIntroTo(peerId, intros)) return false;
   return true;
+}
+
+/**
+ * Show the Get introduced control (active or dimmed) whenever they’d want it —
+ * not while a live Pulse is open.
+ */
+export function shouldShowAskIntro(
+  peerId: string | undefined,
+  notes: NoteLike[] | undefined
+): boolean {
+  if (!peerId) return false;
+  return !hasActiveMessageLink(peerId, notes);
 }

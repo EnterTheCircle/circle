@@ -14,12 +14,17 @@ export function IntroByPicker({
   person,
   preferBridgeId,
   onRequest,
+  onDisabledPress,
   variant = 'ghost',
+  disabled,
 }: {
   person: Person;
   preferBridgeId?: string;
   onRequest: (bridge?: { id: string; name: string }) => void;
+  /** Fired when the control is dimmed (e.g. ask already in flight). */
+  onDisabledPress?: () => void;
   variant?: 'primary' | 'ghost';
+  disabled?: boolean;
 }) {
   const first = isIdentityHidden(person)
     ? 'them'
@@ -31,6 +36,8 @@ export function IntroByPicker({
     if (preferBridgeId && !list.some((b) => b.id === preferBridgeId)) {
       const live = getPerson(preferBridgeId);
       if (live) return [{ id: live.id, name: live.name }, ...list];
+      // Prefer-bridge id known but not in live registry yet (drilled orbit).
+      return [{ id: preferBridgeId, name: 'Mutual' }, ...list];
     }
     return list;
   }, [person, preferBridgeId]);
@@ -46,19 +53,35 @@ export function IntroByPicker({
     setOpen(false);
   }, [person.id, person.viaId, preferBridgeId, bridges]);
 
-  const many = bridges.length > 1;
+  const many = bridges.length > 1 && !disabled;
   const isPrimary = variant === 'primary';
   const title = many ? `Get introduced to ${first} by` : `Get introduced to ${first}`;
 
   return (
-    <View>
+    <View style={disabled ? styles.dim : undefined}>
       <View style={styles.row}>
         <Pressable
-          onPress={() => onRequest(selected)}
-          style={[styles.cta, isPrimary ? styles.ctaPrimary : styles.ctaGhost, { flex: 1 }]}
+          onPress={() => {
+            if (disabled) {
+              onDisabledPress?.();
+              return;
+            }
+            onRequest(selected);
+          }}
+          style={[
+            styles.cta,
+            isPrimary ? styles.ctaPrimary : styles.ctaGhost,
+            disabled && styles.ctaDisabled,
+            { flex: 1 },
+          ]}
+          accessibilityState={{ disabled: !!disabled }}
         >
           <Text
-            style={[styles.ctaTxt, isPrimary ? styles.ctaTxtPrimary : styles.ctaTxtGhost]}
+            style={[
+              styles.ctaTxt,
+              isPrimary ? styles.ctaTxtPrimary : styles.ctaTxtGhost,
+              disabled && styles.ctaTxtDisabled,
+            ]}
             numberOfLines={1}
           >
             {title}
@@ -106,6 +129,7 @@ export function IntroByPicker({
 }
 
 const styles = StyleSheet.create({
+  dim: { opacity: 0.48 },
   row: { flexDirection: 'row', gap: 8, alignItems: 'stretch' },
   cta: {
     minHeight: 44,
@@ -123,9 +147,14 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.accentStrong,
     borderColor: 'transparent',
   },
+  ctaDisabled: {
+    backgroundColor: Colors.bgElevated,
+    borderColor: Colors.borderStrong,
+  },
   ctaTxt: { fontSize: 14, fontWeight: '700' },
   ctaTxtGhost: { color: Colors.textSecondary },
   ctaTxtPrimary: { color: Colors.text },
+  ctaTxtDisabled: { color: Colors.textMuted },
   pick: {
     minHeight: 44,
     minWidth: 92,
