@@ -8,7 +8,14 @@ import { ContactPreference } from '@/components/ContactPreference';
 import { Colors, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { initialsFromName } from '@/constants/mockData';
-import { formatOpenTo, OPEN_TO_OPTIONS, parseOpenTo } from '@/lib/openTo';
+import {
+  formatOpenTo,
+  hasOpenFloor,
+  OPEN_FLOOR_HINT,
+  OPEN_FLOOR_LABEL,
+  OPEN_TO_OPTIONS,
+  parseOpenTo,
+} from '@/lib/openTo';
 import { pickProfilePhoto } from '@/lib/pickProfilePhoto';
 import { toShareablePhoto } from '@/lib/avatars';
 import {
@@ -38,6 +45,7 @@ export default function EditProfile() {
   const [interests, setInterests] = useState(profile.interests.join(', '));
   const [photo, setPhoto] = useState(profile.photo);
   const [openChips, setOpenChips] = useState<string[]>(() => parseOpenTo(profile.openTo));
+  const [openFloor, setOpenFloor] = useState(() => hasOpenFloor(profile.openTo));
   const [orbitInitials, setOrbitInitials] = useState(
     profile.orbitInitials || derivedInitials(seeded.first, seeded.last)
   );
@@ -159,6 +167,12 @@ export default function EditProfile() {
           );
         })}
       </View>
+      <Chip
+        label={OPEN_FLOOR_LABEL}
+        active={openFloor}
+        onPress={() => setOpenFloor((v) => !v)}
+      />
+      <Text style={styles.hint}>{OPEN_FLOOR_HINT}</Text>
 
       <ContactPreference />
 
@@ -185,7 +199,7 @@ export default function EditProfile() {
             }
             setBusy(true);
             try {
-              const openTo = formatOpenTo(openChips);
+              const openTo = formatOpenTo(openChips, { openFloor });
               updateAccount({
                 contactChannel: 'mycircle',
                 contactHandle: '',
@@ -266,7 +280,14 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   photoBlock: { alignItems: 'center', marginBottom: 18, gap: 8 },
   photoLink: { color: Colors.accent, fontWeight: '700', fontSize: 13 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
+  hint: {
+    color: Colors.textMuted,
+    fontSize: 12,
+    lineHeight: 16,
+    marginTop: 8,
+    marginBottom: 18,
+  },
   label: {
     color: Colors.textMuted,
     fontSize: 11,

@@ -78,11 +78,20 @@ function firstName(full) {
 const SOCIAL_OFFTOPIC =
   /\b(party|parties|rave|club|nightlife|hook\s*up|hookup|netflix and chill|dtf|down bad|booty|netflix\s*&\s*chill|one[\s-]?night|friends with benefits|fwb|tinder|hinge|bumble|dating|date me|wanna date|let'?s date|come over|come thru|come through|drinks tonight|get drinks|get wasted|get lit|smash|netflix)\b/i;
 
+/** Open floor — recipient allows any topic in this Pulse (no topic gate). */
+export function isOpenFloor(openTo) {
+  return /\bopen[\s-]?floor\b/i.test(String(openTo || ''));
+}
+
 export function heuristicCheck(body, openTo) {
   const text = String(body || '').trim();
   if (!text) return { ok: false, code: 'empty', reason: 'Write a short Pulse first.' };
   if (text.length > NOTE_MAX) {
     return { ok: false, code: 'too_long', reason: `Keep it under ${NOTE_MAX} characters.` };
+  }
+  // Open floor: length/empty only — no topic / social blocks.
+  if (isOpenFloor(openTo)) {
+    return { ok: true, code: 'ok', reason: '' };
   }
   // Email, phone, LinkedIn, and personal links are allowed in Circle Pulse.
   // Hard-block party/dating when Events isn’t in Open to (Catch-up is not a loophole).
@@ -164,6 +173,7 @@ export function allowedByOpenTo(body, openTo) {
 /**
  * Same gate for every message — no first-message / continued-chat bypass.
  * Order: hard heuristic → must fit Open to → AI can further block (never widen).
+ * Open floor: only empty + length (plus send-path streak / closed / access).
  * When keywords clearly match Open to, ignore soft AI "off_topic" (model overreach);
  * still honor AI pitch/spam rejects. When AI is unavailable, keywords decide.
  */
@@ -173,6 +183,10 @@ export function gateNoteBody(body, openTo, ai = null) {
   const heur = heuristicCheck(body, open);
   if (!heur.ok) {
     return { ok: false, code: heur.code, error: heur.reason };
+  }
+  // Open floor — no topic / AI veto. Reciprocal streak still enforced on send.
+  if (isOpenFloor(open)) {
+    return { ok: true, code: 'ok', error: '' };
   }
   const topicOk = allowedByOpenTo(body, open);
   if (!topicOk) {
@@ -215,6 +229,7 @@ export async function aiCheck({ body, topic, recent, peerName }) {
   const system = `You gate short Pulse messages on Circle before the other person ever sees them.
 Allowed topics are everything listed in Open to. A note may use ANY one of them.
 Open to may include: Catch up, Professional opportunities, Work-related discussions, Event invitations, Advice and mentorship.
+If Open to includes Open floor, allow any on-topic or off-topic note (caller usually skips you in that mode).
 
 ALLOW when it fits a selected topic:
 - Catch up: short greetings ("Hey", "Hi", "Hello"), "how are you", checking in, reconnecting.
@@ -605,12 +620,15 @@ export async function sendMessage(userId, threadId, body) {
     from: m.from_id === userId ? 'you' : peer.firstName,
     body: m.body,
   }));
-  const ai = await aiCheck({
-    body: String(body).trim(),
-    topic: openTo,
-    recent,
-    peerName: peer.firstName,
-  }).catch(() => null);
+  // Open floor skips AI — only empty/length + streak/access remain.
+  const ai = isOpenFloor(openTo)
+    ? null
+    : await aiCheck({
+        body: String(body).trim(),
+        topic: openTo,
+        recent,
+        peerName: peer.firstName,
+      }).catch(() => null);
   // Every message — first or 50th — runs the same gate. No continued-chat bypass.
   const gated = gateNoteBody(body, openTo, ai);
   if (!gated.ok) {
@@ -856,8 +874,9 @@ export async function decideGateReport(reportId, { decision, note } = {}) {
 const OPEN_TO_IDS = ['Catch-up', 'Opportunities', 'Work', 'Events', 'Advice'];
 const OPEN_TO_DEFAULT = 'Catch-up, Opportunities, Work';
 
-/** Normalize Open-to chip list; keep at least one topic. */
+/** Normalize Open-to chip list; keep at least one topic. Preserves Open floor. */
 export function normalizeOpenTo(raw) {
+  const floor = isOpenFloor(raw);
   const lower = String(raw || '').toLowerCase();
   const hits = [];
   for (const id of OPEN_TO_IDS) {
@@ -870,7 +889,8 @@ export function normalizeOpenTo(raw) {
   if (/\bevent/.test(lower) && !hits.includes('Events')) hits.push('Events');
   if (/\badvice|\bmentor/.test(lower) && !hits.includes('Advice')) hits.push('Advice');
   const ordered = OPEN_TO_IDS.filter((id) => hits.includes(id));
-  return (ordered.length ? ordered : OPEN_TO_DEFAULT.split(', ')).join(', ');
+  const topics = (ordered.length ? ordered : OPEN_TO_DEFAULT.split(', ')).join(', ');
+  return floor ? `Open-floor, ${topics}` : topics;
 }
 
 /** Update what *I* accept in this Pulse (does not change the peer's prefs). */

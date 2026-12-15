@@ -14,7 +14,14 @@ import { useApp } from '@/context/AppContext';
 import { hasRealPhoto, toShareablePhoto } from '@/lib/avatars';
 import { formatPhoneMask } from '@/lib/phoneFormat';
 import { pickProfilePhoto } from '@/lib/pickProfilePhoto';
-import { formatOpenTo, OPEN_TO_OPTIONS, parseOpenTo } from '@/lib/openTo';
+import {
+  formatOpenTo,
+  hasOpenFloor,
+  OPEN_FLOOR_HINT,
+  OPEN_FLOOR_LABEL,
+  OPEN_TO_OPTIONS,
+  parseOpenTo,
+} from '@/lib/openTo';
 import { LIMITS, derivedInitials, nameNeedsInitials } from '@/lib/inputLimits';
 import { validateProfileFields } from '@/lib/profileFields';
 
@@ -48,6 +55,7 @@ export default function SetupProfileScreen() {
   const [pronouns, setPronouns] = useState(profile.pronouns || '');
   const [busy, setBusy] = useState(false);
   const [openChips, setOpenChips] = useState<string[]>(() => parseOpenTo(profile.openTo));
+  const [openFloor, setOpenFloor] = useState(() => hasOpenFloor(profile.openTo));
   const [orbitInitials, setOrbitInitials] = useState(
     profile.orbitInitials || derivedInitials(seeded.firstName, seeded.lastName)
   );
@@ -95,7 +103,7 @@ export default function SetupProfileScreen() {
           .split(/[,/|]/)
           .map((s) => s.trim())
           .filter(Boolean),
-        openTo: formatOpenTo(openChips),
+        openTo: formatOpenTo(openChips, { openFloor }),
         orbitInitials: nameNeedsInitials(checked.firstName)
           ? (orbitInitials || derivedInitials(checked.firstName, checked.lastName)).slice(
               0,
@@ -277,6 +285,12 @@ export default function SetupProfileScreen() {
           );
         })}
       </View>
+      <Chip
+        label={OPEN_FLOOR_LABEL}
+        active={openFloor}
+        onPress={() => setOpenFloor((v) => !v)}
+      />
+      <Text style={styles.hint}>{OPEN_FLOOR_HINT}</Text>
 
       <ContactPreference />
 
@@ -392,5 +406,12 @@ const styles = StyleSheet.create({
     color: Colors.text,
     fontSize: 15,
   },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
+  hint: {
+    color: Colors.textMuted,
+    fontSize: 12,
+    lineHeight: 16,
+    marginTop: 8,
+    marginBottom: 16,
+  },
 });

@@ -2,7 +2,7 @@
  * Run: node server/src/notes.gate.test.mjs
  * Keyword/heuristic gate — same rules for every message.
  */
-import { gateNoteBody, normalizeOpenTo } from './notes.js';
+import { gateNoteBody, isOpenFloor, normalizeOpenTo } from './notes.js';
 
 const open = 'Catch-up, Opportunities, Work';
 const events = 'Catch-up, Opportunities, Work, Events';
@@ -10,6 +10,8 @@ const catchOnly = 'Catch-up';
 const adviceOnly = 'Advice';
 const oppOnly = 'Opportunities';
 const workOnly = 'Work';
+const floor = 'Open-floor, Catch-up, Opportunities, Work';
+const floorOnly = 'Open-floor';
 
 const cases = [
   // Core allow
@@ -30,7 +32,7 @@ const cases = [
   // AI soft off_topic ignored when keywords match; pitch ignored for role shares
   ['Hey', open, { ok: false, code: 'off_topic', reason: 'No topic.' }, true],
   ['Saw an open role', open, { ok: false, code: 'pitch', reason: 'Cold pitch.' }, true],
-  // Narrow per-chat topics (what peer accepts in THIS Pulse)
+  // Narrow per-chat topics
   ['Hey', catchOnly, null, true],
   ['Saw an open role that might be a fit', catchOnly, null, false],
   ['Could use a bit of advice — open to a quick question?', adviceOnly, null, true],
@@ -42,6 +44,12 @@ const cases = [
   // Empty / junk open_to falls back inside gateNoteBody
   ['Hey', '', null, true],
   ['Hey let’s party', '', null, false],
+  // Open floor — no topic gate (party, gibberish, spam AI all allowed through body gate)
+  ['Hey let’s party', floor, null, true],
+  ['Random gibberish xyz', floor, null, true],
+  ['Buy crypto now', floor, { ok: false, code: 'spam', reason: 'Spam.' }, true],
+  ['Anything at all', floorOnly, null, true],
+  ['', floor, null, false],
 ];
 
 let fail = 0;
@@ -53,12 +61,28 @@ for (const [body, o, ai, expect] of cases) {
   }
 }
 
+const floorCases = [
+  ['Open-floor, Work', true],
+  ['open floor', true],
+  ['Catch-up, Work', false],
+  ['', false],
+];
+for (const [raw, expect] of floorCases) {
+  if (isOpenFloor(raw) !== expect) {
+    fail += 1;
+    console.error('FAIL isOpenFloor', JSON.stringify(raw), 'got', isOpenFloor(raw));
+  }
+}
+
 const normCases = [
   ['Catch-up, Work', 'Catch-up, Work'],
   ['catch up, opportunities', 'Catch-up, Opportunities'],
   ['Advice, Events, Advice', 'Events, Advice'],
   ['', 'Catch-up, Opportunities, Work'],
   ['garbage', 'Catch-up, Opportunities, Work'],
+  ['Open-floor, Events', 'Open-floor, Events'],
+  ['open floor, catch-up', 'Open-floor, Catch-up'],
+  ['Open-floor', 'Open-floor, Catch-up, Opportunities, Work'],
 ];
 for (const [raw, expect] of normCases) {
   const got = normalizeOpenTo(raw);
@@ -72,4 +96,6 @@ if (fail) {
   console.error(`${fail} failed`);
   process.exit(1);
 }
-console.log(`OK ${cases.length} gate + ${normCases.length} normalize cases`);
+console.log(
+  `OK ${cases.length} gate + ${floorCases.length} open-floor + ${normCases.length} normalize cases`
+);

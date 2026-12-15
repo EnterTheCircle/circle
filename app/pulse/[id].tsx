@@ -30,6 +30,9 @@ import {
 } from '@/lib/noteSpellAssist';
 import {
   formatOpenTo,
+  hasOpenFloor,
+  OPEN_FLOOR_HINT,
+  OPEN_FLOOR_LABEL,
   OPEN_TO_OPTIONS,
   parseOpenTo,
   promptForChip,
@@ -351,24 +354,33 @@ export default function NoteScreen() {
   const closed = thread?.status === 'closed';
   const theirChips = parseOpenTo(thread?.openTo);
   const myChips = parseOpenTo(thread?.myOpenTo);
+  const myOpenFloor = hasOpenFloor(thread?.myOpenTo);
+  const theirOpenFloor = hasOpenFloor(thread?.openTo);
   const openTopics = useMemo(
     () => OPEN_TO_OPTIONS.filter((o) => theirChips.includes(o.id)),
     [theirChips]
   );
   const locked =
-    !!thread && (!thread.canSend || closed || openTopics.length === 0);
+    !!thread &&
+    (!thread.canSend || closed || (!theirOpenFloor && openTopics.length === 0));
   const title = peer?.firstName || 'Pulse';
   const openSummary = useMemo(() => {
-    const mine = myChips.map((id) => OPEN_TO_OPTIONS.find((o) => o.id === id)?.short || id);
-    const theirs = theirChips.map((id) => OPEN_TO_OPTIONS.find((o) => o.id === id)?.short || id);
-    const you = mine.length ? `You · ${mine.join(' · ')}` : 'You · none';
-    const them = theirs.length ? `They · ${theirs.join(' · ')}` : 'They · none';
+    const you = myOpenFloor
+      ? 'You · Open floor'
+      : myChips.length
+        ? `You · ${myChips.map((id) => OPEN_TO_OPTIONS.find((o) => o.id === id)?.short || id).join(' · ')}`
+        : 'You · none';
+    const them = theirOpenFloor
+      ? 'They · Open floor'
+      : theirChips.length
+        ? `They · ${theirChips.map((id) => OPEN_TO_OPTIONS.find((o) => o.id === id)?.short || id).join(' · ')}`
+        : 'They · none';
     return `${you}  ·  ${them}`;
-  }, [myChips, theirChips]);
+  }, [myChips, theirChips, myOpenFloor, theirOpenFloor]);
 
   const pickTopic = (id: string) => {
     if (locked) return;
-    if (!theirChips.includes(id as OpenToChip)) {
+    if (!theirOpenFloor && !theirChips.includes(id as OpenToChip)) {
       showToast(`They’re not open to that here`);
       return;
     }
@@ -378,20 +390,10 @@ export default function NoteScreen() {
     setPrefsOpen(false);
   };
 
-  const setMyTopic = async (id: OpenToChip, on: boolean) => {
+  const saveMyOpenTo = async (openTo: string) => {
     if (!thread || prefsBusy || closed || thread.relationshipEnded) return;
-    const already = myChips.includes(id);
-    if (on === already) return;
-    const next = on ? [...myChips, id] : myChips.filter((c) => c !== id);
-    if (!next.length) {
-      showToast('Keep at least one topic on');
-      return;
-    }
-    hapticLight();
-    const openTo = formatOpenTo(next);
     const prev = thread;
     setThread({ ...thread, myOpenTo: openTo });
-    // Keep a local copy so the UI stays correct even if the API route isn’t live yet.
     void AsyncStorage.setItem(localOpenToKey(thread.id), openTo).catch(() => {});
     prefsBusyRef.current = true;
     setPrefsBusy(true);
@@ -406,10 +408,7 @@ export default function NoteScreen() {
       if (!res.ok) {
         const routeMissing =
           res.code === 'not_found' || /cannot (put|post|reach)|404/i.test(res.error || '');
-        if (routeMissing) {
-          // Local toggle already applied — wait for API deploy to sync.
-          return;
-        }
+        if (routeMissing) return;
         setThread(prev);
         void AsyncStorage.setItem(localOpenToKey(thread.id), prev.myOpenTo || '').catch(() => {});
         showToast(res.error || 'Couldn’t update topics');
@@ -422,6 +421,27 @@ export default function NoteScreen() {
       prefsBusyRef.current = false;
       setPrefsBusy(false);
     }
+  };
+
+  const setMyOpenFloor = async (on: boolean) => {
+    if (!thread || prefsBusy || closed || thread.relationshipEnded) return;
+    if (on === myOpenFloor) return;
+    hapticLight();
+    const topics = myChips.length ? myChips : (['Catch-up', 'Opportunities', 'Work'] as OpenToChip[]);
+    await saveMyOpenTo(formatOpenTo(topics, { openFloor: on }));
+  };
+
+  const setMyTopic = async (id: OpenToChip, on: boolean) => {
+    if (!thread || prefsBusy || closed || thread.relationshipEnded || myOpenFloor) return;
+    const already = myChips.includes(id);
+    if (on === already) return;
+    const next = on ? [...myChips, id] : myChips.filter((c) => c !== id);
+    if (!next.length) {
+      showToast('Keep at least one topic on');
+      return;
+    }
+    hapticLight();
+    await saveMyOpenTo(formatOpenTo(next, { openFloor: false }));
   };
 
   const showReport =
@@ -466,7 +486,13 @@ export default function NoteScreen() {
               {title}
             </Text>
             <Text style={styles.headSub} numberOfLines={1}>
-              Pulse on Circle
+              {!thread
+                ? 'Pulse on Circle'
+                : theirOpenFloor
+                  ? 'Open floor · anything goes'
+                  : openTopics.length
+                    ? `Open to ${openTopics.map((o) => o.short).join(' · ')}`
+                    : 'Pulse on Circle'}
             </Text>
           </View>
         </Pressable>
@@ -537,11 +563,40 @@ export default function NoteScreen() {
 
             {prefsOpen ? (
               <>
-                <Text style={styles.sectionLabel}>You receive</Text>
+                <View
+                  style={[
+                    styles.openFloorRow,
+                    myOpenFloor && styles.openFloorRowOn,
+                    (prefsBusy || closed || !!thread?.relationshipEnded) &&
+                      styles.compactRowBusy,
+                  ]}
+                >
+                  <View style={styles.openFloorCopy}>
+                    <View style={styles.openFloorTitleRow}>
+                      <Ionicons name="infinite-outline" size={15} color={Colors.accent} />
+                      <Text style={styles.openFloorTitle}>{OPEN_FLOOR_LABEL}</Text>
+                    </View>
+                    <Text style={styles.openFloorHint}>{OPEN_FLOOR_HINT}</Text>
+                  </View>
+                  <TopicSwitch
+                    value={myOpenFloor}
+                    disabled={prefsBusy || closed || !!thread?.relationshipEnded}
+                    label={OPEN_FLOOR_LABEL}
+                    onValueChange={(v) => void setMyOpenFloor(v)}
+                  />
+                </View>
+
+                <Text style={styles.sectionLabel}>
+                  You receive
+                  {myOpenFloor ? (
+                    <Text style={styles.sectionLabelMuted}> · all on while Open floor</Text>
+                  ) : null}
+                </Text>
                 <View style={styles.compactList}>
                   {OPEN_TO_OPTIONS.map((o) => {
-                    const on = myChips.includes(o.id);
-                    const disabled = prefsBusy || closed || !!thread?.relationshipEnded;
+                    const on = myOpenFloor || myChips.includes(o.id);
+                    const disabled =
+                      myOpenFloor || prefsBusy || closed || !!thread?.relationshipEnded;
                     return (
                       <View
                         key={o.id}
@@ -571,33 +626,44 @@ export default function NoteScreen() {
 
                 <Text style={styles.sectionLabel}>
                   {peer?.firstName ? `${peer.firstName} accepts` : 'They accept'}
-                  <Text style={styles.sectionLabelMuted}> · tap to draft</Text>
+                  {!theirOpenFloor ? (
+                    <Text style={styles.sectionLabelMuted}> · tap to draft</Text>
+                  ) : null}
                 </Text>
-                <View style={styles.theirChips}>
-                  {OPEN_TO_OPTIONS.map((o) => {
-                    const on = theirChips.includes(o.id);
-                    return (
-                      <Pressable
-                        key={o.id}
-                        disabled={!on || locked}
-                        onPress={() => pickTopic(o.id)}
-                        style={[styles.theirChip, !on && styles.theirChipOff]}
-                        accessibilityRole="button"
-                        accessibilityState={{ disabled: !on || locked }}
-                        accessibilityLabel={
-                          on ? `Draft ${o.short}` : `${o.short} — they don’t accept this`
-                        }
-                      >
-                        <Text
-                          style={[styles.theirChipTxt, !on && styles.theirChipTxtOff]}
-                          numberOfLines={1}
+                {theirOpenFloor ? (
+                  <View style={styles.theirOpenFloor}>
+                    <Ionicons name="infinite-outline" size={14} color={Colors.accent} />
+                    <Text style={styles.theirOpenFloorTxt}>
+                      Open floor — you can write about anything
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.theirChips}>
+                    {OPEN_TO_OPTIONS.map((o) => {
+                      const on = theirChips.includes(o.id);
+                      return (
+                        <Pressable
+                          key={o.id}
+                          disabled={!on || locked}
+                          onPress={() => pickTopic(o.id)}
+                          style={[styles.theirChip, !on && styles.theirChipOff]}
+                          accessibilityRole="button"
+                          accessibilityState={{ disabled: !on || locked }}
+                          accessibilityLabel={
+                            on ? `Draft ${o.short}` : `${o.short} — they don’t accept this`
+                          }
                         >
-                          {o.short}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
+                          <Text
+                            style={[styles.theirChipTxt, !on && styles.theirChipTxtOff]}
+                            numberOfLines={1}
+                          >
+                            {o.short}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
               </>
             ) : null}
           </View>
@@ -615,9 +681,13 @@ export default function NoteScreen() {
               <View style={styles.emptyWrap}>
                 <Ionicons name="pulse-outline" size={22} color={Colors.accent} />
                 <Text style={styles.empty}>
-                  {peer?.firstName
-                    ? `Start a Pulse with ${peer.firstName}. Stay on what they accept — no cold pitches.`
-                    : 'Start a Pulse. Stay on what they accept — no cold pitches.'}
+                  {theirOpenFloor
+                    ? peer?.firstName
+                      ? `${peer.firstName} left the floor open — write freely. One Pulse at a time.`
+                      : 'Open floor — write freely. One Pulse at a time.'
+                    : peer?.firstName
+                      ? `Start a Pulse with ${peer.firstName}. Stay on what they accept.`
+                      : 'Start a Pulse. Stay on what they accept.'}
                 </Text>
               </View>
             ) : (
@@ -678,7 +748,7 @@ export default function NoteScreen() {
               <Text style={styles.wait}>Waiting for {peer?.firstName || 'them'} to reply</Text>
             ) : thread?.status === 'expired' ? (
               <Text style={styles.wait}>Ended after 5 days inactive</Text>
-            ) : !locked && openTopics.length === 0 ? (
+            ) : !locked && !theirOpenFloor && openTopics.length === 0 ? (
               <Text style={styles.wait}>
                 {peer?.firstName || 'They'} hasn’t left any topics open in this Pulse
               </Text>
@@ -756,11 +826,13 @@ export default function NoteScreen() {
                         ? 'Chat closed'
                         : thread?.waitingOnThem
                           ? 'Waiting on them'
-                          : openTopics.length === 0
+                          : !theirOpenFloor && openTopics.length === 0
                             ? 'No open topics to write on'
                             : locked
                               ? 'Can’t send right now'
-                              : 'Write a Pulse…'
+                              : theirOpenFloor
+                                ? 'Write anything…'
+                                : 'Write a Pulse…'
                   }
                   placeholderTextColor={Colors.textMuted}
                   style={styles.input}
@@ -904,6 +976,34 @@ const styles = StyleSheet.create({
     letterSpacing: 0,
     textTransform: 'none',
   },
+  openFloorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: Radii.md,
+    backgroundColor: Colors.bgElevated,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  openFloorRowOn: {
+    backgroundColor: Colors.accentSoft,
+    borderColor: 'rgba(214,180,119,0.4)',
+  },
+  openFloorCopy: { flex: 1, gap: 2, minWidth: 0 },
+  openFloorTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  openFloorTitle: {
+    color: Colors.text,
+    fontSize: 13,
+    fontFamily: Fonts.sansSemi,
+  },
+  openFloorHint: {
+    color: Colors.textMuted,
+    fontSize: 11,
+    lineHeight: 14,
+    fontFamily: Fonts.sans,
+  },
   compactList: { gap: 0 },
   compactRow: {
     flexDirection: 'row',
@@ -959,6 +1059,24 @@ const styles = StyleSheet.create({
     left: undefined,
     right: 2,
     backgroundColor: Colors.bg,
+  },
+  theirOpenFloor: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: Radii.md,
+    backgroundColor: Colors.accentSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.35)',
+  },
+  theirOpenFloorTxt: {
+    flex: 1,
+    color: Colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: Fonts.sansMedium,
   },
   theirChips: {
     flexDirection: 'row',
