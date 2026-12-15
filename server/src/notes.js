@@ -298,11 +298,54 @@ function offTopicError(peerName, openTo) {
   return `${who} is open to ${open}, and we believe this message sits outside those topics, so it wasn’t sent.`;
 }
 
+function pitchSpamError(peerName, openTo, ai) {
+  const who = String(peerName || '').trim() || 'They';
+  const open = String(openTo || '').trim() || 'Catch-up, Opportunities, Work';
+  return `${ai?.reason || 'That looks like spam.'} ${who} is open to ${open}, so it wasn’t sent.`;
+}
+
+/** Keyword / thread match — used as fast-path allow and as AI-timeout fallback. */
+export function keywordTopicOk(body, openTo, recent = []) {
+  const open = String(openTo || '').trim() || 'Catch-up, Opportunities, Work';
+  return allowedByOpenTo(body, open) || allowedAsThreadFollowUp(body, open, recent);
+}
+
+/** Cheap spam-ish signals that should still hit the model even on keyword fast-path. */
+const FORCE_AI_SCAN =
+  /\b(crypto|bitcoin|nft|airdrop|fundrais|invest now|buy now|subscribe|click here|limited time|guaranteed returns|wire transfer)\b/i;
+
 /**
- * Order: hard heuristic → Open to keywords → short thread follow-ups → AI hard blocks.
- * Open floor: only empty + length (plus send-path streak / closed / access).
- * When keywords or thread context match, ignore soft AI "off_topic" (model overreach);
- * still honor AI pitch/spam rejects. When AI is unavailable, keywords decide.
+ * Skip the model when keywords clearly allow and the draft isn’t spam-shaped.
+ * Cuts latency/cost on the common path (greetings, role talk, resume, acks).
+ */
+export function canFastPathAllow(body, openTo, recent = []) {
+  const open = String(openTo || '').trim() || 'Catch-up, Opportunities, Work';
+  if (isOpenFloor(open)) return true;
+  if (!keywordTopicOk(body, open, recent)) return false;
+  if (FORCE_AI_SCAN.test(String(body || ''))) return false;
+  return true;
+}
+
+function proTopicOpen(openTo) {
+  return /opportunit|intro|work|advice|mentor/.test(String(openTo || '').toLowerCase());
+}
+
+function pitchException(body, openTo) {
+  if (!proTopicOpen(openTo)) return false;
+  const text = String(body || '');
+  return RESUME_OR_ROLE_ASK.test(text) || CONTACT_SHARE.test(text);
+}
+
+/**
+ * AI-first topic gate with keyword fast-path + fallback.
+ *
+ * Order:
+ * 1) Hard safety (empty/length/attachments/profanity/party)
+ * 2) Open floor → allow
+ * 3) If AI says ok → allow (conversational pass)
+ * 4) If AI says pitch/spam → block (resume/role/contact exceptions on pro topics)
+ * 5) If AI says off_topic → allow only when keywords/thread clearly match
+ * 6) If AI missing/timeout → keywords/thread decide
  */
 export function gateNoteBody(body, openTo, ai = null, peerName = null, recent = []) {
   const open =
@@ -314,88 +357,89 @@ export function gateNoteBody(body, openTo, ai = null, peerName = null, recent = 
     }
     return { ok: false, code: heur.code, error: heur.reason };
   }
-  // Open floor — no topic / AI veto after safety heuristics.
-  // Reciprocal streak still enforced on send.
   if (isOpenFloor(open)) {
     return { ok: true, code: 'ok', error: '' };
   }
-  const topicOk =
-    allowedByOpenTo(body, open) || allowedAsThreadFollowUp(body, open, recent);
-  if (!topicOk) {
-    return {
-      ok: false,
-      code: (ai && !ai.ok && ai.code) || 'off_topic',
-      error: offTopicError(peerName, open),
-    };
+
+  const keywordOk = keywordTopicOk(body, open, recent);
+  const forceScan = FORCE_AI_SCAN.test(String(body || ''));
+
+  // No model result — keyword fallback (but don't keyword-pass crypto/fundraising spam).
+  if (!ai) {
+    if (forceScan) {
+      return {
+        ok: false,
+        code: 'spam',
+        error: pitchSpamError(peerName, open, {
+          reason: 'That looks like spam or solicitation.',
+        }),
+      };
+    }
+    return keywordOk
+      ? { ok: true, code: 'ok', error: '' }
+      : { ok: false, code: 'off_topic', error: offTopicError(peerName, open) };
   }
-  // Keywords already matched a selected topic — only hard AI rejects (pitch/spam) can veto.
-  // Soft AI "off_topic" is ignored here (model often over-blocks greetings / role shares).
-  if (ai && !ai.ok && (ai.code === 'pitch' || ai.code === 'spam')) {
-    const allow = open.toLowerCase();
-    const proOpen = /opportunit|intro|work|advice|mentor/.test(allow);
-    // Resume asks + role talk on pro topics are normal Pulse — never treat as cold pitch.
-    if (ai.code === 'pitch' && proOpen && RESUME_OR_ROLE_ASK.test(String(body || ''))) {
+
+  // AI allows → pass (this is the conversational path).
+  if (ai.ok) {
+    return { ok: true, code: 'ok', error: '' };
+  }
+
+  const code = String(ai.code || 'off_topic').toLowerCase();
+
+  // Hard spam / mass pitch — keywords cannot override (except resume/role on pro topics).
+  if (code === 'pitch' || code === 'spam') {
+    if (code === 'pitch' && pitchException(body, open)) {
       return { ok: true, code: 'ok', error: '' };
     }
-    // Contact / LinkedIn share on pro topics.
-    if (ai.code === 'pitch' && proOpen && CONTACT_SHARE.test(String(body || ''))) {
-      return { ok: true, code: 'ok', error: '' };
-    }
-    const who = String(peerName || '').trim() || 'They';
     return {
       ok: false,
-      code: ai.code,
-      error: `${ai.reason || 'That looks like spam.'} ${who} is open to ${open}, so it wasn’t sent.`,
+      code,
+      error: pitchSpamError(peerName, open, ai),
     };
   }
-  return { ok: true, code: 'ok', error: '' };
+
+  // Soft off_topic — keyword/thread match can still allow (model over-block).
+  if (keywordOk) {
+    return { ok: true, code: 'ok', error: '' };
+  }
+  return {
+    ok: false,
+    code: code || 'off_topic',
+    error: offTopicError(peerName, open),
+  };
 }
 
+/** Compact topic judge — short prompt, tight timeout, tiny max tokens. */
 export async function aiCheck({ body, topic, recent, peerName }) {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) return null;
   const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
-  const system = `You gate short Pulse messages on Circle before the other person ever sees them.
-Allowed topics are everything listed in Open to. A note may use ANY one of them.
-Open to may include: Catch up, Professional opportunities, Work-related discussions, Event invitations, Advice and mentorship.
-If Open to includes Open floor, allow any on-topic or off-topic note (caller usually skips you in that mode).
-
-ALLOW when it fits a selected topic:
-- Catch up: short greetings ("Hey", "Hi", "Hello"), "how are you", checking in, reconnecting.
-- Professional opportunities: sharing a role, open job, intro, or “might be a fit” — this is ALLOWED when Opportunities is selected (not a cold pitch). Also ALLOW “send me your resume”, “share your resume/CV”, background/experience questions, or clarifying fit for a role already discussed.
-- Work: project / meeting / collab / deadline questions, resume/background asks, plus short clarifying follow-ups in an active thread.
-Do NOT mark resume or background requests as pitch when Opportunities or Work is selected.
-- Events: meetup / dinner / invite / party / drinks ONLY if Event invitations is selected.
-- Advice: mentorship / guidance questions and short clarifying follow-ups.
-- If recent messages already discuss a role/job/work topic, ALLOW natural conversational follow-ups that continue that thread.
-- Short acknowledgments ("thanks", "sounds good", "happy to", "makes sense") are ALLOWED in an active thread.
-- Warm openers after someone opens Pulse ("thanks for opening", "looking forward to connecting") are ALLOWED.
-Sharing email, phone, LinkedIn, or personal links inside the note is ALLOWED.
-
-BLOCK:
-- Party / nightlife / dating / hookups when Events is NOT selected (even if the note starts with Hey/Hi).
-- Fundraising, selling a product, crypto/spam links, or recruiting spam that is clearly mass pitch.
-- Notes that fit NONE of the selected Open to topics.
-
-Do NOT block a short greeting when Catch up is selected.
-Do NOT block a job/role share when Professional opportunities is selected.
-Return ONLY JSON: {"ok":true|false,"code":"ok"|"off_topic"|"pitch"|"spam","reason":"max 90 chars, kind, second person"}`;
-  const user = `Open to (any one of these is enough): ${topic || 'Catch-up, Opportunities, Work'}
+  const system = `Gate one short Circle Pulse note. Open to = allowed topics (ANY one is enough): Catch up, Professional opportunities, Work, Events, Advice.
+ALLOW: greetings/catch-up; role/job/fit talk + resume/CV/background asks when Opportunities or Work is on; work/project questions; event invites only if Events on; advice questions; short acks ("thanks","sure","sounds good"); natural follow-ups that continue Recent; email/phone/LinkedIn shares.
+BLOCK only: party/dating/nightlife when Events off; clear mass pitch / fundraising / crypto spam; notes that fit NONE of Open to.
+Never mark resume/background/role questions as pitch when Opportunities or Work is selected.
+JSON only: {"ok":true|false,"code":"ok"|"off_topic"|"pitch"|"spam","reason":"max 80 chars"}`;
+  const recentLines = (recent || [])
+    .slice(-4)
+    .map((m) => `${m.from}: ${String(m.body || '').slice(0, 160)}`)
+    .join('\n');
+  const user = `Open to: ${topic || 'Catch-up, Opportunities, Work'}
 Peer: ${peerName || 'them'}
 Recent:
-${(recent || []).map((m) => `- ${m.from}: ${m.body}`).join('\n') || '(none)'}
-Draft:
-${body}`;
+${recentLines || '(none)'}
+Draft: ${String(body || '').slice(0, 300)}`;
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
     },
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(3500),
     body: JSON.stringify({
       model,
       temperature: 0,
+      max_tokens: 80,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: system },
@@ -772,16 +816,18 @@ export async function sendMessage(userId, threadId, body) {
     from: m.from_id === userId ? 'you' : peer.firstName,
     body: m.body,
   }));
-  // Open floor skips AI — only empty/length + streak/access remain.
-  const ai = isOpenFloor(openTo)
+  const draft = String(body).trim();
+  // Efficient path: Open floor or clear keyword allow → skip model.
+  // Otherwise AI decides topic pass/fail; keywords remain the timeout fallback.
+  const skipAi = isOpenFloor(openTo) || canFastPathAllow(draft, openTo, recent);
+  const ai = skipAi
     ? null
     : await aiCheck({
-        body: String(body).trim(),
+        body: draft,
         topic: openTo,
         recent,
         peerName: peer.firstName,
       }).catch(() => null);
-  // Keywords + short thread follow-ups; AI may still hard-block pitch/spam.
   const gated = gateNoteBody(body, openTo, ai, peer.firstName, recent);
   if (!gated.ok) {
     return { ok: false, code: gated.code, error: gated.error };

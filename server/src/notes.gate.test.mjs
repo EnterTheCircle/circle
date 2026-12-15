@@ -1,8 +1,14 @@
 /**
  * Run: node server/src/notes.gate.test.mjs
- * Keyword/heuristic gate — same rules for every message.
+ * AI-first topic gate + keyword fast-path / fallback.
  */
-import { gateNoteBody, isOpenFloor, normalizeOpenTo } from './notes.js';
+import {
+  canFastPathAllow,
+  gateNoteBody,
+  isOpenFloor,
+  keywordTopicOk,
+  normalizeOpenTo,
+} from './notes.js';
 
 const open = 'Catch-up, Opportunities, Work';
 const events = 'Catch-up, Opportunities, Work, Events';
@@ -14,7 +20,7 @@ const floor = 'Open-floor, Catch-up, Opportunities, Work';
 const floorOnly = 'Open-floor';
 
 const cases = [
-  // Core allow
+  // Keyword fallback (no AI)
   ['Hey', open, null, true],
   ['Hi how are you', open, null, true],
   ['Want to catch up next week?', open, null, true],
@@ -25,13 +31,19 @@ const cases = [
   ['Hey let’s party', events, null, true],
   ['Drinks tonight?', open, null, false],
   ['Drinks tonight?', events, null, true],
-  // Off-topic / spam
+  // Off-topic without AI
   ['Random gibberish xyz', open, null, false],
-  ['Random gibberish xyz', open, { ok: true, code: 'ok', reason: '' }, false],
+  // AI-first: model may allow conversational notes keywords miss
+  ['Random gibberish xyz', open, { ok: true, code: 'ok', reason: '' }, true],
+  ['Day-to-day, what’s the vibe over there?', oppOnly, { ok: true, code: 'ok', reason: '' }, true],
+  ['Day-to-day, what’s the vibe over there?', oppOnly, null, false],
+  // Spam / pitch still hard-block
   ['Buy crypto now', open, { ok: false, code: 'spam', reason: 'Spam.' }, false],
-  // AI soft off_topic ignored when keywords match; pitch ignored for role shares
+  // Soft AI off_topic ignored when keywords match
   ['Hey', open, { ok: false, code: 'off_topic', reason: 'No topic.' }, true],
+  // Pitch ignored for resume / role on pro topics
   ['Saw an open role', open, { ok: false, code: 'pitch', reason: 'Cold pitch.' }, true],
+  ['send me your resume', open, { ok: false, code: 'pitch', reason: 'Pitch.' }, true],
   // Narrow per-chat topics
   ['Hey', catchOnly, null, true],
   ['Saw an open role that might be a fit', catchOnly, null, false],
@@ -43,7 +55,6 @@ const cases = [
   ['Thanks for opening the Pulse — looking forward to connecting', open, null, true],
   ['Happy to share my resume', oppOnly, null, true],
   ['send me your resume', oppOnly, null, true],
-  ['send me your resume', open, { ok: false, code: 'pitch', reason: 'Pitch.' }, true],
   ['Want to catch up next week?', oppOnly, null, false],
   ['Quick work question on the project', workOnly, null, true],
   ['Tell me about your experience', workOnly, null, true],
@@ -53,7 +64,7 @@ const cases = [
   // Empty / junk open_to falls back inside gateNoteBody
   ['Hey', '', null, true],
   ['Hey let’s party', '', null, false],
-  // Open floor — no topic gate (party, gibberish, spam AI all allowed through body gate)
+  // Open floor — no topic gate
   ['Hey let’s party', floor, null, true],
   ['Random gibberish xyz', floor, null, true],
   ['Buy crypto now', floor, { ok: false, code: 'spam', reason: 'Spam.' }, true],
@@ -106,10 +117,34 @@ for (const [raw, expect] of normCases) {
   }
 }
 
+const fastCases = [
+  ['Hey', open, true],
+  ['send me your resume', open, true],
+  ['Day-to-day, what’s the vibe over there?', oppOnly, false],
+  ['Buy crypto job airdrop now', open, false], // keyword may hit "job" but force AI
+  ['Random xyz', open, false],
+];
+for (const [body, o, expect] of fastCases) {
+  const got = canFastPathAllow(body, o, []);
+  if (got !== expect) {
+    fail += 1;
+    console.error(
+      'FAIL fastPath',
+      JSON.stringify(body),
+      'got',
+      got,
+      'want',
+      expect,
+      'kw',
+      keywordTopicOk(body, o)
+    );
+  }
+}
+
 if (fail) {
   console.error(`${fail} failed`);
   process.exit(1);
 }
 console.log(
-  `OK ${cases.length} gate + ${floorCases.length} open-floor + ${normCases.length} normalize cases`
+  `OK ${cases.length} gate + ${floorCases.length} open-floor + ${normCases.length} normalize + ${fastCases.length} fast-path cases`
 );
