@@ -74,6 +74,12 @@ export function LocationPicker({
       commit(hit);
       return;
     }
+    // Prefer first strong suggestion over wiping a typed city on Save/blur.
+    const suggest = filterUsLocations(t, 1)[0];
+    if (suggest && suggest.toLowerCase().startsWith(t.toLowerCase()) && t.length >= 3) {
+      commit(suggest);
+      return;
+    }
     // Keep last committed selection
     setQuery(value);
   };
@@ -87,7 +93,9 @@ export function LocationPicker({
           const next = t.slice(0, 48);
           setQuery(next);
           setOpen(true);
-          if (next.trim() !== value.trim()) onChange('');
+          // Keep parent in sync while typing so Save doesn’t race an empty value.
+          // Validation still requires a known US city/state.
+          onChange(next);
         }}
         onFocus={() => {
           setFocused(true);

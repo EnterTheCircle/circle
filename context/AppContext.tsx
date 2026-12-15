@@ -368,6 +368,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   notificationSettingsRef.current = notificationSettings;
   const introsRef = useRef(intros);
   introsRef.current = intros;
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
   const seenNotifIdsRef = useRef<Set<string> | null>(null);
   const clearedNotifIdsRef = useRef<Set<string>>(new Set());
 
@@ -1025,7 +1027,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const updateProfile = useCallback(async (
     patch: Partial<ProfileState> & { contactChannel?: string; contactHandle?: string }
   ) => {
-    // Sync only the fields being patched so a partial local profile never blanks the server copy.
+    const prevSnapshot = profileRef.current;
+    // Optimistic local update — reverted if the server rejects.
     setProfile((p) => {
       const { contactChannel: _ch, contactHandle: _h, ...profilePatch } = patch;
       const next = {
@@ -1063,21 +1066,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       body.contactHandle = '';
     }
     if (!Object.keys(body).length) return true;
+
+    const revertLocal = () => {
+      setProfile(prevSnapshot);
+      void AsyncStorage.setItem(PROFILE_KEY, JSON.stringify(prevSnapshot));
+    };
+
     try {
       const token = await getApiToken();
-      if (!token) return true;
+      if (!token) {
+        revertLocal();
+        showToast('Sign in again to save your profile');
+        return false;
+      }
       const res = await api.updateProfile(token, body);
       if (!res.ok) {
+        revertLocal();
         showToast(res.error || 'Could not save profile');
         return false;
       }
+      // Pull fresh /me so local profile matches what peers will see on Orbit.
+      void refreshMyProfile();
       void refreshNetwork();
       return true;
     } catch {
+      revertLocal();
       showToast('Could not save profile');
       return false;
     }
-  }, [showToast, refreshNetwork]);
+  }, [showToast, refreshNetwork, refreshMyProfile]);
 
   const rememberPerson = useCallback(
     (personId: string, category?: SavedCategory) => {

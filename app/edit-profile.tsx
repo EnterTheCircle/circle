@@ -25,6 +25,7 @@ import {
   nameNeedsInitials,
 } from '@/lib/inputLimits';
 import { validateProfileFields } from '@/lib/profileFields';
+import { filterUsLocations, isKnownUsLocation } from '@/lib/usLocations';
 
 function splitName(full: string) {
   const parts = full.trim().split(/\s+/).filter(Boolean);
@@ -185,36 +186,49 @@ export default function EditProfile() {
         onPress={() => {
           void (async () => {
             if (busy) return;
-            const sharePhoto = (await toShareablePhoto(photo)) || photo;
-            const checked = validateProfileFields({
-              firstName,
-              lastName,
-              location,
-              profession,
-              company,
-              pronouns,
-              interests,
-              photo: sharePhoto || undefined,
-              dateOfBirth,
-            });
-            if (!checked.ok) {
-              showToast(checked.error);
-              return;
-            }
             setBusy(true);
             try {
+              // Resolve location from the picker draft before validate (Save can beat blur).
+              let resolvedLocation = location.trim();
+              if (resolvedLocation && !isKnownUsLocation(resolvedLocation)) {
+                const hit = filterUsLocations(resolvedLocation, 1)[0];
+                if (hit) {
+                  resolvedLocation = hit;
+                  setLocation(hit);
+                }
+              }
+
+              const sharePhoto = (await toShareablePhoto(photo)) || photo;
+              const checked = validateProfileFields({
+                firstName,
+                lastName,
+                location: resolvedLocation,
+                profession,
+                company,
+                pronouns,
+                interests,
+                photo: sharePhoto || undefined,
+                dateOfBirth,
+              });
+              if (!checked.ok) {
+                showToast(checked.error);
+                return;
+              }
               const openTo = formatOpenTo(openChips, { openFloor });
               updateAccount({
                 contactChannel: 'mycircle',
                 contactHandle: '',
               });
+              // Only re-upload photo when it changed — big data URLs hang Save.
+              const nextPhoto = checked.photo || sharePhoto || '';
+              const photoChanged = !!nextPhoto && nextPhoto !== (profile.photo || '');
               const ok = await updateProfile({
                 name: checked.name,
                 location: checked.location,
                 profession: checked.profession,
                 company: checked.company,
                 pronouns: checked.pronouns,
-                photo: checked.photo || sharePhoto,
+                ...(photoChanged ? { photo: nextPhoto } : {}),
                 interests: checked.interests,
                 dateOfBirth: checked.dateOfBirth,
                 openTo,
@@ -229,7 +243,10 @@ export default function EditProfile() {
               });
               if (!ok) return;
               showToast('Saved');
-              router.back();
+              if (router.canGoBack()) router.back();
+              else router.replace('/(tabs)/profile');
+            } catch {
+              showToast('Could not save profile. Try again.');
             } finally {
               setBusy(false);
             }
