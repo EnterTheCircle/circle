@@ -136,6 +136,11 @@ export default function NoteScreen() {
     setSpellChoice('fixed');
   };
 
+  const chosenSpellText = () => {
+    if (!spell) return draft.trim();
+    return (spellChoice === 'fixed' ? spell.corrected : spell.original).trim();
+  };
+
   const deliver = async (text: string) => {
     if (!thread || busy) return;
     const body = text.trim();
@@ -173,8 +178,7 @@ export default function NoteScreen() {
     if (!text) return;
 
     if (spell) {
-      const chosen = spellChoice === 'fixed' ? spell.corrected : spell.original;
-      await deliver(chosen);
+      await deliver(chosenSpellText());
       return;
     }
 
@@ -543,7 +547,10 @@ export default function NoteScreen() {
                 </Pressable>
                 <View style={styles.spellActions}>
                   <Pressable
-                    onPress={clearSpell}
+                    onPress={() => {
+                      setDraft(chosenSpellText().slice(0, MAX));
+                      clearSpell();
+                    }}
                     disabled={busy}
                     style={styles.spellEdit}
                     accessibilityRole="button"
@@ -564,34 +571,33 @@ export default function NoteScreen() {
                   </Pressable>
                 </View>
               </View>
-            ) : null}
-
-            <View style={styles.row}>
-              <TextInput
-                value={draft}
-                onChangeText={(t) => {
-                  setDraft(t.slice(0, MAX));
-                  if (gate) clearGate();
-                  if (spell) clearSpell();
-                }}
-                placeholder={locked ? 'Waiting on them' : 'Write a note…'}
-                placeholderTextColor={Colors.textMuted}
-                style={styles.input}
-                multiline
-                maxLength={MAX}
-                editable={!locked && !busy}
-                onFocus={() =>
-                  setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120)
-                }
-              />
-              <Pressable
-                onPress={() => void send()}
-                disabled={locked || busy || !draft.trim()}
-                style={[styles.send, (!draft.trim() || locked || busy) && styles.sendOff]}
-              >
-                <Ionicons name="arrow-up" size={18} color={Colors.bg} />
-              </Pressable>
-            </View>
+            ) : (
+              <View style={styles.row}>
+                <TextInput
+                  value={draft}
+                  onChangeText={(t) => {
+                    setDraft(t.slice(0, MAX));
+                    if (gate) clearGate();
+                  }}
+                  placeholder={locked ? 'Waiting on them' : 'Write a note…'}
+                  placeholderTextColor={Colors.textMuted}
+                  style={styles.input}
+                  multiline
+                  maxLength={MAX}
+                  editable={!locked && !busy}
+                  onFocus={() =>
+                    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120)
+                  }
+                />
+                <Pressable
+                  onPress={() => void send()}
+                  disabled={locked || busy || !draft.trim()}
+                  style={[styles.send, (!draft.trim() || locked || busy) && styles.sendOff]}
+                >
+                  <Ionicons name="arrow-up" size={18} color={Colors.bg} />
+                </Pressable>
+              </View>
+            )}
             {draft.length > 160 ? (
               <Text style={styles.count}>{MAX - draft.length}</Text>
             ) : null}

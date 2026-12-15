@@ -17,7 +17,10 @@ export type SpellSuggestion = {
   edits: Edit[];
 };
 
-/** Truncated / mistyped openers people type on a phone. */
+/**
+ * Truncated / mistyped openers only — never remap real words like "I" / "A".
+ * Lone "H" is the main catch-up false-block case.
+ */
 const OPENER_FIX: Record<string, string> = {
   h: 'Hi',
   he: 'Hey',
@@ -32,7 +35,10 @@ const OPENER_FIX: Record<string, string> = {
   howdyy: 'Howdy',
 };
 
-/** High-frequency spelling fixes for short notes (not grammar). */
+/** Never treat these single-token openers as typos. */
+const OPENER_SAFE = new Set(['i', 'a', 'ok', 'yo', 'hi', 'hey', 'sup']);
+
+/** High-frequency spelling fixes (not slang, not grammar). */
 const WORD_FIX: Record<string, string> = {
   teh: 'the',
   thier: 'their',
@@ -78,22 +84,29 @@ const WORD_FIX: Record<string, string> = {
   greta: 'great',
   thansk: 'thanks',
   thanjs: 'thanks',
-  thx: 'thanks',
-  pls: 'please',
-  plz: 'please',
   catchingup: 'catching up',
   catchup: 'catch up',
-  checkup: 'check in',
   touchbase: 'touch base',
 };
 
 function preserveCase(original: string, replacement: string): string {
   if (!original) return replacement;
-  if (original === original.toUpperCase() && original.length > 1) return replacement.toUpperCase();
+  if (original === original.toUpperCase() && original.length > 1) {
+    return replacement.toUpperCase();
+  }
   if (original[0] === original[0].toUpperCase()) {
-    return replacement.charAt(0).toUpperCase() + replacement.slice(1);
+    // Multi-word replacements: capitalize first word only.
+    const parts = replacement.split(' ');
+    parts[0] = parts[0].charAt(0).toUpperCase() + parts[0].slice(1);
+    return parts.join(' ');
   }
   return replacement;
+}
+
+function splitToken(token: string): { lead: string; core: string; trail: string } {
+  const m = token.match(/^([^A-Za-z0-9]*)(.*?)([^A-Za-z0-9]*)$/);
+  if (!m) return { lead: '', core: token, trail: '' };
+  return { lead: m[1] || '', core: m[2] || token, trail: m[3] || '' };
 }
 
 /**
@@ -116,19 +129,18 @@ export function suggestNoteSpelling(raw: string): SpellSuggestion | null {
       continue;
     }
 
-    const punct = token.match(/^([("'']*)(.*?)([)\[\].,!?;:'"]*)$/);
-    const lead = punct?.[1] || '';
-    const core = punct?.[2] || token;
-    const trail = punct?.[3] || '';
+    const { lead, core, trail } = splitToken(token);
+    if (!core) {
+      corrected += token;
+      continue;
+    }
     const key = core.toLowerCase().replace(/’/g, "'");
 
     let next = core;
-    if (isFirstWord && OPENER_FIX[key]) {
+    if (isFirstWord && OPENER_FIX[key] && !OPENER_SAFE.has(key)) {
       next = preserveCase(core, OPENER_FIX[key]);
     } else if (WORD_FIX[key]) {
       next = preserveCase(core, WORD_FIX[key]);
-    } else if (isFirstWord && /^[a-z]$/i.test(core)) {
-      next = preserveCase(core, 'Hi');
     }
 
     const piece = lead + next + trail;
@@ -159,11 +171,15 @@ export function spellHighlightRuns(
   const runs: { text: string; fixed: boolean }[] = [];
   let cursor = 0;
   for (const e of sorted) {
-    if (e.start > cursor) {
-      runs.push({ text: corrected.slice(cursor, e.start), fixed: false });
+    const start = Math.max(0, Math.min(e.start, corrected.length));
+    const end = Math.max(start, Math.min(e.end, corrected.length));
+    if (start > cursor) {
+      runs.push({ text: corrected.slice(cursor, start), fixed: false });
     }
-    runs.push({ text: corrected.slice(e.start, e.end), fixed: true });
-    cursor = e.end;
+    if (end > start) {
+      runs.push({ text: corrected.slice(start, end), fixed: true });
+    }
+    cursor = end;
   }
   if (cursor < corrected.length) {
     runs.push({ text: corrected.slice(cursor), fixed: false });
