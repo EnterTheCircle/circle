@@ -42,6 +42,8 @@ const cases = [
   ['What is your background?', open, null, true],
   ['Thanks for opening the Pulse — looking forward to connecting', open, null, true],
   ['Happy to share my resume', oppOnly, null, true],
+  ['send me your resume', oppOnly, null, true],
+  ['send me your resume', open, { ok: false, code: 'pitch', reason: 'Pitch.' }, true],
   ['Want to catch up next week?', oppOnly, null, false],
   ['Quick work question on the project', workOnly, null, true],
   ['Tell me about your experience', workOnly, null, true],

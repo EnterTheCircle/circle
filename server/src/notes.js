@@ -152,7 +152,11 @@ const WARM_OPENER =
 
 /** Contact / profile shares are allowed in Circle Pulse. */
 const CONTACT_SHARE =
-  /\b(linkedin|email|phone|my number|reach me|here'?s my|send (it|my resume|over)|resume|cv)\b/i;
+  /\b(linkedin|email|phone|my number|reach me|here'?s my|send (?:me |it |over |your )?(?:my )?resume|send (?:it|over)|share (?:your |my )?resume|resume|cv)\b/i;
+
+/** Asking for / sharing a resume in Opportunities or Work is normal — not a cold pitch. */
+const RESUME_OR_ROLE_ASK =
+  /\b(resume|cv|background|experience|role|hiring|job|position|opening|opportunit|might be a fit|a fit|intro|send me your|share your)\b/i;
 
 const OPPORTUNITY_TALK =
   /\b(opportunit|role|hiring|open role|recruit|job|position|opening|looking for|might be a fit|a fit|intro|team|fxsales|sales|desk|interview|hiring manager)\b/i;
@@ -328,14 +332,13 @@ export function gateNoteBody(body, openTo, ai = null, peerName = null, recent = 
   // Soft AI "off_topic" is ignored here (model often over-blocks greetings / role shares).
   if (ai && !ai.ok && (ai.code === 'pitch' || ai.code === 'spam')) {
     const allow = open.toLowerCase();
-    const oppOpen = /opportunit|intro/.test(allow);
-    const looksLikeRoleShare =
-      oppOpen &&
-      /\b(role|hiring|job|position|opening|opportunit|might be a fit|a fit|intro|background|experience)\b/i.test(
-        String(body || '')
-      );
-    // Opportunities topic exists to share roles — don't treat that as a cold pitch.
-    if (ai.code === 'pitch' && looksLikeRoleShare) {
+    const proOpen = /opportunit|intro|work|advice|mentor/.test(allow);
+    // Resume asks + role talk on pro topics are normal Pulse — never treat as cold pitch.
+    if (ai.code === 'pitch' && proOpen && RESUME_OR_ROLE_ASK.test(String(body || ''))) {
+      return { ok: true, code: 'ok', error: '' };
+    }
+    // Contact / LinkedIn share on pro topics.
+    if (ai.code === 'pitch' && proOpen && CONTACT_SHARE.test(String(body || ''))) {
       return { ok: true, code: 'ok', error: '' };
     }
     const who = String(peerName || '').trim() || 'They';
@@ -359,8 +362,9 @@ If Open to includes Open floor, allow any on-topic or off-topic note (caller usu
 
 ALLOW when it fits a selected topic:
 - Catch up: short greetings ("Hey", "Hi", "Hello"), "how are you", checking in, reconnecting.
-- Professional opportunities: sharing a role, open job, intro, or “might be a fit” — this is ALLOWED when Opportunities is selected (not a cold pitch). Also ALLOW short follow-ups like “what is your background?”, experience questions, or clarifying fit for a role already discussed.
-- Work: project / meeting / collab / deadline questions, plus short clarifying follow-ups in an active thread.
+- Professional opportunities: sharing a role, open job, intro, or “might be a fit” — this is ALLOWED when Opportunities is selected (not a cold pitch). Also ALLOW “send me your resume”, “share your resume/CV”, background/experience questions, or clarifying fit for a role already discussed.
+- Work: project / meeting / collab / deadline questions, resume/background asks, plus short clarifying follow-ups in an active thread.
+Do NOT mark resume or background requests as pitch when Opportunities or Work is selected.
 - Events: meetup / dinner / invite / party / drinks ONLY if Event invitations is selected.
 - Advice: mentorship / guidance questions and short clarifying follow-ups.
 - If recent messages already discuss a role/job/work topic, ALLOW natural conversational follow-ups that continue that thread.
@@ -989,7 +993,63 @@ export async function listGateReports({ status } = {}) {
   return rows.map(serializeGateReport);
 }
 
-/** Founder final word — does not auto-send; trains the review loop. */
+/**
+ * Deliver a founder-allowed bounced note into the live thread (skip topic gate).
+ * Returns { delivered, detail }.
+ */
+async function deliverAllowedGateReport(report) {
+  const threadId = report.thread_id;
+  const userId = report.user_id;
+  const text = String(report.body || '').trim().slice(0, NOTE_MAX);
+  if (!threadId || !userId || !text) {
+    return { delivered: false, detail: 'Missing thread or body — decision saved only.' };
+  }
+  const { rows } = await query(`SELECT * FROM note_threads WHERE id = $1`, [threadId]);
+  const raw = rows[0];
+  if (!raw) return { delivered: false, detail: 'Thread gone — decision saved only.' };
+  if (raw.a_id !== userId && raw.b_id !== userId) {
+    return { delivered: false, detail: 'Reporter not on thread — decision saved only.' };
+  }
+  const thread = await maybeExpire(raw);
+  if (thread.status !== 'open') {
+    return { delivered: false, detail: 'Chat closed — decision saved only.' };
+  }
+  // Avoid duplicate deliver if founder clicks twice.
+  const { rows: dup } = await query(
+    `SELECT id FROM note_messages
+     WHERE thread_id = $1 AND from_id = $2 AND body = $3
+       AND created_at > NOW() - INTERVAL '7 days'
+     LIMIT 1`,
+    [thread.id, userId, text]
+  );
+  if (dup[0]) {
+    return { delivered: true, detail: 'Already in the chat.' };
+  }
+  const peerId = thread.a_id === userId ? thread.b_id : thread.a_id;
+  const mid = newId('nmsg');
+  await query(`INSERT INTO note_messages (id, thread_id, from_id, body) VALUES ($1,$2,$3,$4)`, [
+    mid,
+    thread.id,
+    userId,
+    text,
+  ]);
+  await query(
+    `UPDATE note_threads
+     SET updated_at = NOW(), expires_at = NOW() + ($2 || ' days')::interval
+     WHERE id = $1`,
+    [thread.id, String(NOTE_TTL_DAYS)]
+  );
+  const { rows: me } = await query(`SELECT name FROM users WHERE id = $1`, [userId]);
+  const fromName = firstName(me[0]?.name || 'Someone');
+  await query(
+    `INSERT INTO notifications (id, user_id, title, body, time_label, person_id, unread, action, ask_id)
+     VALUES ($1,$2,$3,$4,'Just now',$5,TRUE,'note',$6)`,
+    [newId('n'), peerId, `Pulse from ${fromName}`, text.slice(0, 80), userId, thread.id]
+  ).catch(() => {});
+  return { delivered: true, detail: 'Sent into the Pulse chat.' };
+}
+
+/** Founder final word — on allow, deliver the bounced note into the thread. */
 export async function decideGateReport(reportId, { decision, note } = {}) {
   const d = String(decision || '').toLowerCase();
   if (d !== 'allow' && d !== 'keep_block') {
@@ -997,6 +1057,23 @@ export async function decideGateReport(reportId, { decision, note } = {}) {
   }
   const { rows } = await query(`SELECT * FROM note_gate_reports WHERE id = $1`, [reportId]);
   if (!rows[0]) return { ok: false, error: 'Not found' };
+  const report = rows[0];
+  if (report.founder_decision) {
+    return {
+      ok: false,
+      error: 'Already decided.',
+      report: serializeGateReport(report),
+    };
+  }
+
+  let delivered = false;
+  let deliverDetail = '';
+  if (d === 'allow') {
+    const out = await deliverAllowedGateReport(report);
+    delivered = !!out.delivered;
+    deliverDetail = out.detail || '';
+  }
+
   await query(
     `UPDATE note_gate_reports
      SET founder_decision = $2,
@@ -1016,7 +1093,12 @@ export async function decideGateReport(reportId, { decision, note } = {}) {
      WHERE r.id = $1`,
     [reportId]
   );
-  return { ok: true, report: serializeGateReport(fresh[0]) };
+  return {
+    ok: true,
+    report: serializeGateReport(fresh[0]),
+    delivered,
+    detail: d === 'allow' ? deliverDetail : 'Kept blocked.',
+  };
 }
 
 const OPEN_TO_IDS = ['Catch-up', 'Opportunities', 'Work', 'Events', 'Advice'];

@@ -23,7 +23,7 @@ const flows = [
       },
       { from: 'surya', body: 'what is your background', expect: true },
       { from: 'asker', body: 'I spent 4 years in FX sales at a bulge bracket — happy to share more', expect: true },
-      { from: 'surya', body: 'Would love to hear more about the desk', expect: true },
+      { from: 'surya', body: 'send me your resume', expect: true },
       { from: 'asker', body: 'Sure — mostly EURUSD flow and institutional coverage', expect: true },
       { from: 'surya', body: 'Sounds good, thanks', expect: true },
     ],

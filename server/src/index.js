@@ -2092,8 +2092,19 @@ app.post('/founder/gate-reports/:id/decide', async (req, res) => {
       decision: req.body.decision,
       note: req.body.note,
     });
-    if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
-    res.json({ ok: true, report: result.report });
+    if (!result.ok) {
+      return res.status(400).json({
+        ok: false,
+        error: result.error,
+        report: result.report,
+      });
+    }
+    res.json({
+      ok: true,
+      report: result.report,
+      delivered: !!result.delivered,
+      detail: result.detail || '',
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({ ok: false, error: 'Decision failed.' });

@@ -641,9 +641,6 @@ export default function NoteScreen() {
 
                 <Text style={styles.sectionLabel}>
                   {peer?.firstName ? `${peer.firstName} accepts` : 'They accept'}
-                  {!theirOpenFloor ? (
-                    <Text style={styles.sectionLabelMuted}> · tap to draft</Text>
-                  ) : null}
                 </Text>
                 {theirOpenFloor ? (
                   <View style={styles.theirOpenFloor}>
