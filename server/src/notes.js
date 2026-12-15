@@ -198,6 +198,12 @@ export function allowedByOpenTo(body, openTo) {
   return false;
 }
 
+function offTopicError(peerName, openTo) {
+  const who = String(peerName || '').trim() || 'They';
+  const open = String(openTo || '').trim() || 'Catch-up, Opportunities, Work';
+  return `${who} is open to ${open}, and we believe this message sits outside those topics, so it wasn’t sent.`;
+}
+
 /**
  * Same gate for every message — no first-message / continued-chat bypass.
  * Order: hard heuristic → must fit Open to → AI can further block (never widen).
@@ -205,11 +211,14 @@ export function allowedByOpenTo(body, openTo) {
  * When keywords clearly match Open to, ignore soft AI "off_topic" (model overreach);
  * still honor AI pitch/spam rejects. When AI is unavailable, keywords decide.
  */
-export function gateNoteBody(body, openTo, ai = null) {
+export function gateNoteBody(body, openTo, ai = null, peerName = null) {
   const open =
     String(openTo || '').trim() || 'Catch-up, Opportunities, Work';
   const heur = heuristicCheck(body, open);
   if (!heur.ok) {
+    if (heur.code === 'off_topic') {
+      return { ok: false, code: 'off_topic', error: offTopicError(peerName, open) };
+    }
     return { ok: false, code: heur.code, error: heur.reason };
   }
   // Open floor — no topic / AI veto after safety heuristics.
@@ -222,10 +231,7 @@ export function gateNoteBody(body, openTo, ai = null) {
     return {
       ok: false,
       code: (ai && !ai.ok && ai.code) || 'off_topic',
-      error:
-        ai && !ai.ok && ai.reason
-          ? `${ai.reason} They’re open to ${open}. Not sent.`
-          : `Stay on what they’re open to: ${open}. Not sent.`,
+      error: offTopicError(peerName, open),
     };
   }
   // Keywords already matched a selected topic — only hard AI rejects (pitch/spam) can veto.
@@ -242,10 +248,11 @@ export function gateNoteBody(body, openTo, ai = null) {
     if (ai.code === 'pitch' && looksLikeRoleShare) {
       return { ok: true, code: 'ok', error: '' };
     }
+    const who = String(peerName || '').trim() || 'They';
     return {
       ok: false,
       code: ai.code,
-      error: `${ai.reason || 'That looks like spam.'} They’re open to ${open}. Not sent.`,
+      error: `${ai.reason || 'That looks like spam.'} ${who} is open to ${open}, so it wasn’t sent.`,
     };
   }
   return { ok: true, code: 'ok', error: '' };
@@ -659,7 +666,7 @@ export async function sendMessage(userId, threadId, body) {
         peerName: peer.firstName,
       }).catch(() => null);
   // Every message — first or 50th — runs the same gate. No continued-chat bypass.
-  const gated = gateNoteBody(body, openTo, ai);
+  const gated = gateNoteBody(body, openTo, ai, peer.firstName);
   if (!gated.ok) {
     return { ok: false, code: gated.code, error: gated.error };
   }
