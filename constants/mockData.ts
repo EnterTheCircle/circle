@@ -129,8 +129,12 @@ export type IntroRequest = {
   /** Bridge (e.g. Misha) when asking through someone */
   bridgeName?: string;
   bridgeId?: string;
-  /** Optional note — only used for offer_help */
+  /** Ask why / offer note from the requester */
   reason: string;
+  /** Bridge vouch — shown to requester and target when approving */
+  bridgeNote?: string;
+  /** Target’s short thanks — shown to the bridge only */
+  targetNote?: string;
   mutual: string;
   status: IntroStatus;
   /** Target shared preferred contact — still not a 1st-circle connection */

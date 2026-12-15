@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Avatar, PrimaryButton } from '@/components/ui';
+import { IntroNoteSheet } from '@/components/IntroNoteSheet';
 import { ShareContactConfirm } from '@/components/ShareContactConfirm';
 import {
   IntroRequest,
@@ -14,6 +15,7 @@ import type { NoteThreadDto } from '@/lib/api';
 import { hasRealPhoto } from '@/lib/avatars';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
 import { hasClosedMessageLink } from '@/lib/introGate';
+import { introNoteLines, quoteIntroNote } from '@/lib/introNote';
 
 function firstName(full: string) {
   return (full || '').trim().split(/\s+/)[0] || full || 'Them';
@@ -115,11 +117,12 @@ function dedupeIntros(list: IntroRequest[]): IntroRequest[] {
 export default function IntroductionsWeb() {
   const narrow = useIsNarrowWeb();
   const router = useRouter();
-  const { intros, respondIntro, showToast, profile, account, refreshIntros, notes, refreshNotes } =
-    useApp();
+  const { intros, respondIntro, profile, refreshIntros, notes, refreshNotes } = useApp();
   const [tab, setTab] = useState<'received' | 'sent' | 'pulse'>('received');
   const [shareIntro, setShareIntro] = useState<IntroRequest | null>(null);
   const [shareBusy, setShareBusy] = useState(false);
+  const [noteIntro, setNoteIntro] = useState<IntroRequest | null>(null);
+  const [noteBusy, setNoteBusy] = useState(false);
 
   useEffect(() => {
     void refreshIntros();
@@ -166,18 +169,6 @@ export default function IntroductionsWeb() {
     return 'Say hello — stay on topic.';
   };
 
-  const messageRevealed = async (item: IntroRequest) => {
-    const peerId = item.viewerRole === 'target' ? item.fromId : item.toId;
-    if (!peerId || !item.channelRevealed) {
-      showToast('Pulse opens after they open one');
-      return;
-    }
-    router.push({
-      pathname: '/pulse/[id]',
-      params: { id: 'new', peerId, introId: item.id },
-    });
-  };
-
   const onTapShareOrApprove = (item: IntroRequest) => {
     if (item.status === 'awaiting_target') {
       setShareIntro(item);
@@ -186,13 +177,13 @@ export default function IntroductionsWeb() {
     void respondIntro(item.id, 'accept');
   };
 
-  const confirmShare = async () => {
+  const confirmShare = async (note?: string) => {
     if (!shareIntro) return;
     const peerId = shareIntro.fromId;
     const introId = shareIntro.id;
     setShareBusy(true);
     try {
-      const ok = await respondIntro(introId, 'accept');
+      const ok = await respondIntro(introId, 'accept', { note });
       if (!ok) return;
       setShareIntro(null);
       if (peerId) {
@@ -206,18 +197,44 @@ export default function IntroductionsWeb() {
     }
   };
 
+  const confirmApproveNote = async (note: string) => {
+    if (!noteIntro) return;
+    setNoteBusy(true);
+    try {
+      const ok = await respondIntro(noteIntro.id, 'accept', { note });
+      if (ok) setNoteIntro(null);
+    } finally {
+      setNoteBusy(false);
+    }
+  };
+
   return (
     <View style={[styles.page, narrow && styles.pageNarrow]}>
       <ShareContactConfirm
         visible={!!shareIntro}
         personName={shareIntro?.fromName || 'Them'}
+        bridgeName={shareIntro?.bridgeName || shareIntro?.mutual}
         openTo={profile.openTo}
         busy={shareBusy}
         onBack={() => {
           if (shareBusy) return;
           setShareIntro(null);
         }}
-        onConfirm={() => void confirmShare()}
+        onConfirm={(note) => void confirmShare(note)}
+      />
+      <IntroNoteSheet
+        visible={!!noteIntro}
+        title={`Approve ${firstName(noteIntro?.fromName || 'them')} → ${firstName(noteIntro?.toName || 'them')}`}
+        body="One short note goes to both people with your approval."
+        placeholder="e.g. Great fit — happy to connect you"
+        confirmLabel="Approve with note"
+        busy={noteBusy}
+        requireNote
+        onClose={() => {
+          if (noteBusy) return;
+          setNoteIntro(null);
+        }}
+        onConfirm={(note) => void confirmApproveNote(note)}
       />
       <Text style={[styles.title, narrow && styles.titleNarrow]}>Intros</Text>
 
@@ -297,12 +314,28 @@ export default function IntroductionsWeb() {
                 </View>
               </View>
 
+              {introNoteLines(item, tab).map((n) => (
+                <Text key={`${item.id}-${n.label}-${n.text}`} style={styles.noteQuote} numberOfLines={2}>
+                  <Text style={styles.noteLabel}>{n.label} · </Text>
+                  {quoteIntroNote(n.text)}
+                </Text>
+              ))}
+
               {canAct ? (
                 <View style={styles.actionsCol}>
                   <PrimaryButton
                     title={item.status === 'awaiting_target' ? 'Open Pulse' : 'Approve'}
                     onPress={() => onTapShareOrApprove(item)}
                   />
+                  {item.status !== 'awaiting_target' ? (
+                    <Pressable
+                      onPress={() => setNoteIntro(item)}
+                      hitSlop={8}
+                      style={styles.noteAction}
+                    >
+                      <Text style={styles.noteActionTxt}>Approve with a note</Text>
+                    </Pressable>
+                  ) : null}
                   <Pressable
                     onPress={() => void respondIntro(item.id, 'decline')}
                     hitSlop={8}
@@ -420,6 +453,20 @@ const styles = StyleSheet.create({
   avatarFallbackTxt: { color: Colors.accent, fontWeight: '800' },
   actions: { flexDirection: 'row', gap: 8, marginTop: 12 },
   actionsCol: { marginTop: 12, gap: 6 },
+  noteQuote: {
+    color: Colors.textSecondary,
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 10,
+    fontFamily: Fonts.sans,
+  },
+  noteLabel: {
+    color: Colors.textMuted,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 11,
+  },
+  noteAction: { alignItems: 'center', paddingVertical: 4 },
+  noteActionTxt: { color: Colors.accent, fontSize: 13, fontFamily: Fonts.sansSemi },
   quietDismiss: { alignItems: 'center', paddingVertical: 6 },
   quietDismissTxt: { color: Colors.textMuted, fontSize: 13, fontWeight: '600' },
   empty: {

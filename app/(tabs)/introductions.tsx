@@ -3,6 +3,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar, PrimaryButton } from '@/components/ui';
+import { IntroNoteSheet } from '@/components/IntroNoteSheet';
 import { ShareContactConfirm } from '@/components/ShareContactConfirm';
 import {
   getPerson,
@@ -17,6 +18,7 @@ import IntroductionsWeb from '@/components/web/IntroductionsPage';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
 import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from '@/lib/feedback';
 import { hasClosedMessageLink } from '@/lib/introGate';
+import { introNoteLines, quoteIntroNote } from '@/lib/introNote';
 import { PremiumBackdrop } from '@/components/PremiumBackdrop';
 
 export default function IntroductionsScreen() {
@@ -143,11 +145,12 @@ function IntroductionsNative() {
     refreshNotes,
     networkFirst,
     profile,
-    account,
   } = useApp();
   const [tab, setTab] = useState<'received' | 'sent' | 'pulse'>('received');
   const [shareIntro, setShareIntro] = useState<IntroRequest | null>(null);
   const [shareBusy, setShareBusy] = useState(false);
+  const [noteIntro, setNoteIntro] = useState<IntroRequest | null>(null);
+  const [noteBusy, setNoteBusy] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -239,11 +242,16 @@ function IntroductionsNative() {
     return 'Say hello — stay on topic.';
   };
 
-  const onRespond = async (id: string, action: 'accept' | 'decline') => {
+  const onRespond = async (
+    id: string,
+    action: 'accept' | 'decline',
+    opts?: { note?: string }
+  ) => {
     if (action === 'accept') hapticMedium();
     else hapticWarning();
-    await respondIntro(id, action);
-    if (action === 'accept') hapticSuccess();
+    const ok = await respondIntro(id, action, opts);
+    if (ok && action === 'accept') hapticSuccess();
+    return ok;
   };
 
   const onTapShareOrApprove = (item: IntroRequest) => {
@@ -255,13 +263,13 @@ function IntroductionsNative() {
     void onRespond(item.id, 'accept');
   };
 
-  const confirmShare = async () => {
+  const confirmShare = async (note?: string) => {
     if (!shareIntro) return;
     const peerId = shareIntro.fromId;
     const introId = shareIntro.id;
     setShareBusy(true);
     try {
-      const ok = await respondIntro(introId, 'accept');
+      const ok = await respondIntro(introId, 'accept', { note });
       if (!ok) return;
       setShareIntro(null);
       if (peerId) {
@@ -275,19 +283,45 @@ function IntroductionsNative() {
     }
   };
 
+  const confirmApproveNote = async (note: string) => {
+    if (!noteIntro) return;
+    setNoteBusy(true);
+    try {
+      const ok = await onRespond(noteIntro.id, 'accept', { note });
+      if (ok) setNoteIntro(null);
+    } finally {
+      setNoteBusy(false);
+    }
+  };
+
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
       <PremiumBackdrop />
       <ShareContactConfirm
         visible={!!shareIntro}
         personName={shareIntro?.fromName || 'Them'}
+        bridgeName={shareIntro?.bridgeName || shareIntro?.mutual}
         openTo={profile.openTo}
         busy={shareBusy}
         onBack={() => {
           if (shareBusy) return;
           setShareIntro(null);
         }}
-        onConfirm={() => void confirmShare()}
+        onConfirm={(note) => void confirmShare(note)}
+      />
+      <IntroNoteSheet
+        visible={!!noteIntro}
+        title={`Approve ${firstName(noteIntro?.fromName || 'them')} → ${firstName(noteIntro?.toName || 'them')}`}
+        body="One short note goes to both people with your approval."
+        placeholder="e.g. Great fit — happy to connect you"
+        confirmLabel="Approve with note"
+        busy={noteBusy}
+        requireNote
+        onClose={() => {
+          if (noteBusy) return;
+          setNoteIntro(null);
+        }}
+        onConfirm={(note) => void confirmApproveNote(note)}
       />
       <Text style={styles.title}>Intros</Text>
 
@@ -398,12 +432,31 @@ function IntroductionsNative() {
                 </View>
               </View>
 
+              {introNoteLines(item, tab).map((n) => (
+                <Text key={`${item.id}-${n.label}-${n.text}`} style={styles.noteQuote} numberOfLines={2}>
+                  <Text style={styles.noteLabel}>{n.label} · </Text>
+                  {quoteIntroNote(n.text)}
+                </Text>
+              ))}
+
               {canAct ? (
                 <View style={styles.actionsCol}>
                   <PrimaryButton
                     title={item.status === 'awaiting_target' ? 'Open Pulse' : 'Approve'}
                     onPress={() => onTapShareOrApprove(item)}
                   />
+                  {item.status !== 'awaiting_target' ? (
+                    <Pressable
+                      onPress={() => {
+                        hapticLight();
+                        setNoteIntro(item);
+                      }}
+                      hitSlop={8}
+                      style={styles.noteAction}
+                    >
+                      <Text style={styles.noteActionTxt}>Approve with a note</Text>
+                    </Pressable>
+                  ) : null}
                   <Pressable
                     onPress={() => void onRespond(item.id, 'decline')}
                     hitSlop={10}
@@ -522,6 +575,20 @@ const styles = StyleSheet.create({
   avatarFallbackTxt: { color: Colors.accent, fontWeight: '800' },
   actions: { flexDirection: 'row', gap: 8, marginTop: 12 },
   actionsCol: { marginTop: 12, gap: 6 },
+  noteQuote: {
+    color: Colors.textSecondary,
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 10,
+    fontFamily: Fonts.sans,
+  },
+  noteLabel: {
+    color: Colors.textMuted,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 11,
+  },
+  noteAction: { alignItems: 'center', paddingVertical: 4 },
+  noteActionTxt: { color: Colors.accent, fontSize: 13, fontFamily: Fonts.sansSemi },
   dismiss: { alignItems: 'center', paddingVertical: 6 },
   dismissTxt: { color: Colors.textMuted, fontSize: 13, fontWeight: '600' },
   empty: {

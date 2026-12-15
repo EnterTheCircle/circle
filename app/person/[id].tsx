@@ -29,6 +29,7 @@ import { Colors, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { realProfession } from '@/lib/profileDisplay';
 import { canMessagePerson, canRequestIntroTo } from '@/lib/introGate';
+import { INTRO_NOTE_MAX, validateIntroNote } from '@/lib/introNote';
 
 type Panel = 'none' | 'ask_second' | 'introduce' | 'remove';
 
@@ -86,6 +87,7 @@ export default function PersonDetail() {
     notes,
     profile,
     isKnown,
+    showToast,
   } = useApp();
 
   const sid = String(id || '');
@@ -359,16 +361,22 @@ export default function PersonDetail() {
                 person.via?.split(' ')[0] ||
                 'mutual'}
             </Text>
+            <Text style={styles.whyHint}>Optional — short note for your bridge (max {INTRO_NOTE_MAX})</Text>
             <TextInput
               value={introNote}
-              onChangeText={(t) => setIntroNote(t.slice(0, 50))}
-              placeholder="Why"
+              onChangeText={(t) => setIntroNote(t.slice(0, INTRO_NOTE_MAX))}
+              placeholder="e.g. Looking to learn about their work"
               placeholderTextColor={Colors.textMuted}
               style={styles.singleInput}
-              maxLength={50}
+              maxLength={INTRO_NOTE_MAX}
               returnKeyType="send"
               onSubmitEditing={() => {
-                const ok = requestIntro(person.id, introNote, activeBridge || undefined);
+                const checked = validateIntroNote(introNote);
+                if (!checked.ok) {
+                  showToast(checked.error);
+                  return;
+                }
+                const ok = requestIntro(person.id, checked.note, activeBridge || undefined);
                 if (ok) {
                   setIntroNote('');
                   setPanel('none');
@@ -380,7 +388,12 @@ export default function PersonDetail() {
             <PrimaryButton
               title="Send"
               onPress={() => {
-                const ok = requestIntro(person.id, introNote, activeBridge || undefined);
+                const checked = validateIntroNote(introNote);
+                if (!checked.ok) {
+                  showToast(checked.error);
+                  return;
+                }
+                const ok = requestIntro(person.id, checked.note, activeBridge || undefined);
                 if (ok) {
                   setIntroNote('');
                   setPanel('none');
@@ -513,6 +526,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   panelTitle: { color: Colors.text, fontSize: 16, fontWeight: '700' },
+  whyHint: { color: Colors.textMuted, fontSize: 12, lineHeight: 16 },
   removeBody: { color: Colors.textSecondary, fontSize: 14, lineHeight: 20 },
   empty: { color: Colors.textMuted, marginTop: 8 },
   pick: {

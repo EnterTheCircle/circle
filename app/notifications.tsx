@@ -235,11 +235,11 @@ export default function NotificationsScreen() {
                   {firstName(item.fromName)} → {firstName(item.toName)}
                 </Text>
                 <Text style={styles.rowBody} numberOfLines={1}>
-                  {item.status === 'awaiting_target' ? 'Share your contact' : 'Approve this intro'}
+                  {item.status === 'awaiting_target' ? 'Open Pulse with them' : 'Approve this intro'}
                 </Text>
               </View>
               <Text style={styles.cta}>
-                {item.status === 'awaiting_target' ? 'Share' : 'Approve'}
+                {item.status === 'awaiting_target' ? 'Open' : 'Approve'}
               </Text>
             </Pressable>
           ))}

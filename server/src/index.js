@@ -71,6 +71,7 @@ import {
   updateThreadOpenTo,
 } from './notes.js';
 import { activityLog, productKpis } from './founderOps.js';
+import { validateIntroNote } from './introNotes.js';
 
 /** App deep link only — no public website. */
 function publicJoinUrl(code) {
@@ -830,7 +831,9 @@ app.post('/intros', async (req, res) => {
     const toName = String(req.body.toName || 'Someone');
     const bridgeId = req.body.bridgeId ? String(req.body.bridgeId) : null;
     const bridgeName = String(req.body.bridgeName || '');
-    const reason = String(req.body.reason || '');
+    const reasonCheck = validateIntroNote(req.body.reason || '');
+    if (!reasonCheck.ok) return res.status(400).json({ ok: false, error: reasonCheck.error });
+    const reason = reasonCheck.note;
     const targetConfidential = !!req.body.targetConfidential;
 
     // Respect recipient / bridge privacy: allowIntroRequests === false blocks asks.
@@ -967,7 +970,9 @@ app.get('/me/intros', async (req, res) => {
         toId: r.to_id,
         bridgeName: r.bridge_name,
         bridgeId: r.bridge_id,
-        reason: r.reason,
+        reason: r.reason || '',
+        bridgeNote: r.bridge_note || '',
+        targetNote: r.target_note || '',
         mutual: r.mutual,
         status: r.status,
         channelRevealed: r.channel_revealed,
@@ -1033,26 +1038,42 @@ app.post('/intros/:id/respond', async (req, res) => {
     }
 
     if (action === 'accept' && isBridge && intro.status === 'pending') {
+      const noteCheck = validateIntroNote(req.body.note || req.body.bridgeNote || '');
+      if (!noteCheck.ok) return res.status(400).json({ ok: false, error: noteCheck.error });
+      const bridgeNote = noteCheck.note;
+      const noteSuffix = bridgeNote ? ` — “${bridgeNote}”` : '';
+
       if (intro.kind === 'offer_help') {
-        await query(`UPDATE intro_requests SET status = 'accepted' WHERE id = $1`, [intro.id]);
+        await query(
+          `UPDATE intro_requests SET status = 'accepted', bridge_note = $2 WHERE id = $1`,
+          [intro.id, bridgeNote]
+        );
         if (intro.from_id) {
           await query(
             `INSERT INTO notifications (id, user_id, title, body, time_label, unread, ask_id)
              VALUES ($1,$2,'Offer accepted',$3,'Just now',TRUE,$4)`,
-            [newId('n'), intro.from_id, `${givenName(user.name)} accepted your offer.`, intro.id]
+            [
+              newId('n'),
+              intro.from_id,
+              `${givenName(user.name)} accepted your offer${noteSuffix}.`,
+              intro.id,
+            ]
           );
         }
         return res.json({ ok: true, status: 'accepted' });
       }
       // Bridge accepted → ask target to share channel (not a Circle connection)
-      await query(`UPDATE intro_requests SET status = 'awaiting_target' WHERE id = $1`, [intro.id]);
+      await query(
+        `UPDATE intro_requests SET status = 'awaiting_target', bridge_note = $2 WHERE id = $1`,
+        [intro.id, bridgeNote]
+      );
       await query(
         `INSERT INTO notifications (id, user_id, title, body, time_label, unread, action, ask_id)
          VALUES ($1,$2,'Introduction',$3,'Just now',TRUE,'intro',$4)`,
         [
           newId('n'),
           intro.to_id,
-          `${givenName(user.name)} would like to introduce you to ${givenName(intro.from_name)}.`,
+          `${givenName(user.name)} would like to introduce you to ${givenName(intro.from_name)}${noteSuffix}.`,
           intro.id,
         ]
       );
@@ -1063,7 +1084,7 @@ app.post('/intros/:id/respond', async (req, res) => {
           [
             newId('n'),
             intro.from_id,
-            `${givenName(user.name)} agreed to introduce you to ${givenName(intro.to_name)}.`,
+            `${givenName(user.name)} agreed to introduce you to ${givenName(intro.to_name)}${noteSuffix}.`,
             intro.id,
           ]
         );
@@ -1072,9 +1093,16 @@ app.post('/intros/:id/respond', async (req, res) => {
     }
 
     if (action === 'accept' && isTarget && intro.status === 'awaiting_target') {
+      const noteCheck = validateIntroNote(req.body.note || req.body.targetNote || '');
+      if (!noteCheck.ok) return res.status(400).json({ ok: false, error: noteCheck.error });
+      const targetNote = noteCheck.note;
+      const thanksSuffix = targetNote ? ` — “${targetNote}”` : '';
+
       await query(
-        `UPDATE intro_requests SET status = 'channel_open', channel_revealed = TRUE WHERE id = $1`,
-        [intro.id]
+        `UPDATE intro_requests
+         SET status = 'channel_open', channel_revealed = TRUE, target_note = $2
+         WHERE id = $1`,
+        [intro.id, targetNote]
       );
       const requesterId = intro.from_id || intro.user_id;
       const asker = givenName(intro.from_name);
@@ -1094,7 +1122,14 @@ app.post('/intros/:id/respond', async (req, res) => {
         await query(
           `INSERT INTO notifications (id, user_id, title, body, time_label, unread, action, ask_id)
            VALUES ($1,$2,'Introduction',$3,'Just now',TRUE,'intro',$4)`,
-          [newId('n'), intro.bridge_id, `You linked ${asker} to ${who}.`, intro.id]
+          [
+            newId('n'),
+            intro.bridge_id,
+            targetNote
+              ? `${who} opened Pulse with ${asker}${thanksSuffix}.`
+              : `You linked ${asker} to ${who}.`,
+            intro.id,
+          ]
         );
       }
       return res.json({ ok: true, status: 'channel_open', channelRevealed: true });

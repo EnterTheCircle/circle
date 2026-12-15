@@ -196,11 +196,16 @@ export const api = {
     }),
   intros: (token: string) =>
     request<{ intros: import('@/constants/mockData').IntroRequest[] }>('/me/intros', { token }),
-  respondIntro: (token: string, id: string, action: 'accept' | 'decline') =>
+  respondIntro: (
+    token: string,
+    id: string,
+    action: 'accept' | 'decline',
+    opts?: { note?: string }
+  ) =>
     request<{ status: string; channelRevealed?: boolean }>(`/intros/${id}/respond`, {
       method: 'POST',
       token,
-      body: JSON.stringify({ action }),
+      body: JSON.stringify({ action, note: opts?.note || '' }),
     }),
   notes: (token: string) =>
     request<{ threads: NoteThreadDto[] }>('/notes', { token }),

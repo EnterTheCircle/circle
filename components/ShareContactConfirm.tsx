@@ -1,40 +1,71 @@
-import React from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Fonts, Radii } from '@/constants/theme';
 import { openToLabel, parseOpenTo } from '@/lib/openTo';
+import { INTRO_NOTE_MAX, validateIntroNote } from '@/lib/introNote';
 
 type Props = {
   visible: boolean;
   /** Person who will be able to reach out after you share. */
   personName: string;
+  /** Bridge who introduced you — note goes only to them. */
+  bridgeName?: string;
   /** Your Open to topics (raw profile string). */
   openTo?: string;
   busy?: boolean;
   onBack: () => void;
-  onConfirm: () => void;
+  onConfirm: (note?: string) => void;
 };
 
 /**
  * Confirm before opening an intro channel.
  * Always Circle Pulse — never hand off phone / iMessage here.
+ * Optional short note goes only to the bridge.
  */
 export function ShareContactConfirm({
   visible,
   personName,
+  bridgeName,
   openTo,
   busy,
   onBack,
   onConfirm,
 }: Props) {
   const who = (personName || 'Them').trim().split(/\s+/)[0] || 'Them';
+  const bridge = (bridgeName || 'your bridge').trim().split(/\s+/)[0] || 'your bridge';
   const topics = parseOpenTo(openTo).map((id) => openToLabel(id));
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (visible) {
+      setNote('');
+      setError('');
+    }
+  }, [visible]);
+
+  const submit = () => {
+    const checked = validateIntroNote(note);
+    if (!checked.ok) {
+      setError(checked.error);
+      return;
+    }
+    onConfirm(checked.note || undefined);
+  };
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onBack}>
       <View style={styles.layer}>
-        <Pressable style={styles.dim} onPress={onBack} accessibilityLabel="Close" />
+        <Pressable style={styles.dim} onPress={busy ? undefined : onBack} accessibilityLabel="Close" />
         <View style={styles.card}>
           <BlurView intensity={36} tint="dark" style={StyleSheet.absoluteFill} />
           <View style={styles.inner}>
@@ -59,6 +90,25 @@ export function ShareContactConfirm({
               </View>
             ) : null}
 
+            <Text style={styles.noteLabel}>Optional note to {bridge}</Text>
+            <TextInput
+              value={note}
+              onChangeText={(t) => {
+                setNote(t.slice(0, INTRO_NOTE_MAX));
+                if (error) setError('');
+              }}
+              placeholder="e.g. Happy to connect — thanks for the intro"
+              placeholderTextColor={Colors.textMuted}
+              style={styles.noteInput}
+              multiline
+              maxLength={INTRO_NOTE_MAX}
+              editable={!busy}
+            />
+            <View style={styles.noteMeta}>
+              {error ? <Text style={styles.noteError}>{error}</Text> : <View />}
+              <Text style={styles.noteCount}>{INTRO_NOTE_MAX - note.length}</Text>
+            </View>
+
             <Text style={styles.hint}>You can close the chat anytime.</Text>
 
             <View style={styles.actions}>
@@ -71,7 +121,7 @@ export function ShareContactConfirm({
                 <Text style={styles.backTxt}>Not now</Text>
               </Pressable>
               <Pressable
-                onPress={onConfirm}
+                onPress={submit}
                 disabled={busy}
                 style={({ pressed }) => [
                   styles.shareBtn,
@@ -93,96 +143,117 @@ export function ShareContactConfirm({
 const styles = StyleSheet.create({
   layer: {
     flex: 1,
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingBottom: 28,
+    justifyContent: 'center',
+    paddingHorizontal: 18,
   },
   dim: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(5,5,5,0.62)',
+    backgroundColor: 'rgba(0,0,0,0.55)',
   },
   card: {
-    width: '100%',
-    maxWidth: 420,
-    borderRadius: 24,
+    borderRadius: Radii.lg,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(214,180,119,0.28)',
-    backgroundColor: 'rgba(16,14,12,0.94)',
-    zIndex: 2,
+    backgroundColor: Colors.bgCard,
   },
   inner: {
-    paddingHorizontal: 20,
-    paddingTop: 22,
-    paddingBottom: 18,
+    padding: 20,
+    gap: 10,
   },
   iconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: Colors.accentSoft,
-    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.35)',
   },
   eyebrow: {
     color: Colors.accent,
+    fontSize: 11,
     fontFamily: Fonts.sansSemi,
-    fontSize: 12,
-    letterSpacing: 0.6,
+    letterSpacing: 1,
     textTransform: 'uppercase',
-    marginBottom: 6,
   },
   title: {
     color: Colors.text,
-    fontFamily: Fonts.serifBold,
     fontSize: 22,
+    fontFamily: Fonts.sansSemi,
     letterSpacing: -0.3,
   },
   body: {
     color: Colors.textSecondary,
-    fontSize: 15,
-    lineHeight: 22,
-    marginTop: 10,
+    fontSize: 14,
+    lineHeight: 20,
+    fontFamily: Fonts.sans,
   },
   topics: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 14,
+    gap: 6,
   },
   topicChip: {
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 5,
     borderRadius: Radii.full,
+    backgroundColor: Colors.accentSoft,
     borderWidth: 1,
     borderColor: 'rgba(214,180,119,0.28)',
-    backgroundColor: 'rgba(214,180,119,0.08)',
   },
   topicTxt: {
     color: Colors.textSecondary,
-    fontFamily: Fonts.sansMedium,
     fontSize: 12,
+    fontFamily: Fonts.sansMedium,
   },
+  noteLabel: {
+    color: Colors.textMuted,
+    fontSize: 11,
+    fontFamily: Fonts.sansSemi,
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    marginTop: 4,
+  },
+  noteInput: {
+    minHeight: 56,
+    maxHeight: 88,
+    borderWidth: 1,
+    borderColor: Colors.borderStrong,
+    backgroundColor: Colors.bgElevated,
+    borderRadius: Radii.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: Colors.text,
+    fontSize: 14,
+    fontFamily: Fonts.sans,
+    textAlignVertical: 'top',
+  },
+  noteMeta: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: -4,
+  },
+  noteError: { color: Colors.danger, fontSize: 12, flex: 1, paddingRight: 8 },
+  noteCount: { color: Colors.textMuted, fontSize: 11 },
   hint: {
     color: Colors.textMuted,
     fontSize: 12,
-    lineHeight: 17,
-    marginTop: 12,
+    fontFamily: Fonts.sans,
   },
   actions: {
     flexDirection: 'row',
-    alignItems: 'center',
     gap: 10,
-    marginTop: 20,
+    marginTop: 6,
   },
   backBtn: {
-    paddingVertical: 14,
-    paddingHorizontal: 18,
+    flex: 1,
     borderRadius: Radii.full,
     borderWidth: 1,
-    borderColor: 'rgba(244,240,232,0.14)',
+    borderColor: Colors.borderStrong,
+    paddingVertical: 12,
+    alignItems: 'center',
   },
   backTxt: {
     color: Colors.textSecondary,
@@ -190,15 +261,15 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   shareBtn: {
-    flex: 1,
-    backgroundColor: Colors.accent,
+    flex: 1.2,
     borderRadius: Radii.full,
-    paddingVertical: 14,
+    backgroundColor: Colors.accent,
+    paddingVertical: 12,
     alignItems: 'center',
   },
   shareTxt: {
     color: Colors.bg,
     fontFamily: Fonts.sansBold,
-    fontSize: 15,
+    fontSize: 14,
   },
 });

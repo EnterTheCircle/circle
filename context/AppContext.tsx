@@ -42,6 +42,7 @@ import { claimLiveWord, getIdentityId, normalizeWord } from '@/lib/identityCode'
 import { hapticSuccess, hapticWarning } from '@/lib/feedback';
 import { loadFiveContactPreviews } from '@/lib/deviceContacts';
 import { isShareablePhoto, toShareablePhoto } from '@/lib/avatars';
+import { validateIntroNote } from '@/lib/introNote';
 import { notifyInboxItem, requestInboxPermission } from '@/lib/introNotifications';
 import {
   canRequestIntroTo,
@@ -223,7 +224,11 @@ type AppContextValue = {
   pendingIntroCount: number;
   /** Unread updates + intros that need Approve/Share (bell badge). */
   attentionCount: number;
-  respondIntro: (id: string, action: 'accept' | 'decline') => Promise<boolean>;
+  respondIntro: (
+    id: string,
+    action: 'accept' | 'decline',
+    opts?: { note?: string }
+  ) => Promise<boolean>;
   refreshNotifications: () => Promise<void>;
   /** 2nd-degree: ask a specific mutual (or primary via) to intro you to this person */
   requestIntro: (
@@ -1274,11 +1279,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const respondIntro = useCallback(
-    async (id: string, action: 'accept' | 'decline') => {
+    async (id: string, action: 'accept' | 'decline', opts?: { note?: string }) => {
+      const noteCheck = validateIntroNote(opts?.note || '');
+      if (!noteCheck.ok) {
+        showToast(noteCheck.error);
+        return false;
+      }
+      const note = noteCheck.note;
       if (apiEnabled && !demoMode) {
         const token = await getApiToken();
         if (token) {
-          const res = await api.respondIntro(token, id, action);
+          const res = await api.respondIntro(token, id, action, { note });
           if (!res.ok) {
             showToast(res.error);
             return false;
@@ -1291,7 +1302,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             showToast('Declined');
           } else if (res.status === 'awaiting_target') {
             hapticSuccess();
-            showToast('Approved · waiting on them to open Pulse');
+            showToast(note ? 'Approved with a note' : 'Approved · waiting on them to open Pulse');
           } else if (res.status === 'channel_open') {
             hapticSuccess();
             showToast('Pulse open');
@@ -1307,10 +1318,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (i.id !== id) return i;
           if (action === 'decline') return { ...i, status: 'declined' as const };
           if (i.status === 'pending' && i.kind !== 'offer_help')
-            return { ...i, status: 'awaiting_target' as const };
+            return {
+              ...i,
+              status: 'awaiting_target' as const,
+              bridgeNote: note || i.bridgeNote,
+            };
           if (i.status === 'awaiting_target')
-            return { ...i, status: 'channel_open' as const, channelRevealed: true };
-          return { ...i, status: 'accepted' as const };
+            return {
+              ...i,
+              status: 'channel_open' as const,
+              channelRevealed: true,
+              targetNote: note || i.targetNote,
+            };
+          return { ...i, status: 'accepted' as const, bridgeNote: note || i.bridgeNote };
         })
       );
       if (action === 'decline') {
@@ -1394,7 +1414,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       void recordIntent({ kind: 'profile_view', professionOrQuery: person.profession });
       const mutual = chosen?.name || bridge?.name || person.via || 'Mutual friend';
-      const cleanReason = (reason || '').trim().slice(0, 50);
+      const reasonCheck = validateIntroNote(reason || '');
+      if (!reasonCheck.ok) {
+        showToast(reasonCheck.error);
+        return false;
+      }
+      const cleanReason = reasonCheck.note;
       const now = Date.now();
       const draft: IntroRequest = {
         id: `intro-${now}`,
