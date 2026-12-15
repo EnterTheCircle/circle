@@ -93,5 +93,6 @@ export const TERMS_HTML = page('Terms of Use', 'December 2026', [
   },
 ]);
 
-export const LEGAL_PRIVACY_URL = 'https://circle-api-uk0t.onrender.com/privacy';
-export const LEGAL_TERMS_URL = 'https://circle-api-uk0t.onrender.com/terms';
+/** Canonical public URLs (domain: khannalabs.app). API also serves /privacy|/terms as fallback. */
+export const LEGAL_PRIVACY_URL = 'https://khannalabs.app/privacy';
+export const LEGAL_TERMS_URL = 'https://khannalabs.app/terms';
