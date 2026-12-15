@@ -278,7 +278,7 @@ function DiscoverNative() {
                             openNote(person);
                           }}
                         >
-                          <Text style={styles.primaryTxt}>Pulse</Text>
+                          <Text style={styles.primaryTxt}>Message on Pulse</Text>
                         </Pressable>
                       ) : null}
                       <Pressable
@@ -304,7 +304,7 @@ function DiscoverNative() {
                           <Text style={styles.primaryTxt}>
                             {hasActiveMessageLink(person.id, notes)
                               ? 'Open Pulse'
-                              : 'Pulse'}
+                              : 'Message on Pulse'}
                           </Text>
                         </Pressable>
                       ) : null}

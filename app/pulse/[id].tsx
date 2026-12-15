@@ -7,7 +7,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -472,51 +471,48 @@ export default function NoteScreen() {
             {prefsOpen ? (
               <>
                 <Text style={styles.sectionLabel}>You receive</Text>
-                <Text style={styles.sectionHint}>
-                  What {peer?.firstName || 'they'} can send you here. Off topics are blocked.
-                </Text>
-                <View style={styles.myTopicList}>
+                <View style={styles.compactList}>
                   {OPEN_TO_OPTIONS.map((o) => {
                     const on = myChips.includes(o.id);
+                    const disabled = prefsBusy || closed || !!thread?.relationshipEnded;
                     return (
-                      <View key={o.id} style={styles.myTopicRow}>
-                        <View
-                          style={[styles.topicIcon, on ? styles.topicIconOn : styles.topicIconOff]}
+                      <Pressable
+                        key={o.id}
+                        onPress={() => void toggleMyTopic(o.id)}
+                        disabled={disabled}
+                        style={[styles.compactRow, disabled && styles.compactRowBusy]}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: on, disabled }}
+                        accessibilityLabel={`${o.short} — ${on ? 'on' : 'off'}`}
+                      >
+                        <Ionicons
+                          name={o.icon as keyof typeof Ionicons.glyphMap}
+                          size={14}
+                          color={on ? Colors.accent : Colors.textMuted}
+                        />
+                        <Text
+                          style={[styles.compactLabel, !on && styles.compactLabelOff]}
+                          numberOfLines={1}
                         >
+                          {o.short}
+                        </Text>
+                        <View style={[styles.tickBtn, on ? styles.tickOn : styles.tickOff]}>
                           <Ionicons
-                            name={o.icon as keyof typeof Ionicons.glyphMap}
-                            size={15}
-                            color={on ? Colors.accent : Colors.textMuted}
+                            name={on ? 'checkmark' : 'close'}
+                            size={12}
+                            color={on ? Colors.bg : Colors.textMuted}
                           />
                         </View>
-                        <Text
-                          style={[styles.topicLabel, !on && styles.topicLabelOff]}
-                          numberOfLines={2}
-                        >
-                          {o.label}
-                        </Text>
-                        <Switch
-                          value={on}
-                          onValueChange={() => void toggleMyTopic(o.id)}
-                          disabled={prefsBusy || closed || !!thread?.relationshipEnded}
-                          trackColor={{
-                            false: 'rgba(255,255,255,0.12)',
-                            true: 'rgba(214,180,119,0.55)',
-                          }}
-                          thumbColor={on ? Colors.accent : '#f4f3f4'}
-                        />
-                      </View>
+                      </Pressable>
                     );
                   })}
                 </View>
 
                 <Text style={styles.sectionLabel}>
                   {peer?.firstName ? `${peer.firstName} accepts` : 'They accept'}
+                  <Text style={styles.sectionLabelMuted}> · tap to draft</Text>
                 </Text>
-                <Text style={styles.sectionHint}>
-                  Tap an open topic to draft a starter. Their settings, not yours.
-                </Text>
-                <View style={styles.topicGrid}>
+                <View style={styles.theirChips}>
                   {OPEN_TO_OPTIONS.map((o) => {
                     const on = theirChips.includes(o.id);
                     return (
@@ -524,39 +520,32 @@ export default function NoteScreen() {
                         key={o.id}
                         disabled={!on || locked}
                         onPress={() => pickTopic(o.id)}
-                        style={[styles.topicCell, !on && styles.topicCellOff]}
+                        style={[styles.theirChip, !on && styles.theirChipOff]}
                         accessibilityRole="button"
                         accessibilityState={{ disabled: !on || locked }}
                         accessibilityLabel={
-                          on ? `Draft ${o.label}` : `${o.label} — they don’t accept this`
+                          on ? `Draft ${o.short}` : `${o.short} — they don’t accept this`
                         }
                       >
-                        <View
-                          style={[styles.topicIcon, on ? styles.topicIconOn : styles.topicIconOff]}
-                        >
-                          <Ionicons
-                            name={o.icon as keyof typeof Ionicons.glyphMap}
-                            size={15}
-                            color={on ? Colors.accent : Colors.textMuted}
-                          />
-                        </View>
+                        <Ionicons
+                          name={on ? 'checkmark' : 'close'}
+                          size={11}
+                          color={on ? Colors.accent : Colors.textMuted}
+                        />
                         <Text
-                          style={[styles.topicLabel, !on && styles.topicLabelOff]}
-                          numberOfLines={2}
+                          style={[styles.theirChipTxt, !on && styles.theirChipTxtOff]}
+                          numberOfLines={1}
                         >
-                          {o.label}
+                          {o.short}
                         </Text>
                       </Pressable>
                     );
                   })}
                 </View>
 
-                <View style={styles.blockBanner}>
-                  <Ionicons name="shield-checkmark" size={14} color={Colors.accent} />
-                  <Text style={styles.blockBannerTxt}>
-                    Every message is checked against the receiver’s topics before it sends
-                  </Text>
-                </View>
+                <Text style={styles.gateHint}>
+                  Messages are checked against the receiver’s topics before they send
+                </Text>
               </>
             ) : null}
           </View>
@@ -832,121 +821,125 @@ const styles = StyleSheet.create({
     marginHorizontal: Spacing.lg,
     marginTop: 8,
     marginBottom: 4,
-    padding: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     borderRadius: Radii.lg,
     backgroundColor: Colors.bgCard,
     borderWidth: 1,
     borderColor: 'rgba(214,180,119,0.22)',
-    gap: 12,
+    gap: 8,
   },
   notesCardHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
   pulseMark: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: Colors.accentSoft,
     borderWidth: 1,
     borderColor: 'rgba(214,180,119,0.35)',
   },
-  notesCardHeadCopy: { flex: 1, gap: 2, minWidth: 0 },
+  notesCardHeadCopy: { flex: 1, gap: 1, minWidth: 0 },
   notesCardTitle: {
     color: Colors.text,
     fontFamily: Fonts.sansSemi,
-    fontSize: 16,
+    fontSize: 14,
     letterSpacing: -0.2,
   },
   notesCardSummary: {
     color: Colors.textMuted,
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 11,
+    lineHeight: 14,
     fontFamily: Fonts.sans,
   },
   sectionLabel: {
     color: Colors.textMuted,
-    fontSize: 11,
+    fontSize: 10,
     fontFamily: Fonts.sansSemi,
-    letterSpacing: 0.6,
+    letterSpacing: 0.5,
     textTransform: 'uppercase',
     marginTop: 2,
   },
-  sectionHint: {
+  sectionLabelMuted: {
     color: Colors.textMuted,
-    fontSize: 12,
-    lineHeight: 16,
-    marginTop: -6,
+    fontSize: 10,
+    fontFamily: Fonts.sans,
+    letterSpacing: 0,
+    textTransform: 'none',
   },
-  myTopicList: { gap: 8 },
-  myTopicRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    minHeight: 40,
-  },
-  topicGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  topicCell: {
-    width: '47%',
-    flexGrow: 1,
+  compactList: { gap: 2 },
+  compactRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    minHeight: 36,
+    minHeight: 30,
+    paddingVertical: 2,
+    paddingRight: 2,
   },
-  topicCellOff: { opacity: 0.42 },
-  topicIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  topicIconOn: {
-    backgroundColor: Colors.accentSoft,
-    borderWidth: 1,
-    borderColor: 'rgba(214,180,119,0.35)',
-  },
-  topicIconOff: {
-    backgroundColor: Colors.bgElevated,
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  topicLabel: {
+  compactRowBusy: { opacity: 0.55 },
+  compactLabel: {
     flex: 1,
     color: Colors.text,
     fontSize: 13,
-    lineHeight: 17,
     fontFamily: Fonts.sansMedium,
   },
-  topicLabelOff: {
+  compactLabelOff: {
     color: Colors.textMuted,
-    textDecorationLine: 'line-through',
-    textDecorationColor: 'rgba(143,133,120,0.55)',
   },
-  blockBanner: {
+  tickBtn: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tickOn: {
+    backgroundColor: Colors.accent,
+  },
+  tickOff: {
+    backgroundColor: Colors.bgElevated,
+    borderWidth: 1,
+    borderColor: Colors.borderStrong,
+  },
+  theirChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  theirChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    alignSelf: 'flex-start',
-    paddingHorizontal: 10,
-    paddingVertical: 7,
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
     borderRadius: Radii.full,
     backgroundColor: Colors.accentSoft,
     borderWidth: 1,
-    borderColor: 'rgba(214,180,119,0.28)',
+    borderColor: 'rgba(214,180,119,0.32)',
   },
-  blockBannerTxt: {
+  theirChipOff: {
+    backgroundColor: Colors.bgElevated,
+    borderColor: Colors.border,
+    opacity: 0.55,
+  },
+  theirChipTxt: {
     color: Colors.textSecondary,
     fontSize: 12,
     fontFamily: Fonts.sansMedium,
+  },
+  theirChipTxtOff: {
+    color: Colors.textMuted,
+  },
+  gateHint: {
+    color: Colors.textMuted,
+    fontSize: 11,
+    lineHeight: 14,
+    fontFamily: Fonts.sans,
   },
   bubbles: {
     paddingHorizontal: Spacing.lg,

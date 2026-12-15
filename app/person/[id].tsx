@@ -321,7 +321,7 @@ export default function PersonDetail() {
         ) : null}
 
         <View style={styles.actions}>
-          {canNote ? <PrimaryButton title="Pulse" onPress={openNote} /> : null}
+          {canNote ? <PrimaryButton title="Message on Pulse" onPress={openNote} /> : null}
 
           {first && !hidden && !known && myCircle.length > 0 ? (
             <PrimaryButton

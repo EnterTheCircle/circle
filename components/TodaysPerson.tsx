@@ -37,7 +37,7 @@ export function TodaysPersonCard() {
       </Pressable>
       <View style={styles.actions}>
         <PrimaryButton
-          title={person.layer === 'known' ? 'Add to Circle' : 'Pulse'}
+          title={person.layer === 'known' ? 'Add to Circle' : 'Message on Pulse'}
           onPress={async () => {
             if (person.layer === 'known') {
               router.push({

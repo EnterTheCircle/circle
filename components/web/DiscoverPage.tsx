@@ -248,7 +248,7 @@ function PersonPane({
         {isDirect ? (
           <>
             {canMessage ? (
-              <PrimaryButton title="Pulse" onPress={() => onMessage(person)} />
+              <PrimaryButton title="Message on Pulse" onPress={() => onMessage(person)} />
             ) : null}
             <PrimaryButton
               title="Ask to introduce"
@@ -259,7 +259,7 @@ function PersonPane({
         ) : (
           <>
             {canMessage && !ghost ? (
-              <PrimaryButton title="Pulse" onPress={() => onMessage(person)} />
+              <PrimaryButton title="Message on Pulse" onPress={() => onMessage(person)} />
             ) : null}
             {canAskIntro && !ghost ? (
               <IntroByPicker
