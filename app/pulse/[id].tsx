@@ -42,6 +42,12 @@ import { isDirectCircle } from '@/lib/introGate';
 import { clientPulseSafety } from '@/lib/pulseSafety';
 
 const MAX = 300;
+/** Matches server NOTE_STREAK: how many Pulses you can send before waiting. */
+const STREAK_MAX = 2;
+const THIN_OPENER =
+  /^(hey|hi|hello|howdy|yo)([,.!]|\s+(there|friend))?[!.?\s]*$/i;
+const THIN_CHECKIN =
+  /^(h+|hey|hi|hello|howdy)\b[\s,.!]*\b(how are you|how'?s it going|how have you been)\b[.?!]*$/i;
 const localOpenToKey = (threadId: string) => `circle.pulse.myOpenTo.${threadId}`;
 
 /** Compact sliding toggle with ✓ / ✕ on the track. */
@@ -231,6 +237,8 @@ export default function NoteScreen() {
     return (spellChoice === 'fixed' ? spell.corrected : spell.original).trim();
   };
 
+  const thinNudgeRef = useRef<string | null>(null);
+
   const deliver = async (text: string) => {
     if (!thread || busy) return;
     const body = text.trim();
@@ -244,6 +252,16 @@ export default function NoteScreen() {
       setReported(false);
       setDraft(body);
       return;
+    }
+    const streakUsed = thread.waitingOnThem ? STREAK_MAX : thread.consecutive || 0;
+    const streakLeft = Math.max(0, STREAK_MAX - streakUsed);
+    if (
+      streakLeft === STREAK_MAX &&
+      thinNudgeRef.current !== thread.id &&
+      (THIN_OPENER.test(body) || THIN_CHECKIN.test(body))
+    ) {
+      thinNudgeRef.current = thread.id;
+      showToast('You get 2 sends. Say why you are reaching out too.');
     }
     hapticLight();
     setBusy(true);
@@ -386,6 +404,16 @@ export default function NoteScreen() {
   const locked =
     !!thread &&
     (!thread.canSend || closed || (!theirOpenFloor && openTopics.length === 0));
+  const streakUsed = thread?.waitingOnThem ? STREAK_MAX : thread?.consecutive || 0;
+  const streakLeft = Math.max(0, STREAK_MAX - streakUsed);
+  const streakHint =
+    !thread || locked || closed || thread.waitingOnThem || thread.relationshipEnded
+      ? null
+      : streakLeft === 2
+        ? '2 messages before they reply. Lead with why you are here.'
+        : streakLeft === 1
+          ? '1 left. Make the most of it.'
+          : null;
   const title = peer?.firstName || 'Pulse';
   const openSummary = useMemo(() => {
     const you = myOpenFloor
@@ -893,10 +921,21 @@ export default function NoteScreen() {
                 </Pressable>
               </View>
             )}
-            {draft.length > 0 ? (
-              <Text style={[styles.count, draft.length > MAX - 40 && styles.countWarn]}>
-                {draft.length}/{MAX}
-              </Text>
+            {streakHint || draft.length > 0 ? (
+              <View style={styles.metaRow}>
+                {streakHint ? (
+                  <Text style={styles.streakHint} numberOfLines={2}>
+                    {streakHint}
+                  </Text>
+                ) : (
+                  <View style={{ flex: 1 }} />
+                )}
+                {draft.length > 0 ? (
+                  <Text style={[styles.count, draft.length > MAX - 40 && styles.countWarn]}>
+                    {draft.length}/{MAX}
+                  </Text>
+                ) : null}
+              </View>
             ) : null}
           </View>
         </>
@@ -1346,6 +1385,25 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   sendOff: { opacity: 0.35 },
-  count: { color: Colors.textMuted, fontSize: 11, textAlign: 'right', fontFamily: Fonts.sansMedium },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    marginTop: 2,
+  },
+  streakHint: {
+    flex: 1,
+    color: Colors.textMuted,
+    fontSize: 11,
+    lineHeight: 15,
+    fontFamily: Fonts.sans,
+  },
+  count: {
+    color: Colors.textMuted,
+    fontSize: 11,
+    textAlign: 'right',
+    fontFamily: Fonts.sansMedium,
+    flexShrink: 0,
+  },
   countWarn: { color: Colors.accent },
 });
