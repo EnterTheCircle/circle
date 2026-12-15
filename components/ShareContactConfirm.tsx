@@ -99,7 +99,7 @@ const styles = StyleSheet.create({
     paddingBottom: 28,
   },
   dim: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(5,5,5,0.62)',
   },
   card: {

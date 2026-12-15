@@ -44,13 +44,13 @@ export default function ConnectPhraseScreen() {
     setLeft(live.secondsLeft);
 
     // Never keep the frozen words on the phone that must type them (even if API is stale).
-    const pending = (live.pending || [])
+    const pending: PhrasePending[] = (live.pending || [])
       .filter((p) => p.status === 'pending')
       .map((p) => {
         const iAmPeer =
           p.role === 'peer' || (!!myId && p.peerId === myId && p.activatorId !== myId);
         if (!iAmPeer) return p;
-        return { ...p, activatorPhrase: undefined, peerPhrase: undefined, role: 'peer' as const };
+        return { ...p, activatorPhrase: '', peerPhrase: '', role: 'peer' as const };
       });
     const outHit =
       pending.find((p) => myId && p.activatorId === myId) ||
@@ -63,7 +63,7 @@ export default function ConnectPhraseScreen() {
           (!!myId && p.peerId === myId && p.activatorId !== myId)
       ) || null;
 
-    setOutgoing(outHit);
+    setOutgoing(outHit ?? null);
     setIncoming(inHit && inHit.id !== outHit?.id ? inHit : null);
   }, []);
 
