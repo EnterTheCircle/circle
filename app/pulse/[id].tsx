@@ -621,26 +621,6 @@ export default function NoteScreen() {
               </Text>
             ) : null}
 
-            {!locked && openTopics.length > 0 ? (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.quickRow}
-                keyboardShouldPersistTaps="handled"
-              >
-                {openTopics.map((o) => (
-                  <Pressable key={o.id} onPress={() => pickTopic(o.id)} style={styles.quickChip}>
-                    <Ionicons
-                      name={o.icon as keyof typeof Ionicons.glyphMap}
-                      size={13}
-                      color={Colors.accent}
-                    />
-                    <Text style={styles.quickChipTxt}>{o.chip}</Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            ) : null}
-
             {spell ? (
               <View style={styles.spellBox}>
                 <Text style={styles.spellLabel}>Did you mean</Text>
@@ -1070,23 +1050,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   wait: { color: Colors.textMuted, fontSize: 13 },
-  quickRow: { gap: 8, paddingBottom: 2 },
-  quickChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: Radii.full,
-    backgroundColor: Colors.bgElevated,
-    borderWidth: 1,
-    borderColor: Colors.borderStrong,
-  },
-  quickChipTxt: {
-    color: Colors.textSecondary,
-    fontSize: 12,
-    fontFamily: Fonts.sansMedium,
-  },
   row: { flexDirection: 'row', alignItems: 'flex-end', gap: 10 },
   input: {
     flex: 1,
