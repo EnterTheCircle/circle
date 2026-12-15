@@ -14,15 +14,15 @@ import {
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Avatar, Chip } from '@/components/ui';
-import { Colors, Fonts, Spacing } from '@/constants/theme';
+import { Avatar } from '@/components/ui';
+import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
 import { getPerson } from '@/constants/mockData';
 import { useApp } from '@/context/AppContext';
 import { api, type NoteThreadDto } from '@/lib/api';
 import { hasRealPhoto } from '@/lib/avatars';
 import { getApiToken } from '@/lib/circleAuth';
 import { hapticLight, hapticSuccess, hapticWarning } from '@/lib/feedback';
-import { OPEN_TO_OPTIONS, openToLabel, parseOpenTo, promptForChip } from '@/lib/openTo';
+import { OPEN_TO_OPTIONS, parseOpenTo, promptForChip } from '@/lib/openTo';
 
 const MAX = 240;
 
@@ -39,9 +39,14 @@ export default function NoteScreen() {
   const [thread, setThread] = useState<NoteThreadDto | null>(null);
   const [draft, setDraft] = useState('');
   const [gate, setGate] = useState('');
+  const [gateCode, setGateCode] = useState('');
+  const [gateBody, setGateBody] = useState('');
+  const [reported, setReported] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [kb, setKb] = useState(0);
+  const [prefsOpen, setPrefsOpen] = useState(true);
+  const prefsSeeded = useRef(false);
 
   useEffect(() => {
     const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -105,13 +110,27 @@ export default function NoteScreen() {
     return () => clearTimeout(t);
   }, [thread?.messages.length, kb]);
 
+  // Collapse prefs once the thread has messages so chat gets the screen.
+  useEffect(() => {
+    if (!thread || prefsSeeded.current) return;
+    prefsSeeded.current = true;
+    setPrefsOpen((thread.messages || []).length === 0);
+  }, [thread]);
+
+  const clearGate = () => {
+    setGate('');
+    setGateCode('');
+    setGateBody('');
+    setReported(false);
+  };
+
   const send = async () => {
     if (!thread || busy) return;
     const text = draft.trim();
     if (!text) return;
     hapticLight();
     setBusy(true);
-    setGate('');
+    clearGate();
     try {
       const token = await getApiToken();
       if (!token) return;
@@ -119,12 +138,44 @@ export default function NoteScreen() {
       if (!res.ok) {
         hapticWarning();
         setGate(res.error);
+        setGateCode(res.code || '');
+        setGateBody(text);
+        setReported(false);
         return;
       }
       hapticSuccess();
       setDraft('');
       setThread(res.thread);
       void refreshNotes();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reportMistake = async () => {
+    if (!thread || busy || reported || !gateBody) return;
+    setBusy(true);
+    try {
+      const token = await getApiToken();
+      if (!token) return;
+      const res = await api.reportNoteGate(token, thread.id, {
+        body: gateBody,
+        code: gateCode,
+        reason: gate,
+      });
+      if (!res.ok) {
+        hapticWarning();
+        // Route missing on Render = HTML 404 / “Cannot POST” — not a KPI jump.
+        showToast(
+          /404|cannot post|not found|failed \(404\)/i.test(res.error || '')
+            ? 'Report isn’t live on the API yet — push & deploy the latest circle-api.'
+            : res.error
+        );
+        return;
+      }
+      hapticSuccess();
+      setReported(true);
+      showToast('Filed for review — thanks');
     } finally {
       setBusy(false);
     }
@@ -152,7 +203,7 @@ export default function NoteScreen() {
                   hapticWarning();
                   showToast(
                     /404|not found|cannot post/i.test(res.error)
-                      ? 'Close isn’t live on the API yet — redeploy circle-api.'
+                      ? 'Couldn’t close chat yet — try again in a minute.'
                       : res.error
                   );
                   return;
@@ -182,57 +233,85 @@ export default function NoteScreen() {
   const title = peer?.firstName || 'Note';
   const theirChips = parseOpenTo(thread?.openTo);
 
-  const emptyHint = useMemo(() => {
-    if (!peer) return '';
-    return `${peer.firstName} is open to ${theirChips.map(openToLabel).join(', ').toLowerCase()}.`;
-  }, [peer, theirChips]);
+  const openTopics = useMemo(
+    () => OPEN_TO_OPTIONS.filter((o) => theirChips.includes(o.id)),
+    [theirChips]
+  );
+  const openSummary = useMemo(
+    () =>
+      openTopics.length
+        ? `Open to ${openTopics.map((o) => o.short).join(' · ')}`
+        : 'No topics open',
+    [openTopics]
+  );
+
+  const pickTopic = (id: string) => {
+    if (locked) return;
+    hapticLight();
+    setDraft(promptForChip(id));
+    clearGate();
+  };
+
+  const showReport =
+    !!gate &&
+    !!gateBody &&
+    !reported &&
+    gateCode !== 'waiting' &&
+    gateCode !== 'empty' &&
+    gateCode !== 'too_long';
+
+  const togglePrefs = () => {
+    hapticLight();
+    setPrefsOpen((v) => !v);
+  };
 
   return (
-    <View style={styles.screen}>
-      <Stack.Screen
-        options={{
-          headerBackVisible: false,
-          headerLeft: () => (
-            <Pressable
-              onPress={() => router.back()}
-              hitSlop={10}
-              accessibilityLabel="Back"
-              style={styles.headerIconBtn}
-            >
-              <Ionicons name="chevron-back" size={22} color={Colors.text} />
-            </Pressable>
-          ),
-          headerTitle: () => (
-            <Pressable
-              onPress={() => peer?.id && router.push(`/person/${peer.id}`)}
-              style={styles.head}
-            >
-              <Avatar
-                initials={(peer?.firstName?.[0] || '?').toUpperCase()}
-                photo={peerPhoto}
-                size={28}
-              />
-              <Text style={styles.headName} numberOfLines={1}>
-                {title}
-              </Text>
-            </Pressable>
-          ),
-          headerRight: () =>
-            thread && !closed ? (
-              <Pressable
-                onPress={closeChat}
-                hitSlop={10}
-                disabled={busy}
-                accessibilityLabel="Close chat"
-                style={styles.headerIconBtn}
-              >
-                <Ionicons name="close" size={22} color={Colors.text} />
-              </Pressable>
-            ) : (
-              <View style={styles.headerIconSpacer} />
-            ),
-        }}
-      />
+    <View style={[styles.screen, { paddingTop: insets.top }]}>
+      <Stack.Screen options={{ headerShown: false }} />
+
+      <View style={styles.header}>
+        <Pressable
+          onPress={() => router.back()}
+          hitSlop={12}
+          accessibilityLabel="Back"
+          style={styles.headerIconBtn}
+        >
+          <Ionicons name="chevron-back" size={22} color={Colors.text} />
+        </Pressable>
+        <Pressable
+          onPress={() => peer?.id && router.push(`/person/${peer.id}`)}
+          style={styles.head}
+        >
+          <View style={styles.avatarRing}>
+            <Avatar
+              initials={(peer?.firstName?.[0] || '?').toUpperCase()}
+              photo={peerPhoto}
+              size={36}
+            />
+          </View>
+          <View style={styles.headCopy}>
+            <Text style={styles.headName} numberOfLines={1}>
+              {title}
+            </Text>
+            <Text style={styles.headSub} numberOfLines={1}>
+              Notes on Circle
+            </Text>
+          </View>
+        </Pressable>
+        {thread && !closed ? (
+          <Pressable
+            onPress={closeChat}
+            hitSlop={12}
+            disabled={busy}
+            accessibilityLabel="Close chat"
+            style={styles.headerIconBtn}
+          >
+            <Ionicons name="ellipsis-horizontal" size={20} color={Colors.text} />
+          </Pressable>
+        ) : (
+          <View style={styles.headerIconSpacer} />
+        )}
+      </View>
 
       {loading && !thread ? (
         <View style={styles.loading}>
@@ -240,29 +319,72 @@ export default function NoteScreen() {
         </View>
       ) : (
         <>
-          <View style={styles.meta}>
-            <Text style={styles.metaLabel}>
-              {peer?.firstName || 'This person'} is open to
-            </Text>
-            <View style={styles.chips}>
-              {OPEN_TO_OPTIONS.map((o) => (
-                <Chip
-                  key={o.id}
-                  label={o.label}
-                  active={theirChips.includes(o.id)}
-                  onPress={() => {
-                    if (locked || !theirChips.includes(o.id)) return;
-                    hapticLight();
-                    setDraft(promptForChip(o.id));
-                    setGate('');
-                  }}
-                />
-              ))}
-            </View>
-            <Text style={styles.metaHint}>
-              No more than two in a row.{'\n'}
-              Off-topic never reaches them.
-            </Text>
+          <View style={styles.notesCard}>
+            <Pressable
+              onPress={togglePrefs}
+              style={styles.notesCardHead}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: prefsOpen }}
+              accessibilityLabel="Messaging preferences"
+            >
+              <Ionicons name="sparkles" size={16} color={Colors.accent} />
+              <View style={styles.notesCardHeadCopy}>
+                <Text style={styles.notesCardTitle}>
+                  {peer?.firstName ? `${peer.firstName}’s notes` : 'Notes'}
+                </Text>
+                {!prefsOpen ? (
+                  <Text style={styles.notesCardSummary} numberOfLines={1}>
+                    {openSummary}
+                  </Text>
+                ) : null}
+              </View>
+              <Ionicons
+                name={prefsOpen ? 'chevron-up' : 'chevron-down'}
+                size={18}
+                color={Colors.textMuted}
+              />
+            </Pressable>
+
+            {prefsOpen ? (
+              <>
+                <View style={styles.topicGrid}>
+                  {OPEN_TO_OPTIONS.map((o) => {
+                    const on = theirChips.includes(o.id);
+                    return (
+                      <Pressable
+                        key={o.id}
+                        disabled={!on || locked}
+                        onPress={() => pickTopic(o.id)}
+                        style={[styles.topicCell, !on && styles.topicCellOff]}
+                      >
+                        <View
+                          style={[styles.topicIcon, on ? styles.topicIconOn : styles.topicIconOff]}
+                        >
+                          <Ionicons
+                            name={o.icon as keyof typeof Ionicons.glyphMap}
+                            size={15}
+                            color={on ? Colors.accent : Colors.textMuted}
+                          />
+                        </View>
+                        <Text
+                          style={[styles.topicLabel, !on && styles.topicLabelOff]}
+                          numberOfLines={2}
+                        >
+                          {o.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <View style={styles.blockBanner}>
+                  <Ionicons name="shield-checkmark" size={14} color={Colors.accent} />
+                  <Text style={styles.blockBannerTxt}>
+                    Messages outside these topics are blocked
+                  </Text>
+                </View>
+              </>
+            ) : null}
           </View>
 
           <ScrollView
@@ -275,7 +397,11 @@ export default function NoteScreen() {
             onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: false })}
           >
             {(thread?.messages || []).length === 0 ? (
-              <Text style={styles.empty}>{emptyHint}</Text>
+              <Text style={styles.empty}>
+                {peer?.firstName
+                  ? `Start a note with ${peer.firstName} — stay on their open topics.`
+                  : 'Start a note — stay on their open topics.'}
+              </Text>
             ) : (
               (thread?.messages || []).map((m) => (
                 <View key={m.id} style={[styles.bubbleRow, m.fromMe && styles.bubbleRowMine]}>
@@ -287,7 +413,7 @@ export default function NoteScreen() {
                     />
                   ) : null}
                   <View style={[styles.bubble, m.fromMe ? styles.mine : styles.theirs]}>
-                    <Text style={styles.bubbleTxt}>{m.body}</Text>
+                    <Text style={[styles.bubbleTxt, m.fromMe && styles.bubbleTxtMine]}>{m.body}</Text>
                   </View>
                 </View>
               ))
@@ -300,28 +426,77 @@ export default function NoteScreen() {
               { paddingBottom: kb > 0 ? 10 : Math.max(insets.bottom, 12), marginBottom: kb },
             ]}
           >
-            {gate ? <Text style={styles.gate}>{gate}</Text> : null}
+            {gate ? (
+              <View style={styles.gateBox}>
+                <Text style={styles.gateLabel}>Not sent</Text>
+                <Text style={styles.gate}>{gate}</Text>
+                {showReport ? (
+                  <View style={styles.reportRow}>
+                    <Pressable
+                      onPress={() => void reportMistake()}
+                      disabled={busy}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      accessibilityLabel="Report as a mistake"
+                      style={({ pressed }) => [
+                        styles.reportBtn,
+                        pressed && styles.reportBtnPressed,
+                        busy && styles.reportBtnBusy,
+                      ]}
+                    >
+                      <Text style={styles.reportBtnTxt}>Report as a mistake</Text>
+                    </Pressable>
+                    <Text style={styles.reportHint}>We review these — it won’t open Ops.</Text>
+                  </View>
+                ) : reported ? (
+                  <Text style={styles.reportDone}>Filed for review</Text>
+                ) : null}
+              </View>
+            ) : null}
             {closed ? (
               <Text style={styles.wait}>Chat closed. Open a new note to continue.</Text>
             ) : thread?.waitingOnThem ? (
               <Text style={styles.wait}>Waiting for {peer?.firstName || 'them'} to reply</Text>
             ) : thread?.status === 'expired' ? (
-              <Text style={styles.wait}>This conversation ended</Text>
+              <Text style={styles.wait}>Ended after 5 days inactive</Text>
             ) : null}
+
+            {!locked && openTopics.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.quickRow}
+                keyboardShouldPersistTaps="handled"
+              >
+                {openTopics.map((o) => (
+                  <Pressable key={o.id} onPress={() => pickTopic(o.id)} style={styles.quickChip}>
+                    <Ionicons
+                      name={o.icon as keyof typeof Ionicons.glyphMap}
+                      size={13}
+                      color={Colors.accent}
+                    />
+                    <Text style={styles.quickChipTxt}>{o.chip}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            ) : null}
+
             <View style={styles.row}>
               <TextInput
                 value={draft}
                 onChangeText={(t) => {
                   setDraft(t.slice(0, MAX));
-                  if (gate) setGate('');
+                  if (gate) clearGate();
                 }}
-                placeholder={locked ? 'Waiting on them' : `Write to ${peer?.firstName || 'them'}`}
+                placeholder={locked ? 'Waiting on them' : 'Write a note…'}
                 placeholderTextColor={Colors.textMuted}
                 style={styles.input}
                 multiline
                 maxLength={MAX}
                 editable={!locked && !busy}
-                onFocus={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120)}
+                onFocus={() =>
+                  setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120)
+                }
               />
               <Pressable
                 onPress={() => void send()}
@@ -345,37 +520,134 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   flex: { flex: 1 },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  head: { flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: 220 },
-  headName: { color: Colors.text, fontSize: 17, fontFamily: Fonts.sansSemi },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    gap: 4,
+  },
   headerIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: Colors.bgElevated,
-    borderWidth: 1,
-    borderColor: Colors.borderStrong,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
   },
-  headerIconSpacer: { width: 36, height: 36 },
-  meta: {
-    paddingHorizontal: Spacing.lg,
-    paddingTop: 10,
-    paddingBottom: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.border,
+  headerIconSpacer: { width: 40, height: 40 },
+  head: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minWidth: 0,
+  },
+  avatarRing: {
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: 'rgba(214,180,119,0.55)',
+    padding: 1,
+  },
+  headCopy: { flexShrink: 1, gap: 1 },
+  headName: { color: Colors.text, fontSize: 16, fontFamily: Fonts.sansSemi },
+  headSub: { color: Colors.textMuted, fontSize: 12, fontFamily: Fonts.sans },
+  notesCard: {
+    marginHorizontal: Spacing.lg,
+    marginTop: 8,
+    marginBottom: 4,
+    padding: 14,
+    borderRadius: Radii.lg,
+    backgroundColor: Colors.bgCard,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.22)',
+    gap: 12,
+  },
+  notesCardHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
   },
-  metaLabel: {
+  notesCardHeadCopy: { flex: 1, gap: 2, minWidth: 0 },
+  notesCardTitle: {
+    color: Colors.text,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 16,
+    letterSpacing: -0.2,
+  },
+  notesCardSummary: {
     color: Colors.textMuted,
-    fontSize: 11,
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
+    fontSize: 12,
+    lineHeight: 16,
     fontFamily: Fonts.sans,
   },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  metaHint: { color: Colors.textMuted, fontSize: 12, lineHeight: 16, fontFamily: Fonts.sans },
-  bubbles: { paddingHorizontal: Spacing.lg, paddingTop: 16, paddingBottom: 20, gap: 10, flexGrow: 1 },
+  topicGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  topicCell: {
+    width: '47%',
+    flexGrow: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 36,
+  },
+  topicCellOff: { opacity: 0.42 },
+  topicIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topicIconOn: {
+    backgroundColor: Colors.accentSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.35)',
+  },
+  topicIconOff: {
+    backgroundColor: Colors.bgElevated,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  topicLabel: {
+    flex: 1,
+    color: Colors.text,
+    fontSize: 13,
+    lineHeight: 17,
+    fontFamily: Fonts.sansMedium,
+  },
+  topicLabelOff: {
+    color: Colors.textMuted,
+    textDecorationLine: 'line-through',
+    textDecorationColor: 'rgba(143,133,120,0.55)',
+  },
+  blockBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: Radii.full,
+    backgroundColor: Colors.accentSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.28)',
+  },
+  blockBannerTxt: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    fontFamily: Fonts.sansMedium,
+  },
+  bubbles: {
+    paddingHorizontal: Spacing.lg,
+    paddingTop: 16,
+    paddingBottom: 20,
+    gap: 10,
+    flexGrow: 1,
+  },
   empty: {
     color: Colors.textMuted,
     fontSize: 14,
@@ -390,18 +662,91 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
   },
-  mine: { backgroundColor: Colors.accentSoft },
-  theirs: { backgroundColor: Colors.bgCard, borderWidth: 1, borderColor: Colors.border },
+  mine: {
+    backgroundColor: Colors.accent,
+    borderBottomRightRadius: 6,
+  },
+  theirs: {
+    backgroundColor: Colors.bgCard,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderBottomLeftRadius: 6,
+  },
   bubbleTxt: { color: Colors.text, fontSize: 16, lineHeight: 22, fontFamily: Fonts.sans },
+  bubbleTxtMine: { color: Colors.bg, fontFamily: Fonts.sansMedium },
   composer: {
     paddingHorizontal: Spacing.lg,
     paddingTop: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: Colors.border,
     backgroundColor: Colors.bg,
+    gap: 8,
   },
-  gate: { color: Colors.warning, fontSize: 13, marginBottom: 8, lineHeight: 18 },
-  wait: { color: Colors.textMuted, fontSize: 13, marginBottom: 8 },
+  gateBox: {
+    gap: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderLeftWidth: 2,
+    borderLeftColor: 'rgba(214,180,119,0.55)',
+    backgroundColor: 'rgba(214,180,119,0.06)',
+  },
+  gateLabel: {
+    color: Colors.accent,
+    fontSize: 10,
+    letterSpacing: 1.1,
+    textTransform: 'uppercase',
+    fontFamily: Fonts.sansSemi,
+  },
+  gate: {
+    color: Colors.textSecondary,
+    fontSize: 13,
+    lineHeight: 19,
+    fontFamily: Fonts.sans,
+  },
+  reportRow: { gap: 6, marginTop: 2 },
+  reportBtn: {
+    alignSelf: 'flex-start',
+    paddingVertical: 8,
+    paddingHorizontal: 0,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(214,180,119,0.55)',
+  },
+  reportBtnPressed: { opacity: 0.7 },
+  reportBtnBusy: { opacity: 0.4 },
+  reportBtnTxt: {
+    color: Colors.accent,
+    fontSize: 13,
+    fontFamily: Fonts.sansSemi,
+  },
+  reportHint: {
+    color: Colors.textMuted,
+    fontSize: 11,
+    lineHeight: 15,
+    fontFamily: Fonts.sans,
+  },
+  reportDone: {
+    color: Colors.success,
+    fontSize: 12,
+    fontFamily: Fonts.sansMedium,
+  },
+  wait: { color: Colors.textMuted, fontSize: 13 },
+  quickRow: { gap: 8, paddingBottom: 2 },
+  quickChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: Radii.full,
+    backgroundColor: Colors.bgElevated,
+    borderWidth: 1,
+    borderColor: Colors.borderStrong,
+  },
+  quickChipTxt: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    fontFamily: Fonts.sansMedium,
+  },
   row: { flexDirection: 'row', alignItems: 'flex-end', gap: 10 },
   input: {
     flex: 1,
@@ -416,6 +761,7 @@ const styles = StyleSheet.create({
     color: Colors.text,
     fontSize: 16,
     fontFamily: Fonts.sans,
+    backgroundColor: Colors.bgElevated,
   },
   send: {
     width: 36,
@@ -427,5 +773,5 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   sendOff: { opacity: 0.35 },
-  count: { color: Colors.textMuted, fontSize: 11, marginTop: 6, textAlign: 'right' },
+  count: { color: Colors.textMuted, fontSize: 11, textAlign: 'right' },
 });

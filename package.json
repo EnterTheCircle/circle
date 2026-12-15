@@ -51,7 +51,8 @@
     "ios": "expo start --ios",
     "web": "expo start --web --port 8082",
     "export:web": "expo export -p web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "ops": "node ops/server.mjs"
   },
   "private": true
 }

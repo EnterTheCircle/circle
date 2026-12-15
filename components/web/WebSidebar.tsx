@@ -5,7 +5,6 @@ import { Glyph, GlyphName } from '@/components/Glyph';
 import { Logo } from '@/components/Logo';
 import { Avatar } from '@/components/ui';
 import { initialsFromName } from '@/constants/mockData';
-import { First10kMedal } from '@/components/First10kMedal';
 import { Colors, Radii } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { signOut as authSignOut } from '@/lib/circleAuth';
@@ -27,21 +26,21 @@ const NAV: {
   {
     href: '/discover',
     label: 'Discover',
-    hint: 'Find who you need',
+    hint: 'Find people nearby in graph',
     icon: 'compass',
     match: (p) => p.includes('discover'),
   },
   {
     href: '/introductions',
     label: 'Introductions',
-    hint: 'Approve warm asks',
+    hint: 'Trusted asks & approvals',
     icon: 'network',
     match: (p) => p.includes('introductions'),
   },
   {
     href: '/profile',
     label: 'Profile',
-    hint: 'You & preferences',
+    hint: 'You & privacy',
     icon: 'person',
     match: (p) => p.includes('profile') || p.includes('privacy') || p.includes('notification'),
   },
@@ -50,7 +49,7 @@ const NAV: {
 export function WebSidebar({ tourTarget }: { tourTarget?: 'circle' | 'discover' | 'add' | 'introductions' | 'profile' }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { pendingIntroCount, profile, unreadCount, signOut, demoMode, isAppFounder } = useApp();
+  const { pendingIntroCount, profile, unreadCount, signOut, demoMode } = useApp();
 
   const initials = initialsFromName(profile.name);
 
@@ -65,27 +64,16 @@ export function WebSidebar({ tourTarget }: { tourTarget?: 'circle' | 'discover' 
       <Pressable onPress={() => router.push('/')} style={styles.brandRow}>
         <Logo size={28} compact />
       </Pressable>
-      <Text style={styles.tagline}>Need someone? Ask your circle.</Text>
+      <Text style={styles.tagline}>The world is more connected than you know.</Text>
       {demoMode ? (
         <View style={styles.demoChip}>
           <Text style={styles.demoChipTxt}>Sample circle · Maya Chen</Text>
         </View>
       ) : null}
 
-      <View style={styles.marketRow}>
-        <Pressable onPress={() => router.push('/about')} style={styles.marketPill}>
-          <Text style={styles.marketPillTxt}>About</Text>
-        </Pressable>
-        <Pressable onPress={() => router.push('/tokenomics')} style={styles.marketPill}>
-          <Text style={styles.marketPillTxt}>Tokenomics</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => router.push('/circle-token')}
-          style={[styles.marketPill, styles.marketPillAccent]}
-        >
-          <Text style={[styles.marketPillTxt, styles.marketPillTxtAccent]}>$CIRCLE</Text>
-        </Pressable>
-      </View>
+      <Pressable onPress={() => router.push('/about')} style={styles.aboutLink}>
+        <Text style={styles.aboutLinkTxt}>About</Text>
+      </Pressable>
 
       <View style={styles.nav}>
         {NAV.map((item) => {
@@ -119,30 +107,6 @@ export function WebSidebar({ tourTarget }: { tourTarget?: 'circle' | 'discover' 
             </Pressable>
           );
         })}
-        {isAppFounder ? (
-          <Pressable
-            onPress={() => router.push('/stats')}
-            style={({ pressed }) => [
-              styles.item,
-              pressed && styles.itemHover,
-              pathname.includes('stats') && styles.itemActive,
-            ]}
-          >
-            <View style={[styles.iconWrap, pathname.includes('stats') && styles.iconWrapActive]}>
-              <Glyph
-                name="chart"
-                size={17}
-                color={pathname.includes('stats') ? '#C4B5FD' : Colors.textMuted}
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.itemLabel, pathname.includes('stats') && styles.itemLabelActive]}>
-                Stats
-              </Text>
-              <Text style={styles.itemHint}>Visits & growth</Text>
-            </View>
-          </Pressable>
-        ) : null}
       </View>
 
       <View style={{ flex: 1 }} />
@@ -162,7 +126,6 @@ export function WebSidebar({ tourTarget }: { tourTarget?: 'circle' | 'discover' 
             <Text style={styles.userName} numberOfLines={1}>
               {profile.name}
             </Text>
-            {profile.first10k && !demoMode ? <First10kMedal size={14} /> : null}
           </View>
           <Text style={styles.userMeta}>
             {demoMode ? 'Demo account' : unreadCount > 0 ? `${unreadCount} updates` : 'Your circle'}
@@ -218,13 +181,9 @@ const styles = StyleSheet.create({
     marginBottom: 14,
     lineHeight: 17,
   },
-  marketRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
+  aboutLink: {
+    alignSelf: 'flex-start',
     marginBottom: 20,
-  },
-  marketPill: {
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
@@ -232,17 +191,12 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(226,232,240,0.12)',
     backgroundColor: 'rgba(248,250,252,0.04)',
   },
-  marketPillAccent: {
-    borderColor: 'rgba(34,211,238,0.35)',
-    backgroundColor: 'rgba(34,211,238,0.08)',
-  },
-  marketPillTxt: {
+  aboutLinkTxt: {
     color: 'rgba(226,232,240,0.65)',
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 0.4,
   },
-  marketPillTxtAccent: { color: '#67E8F9' },
   nav: { gap: 6 },
   item: {
     flexDirection: 'row',

@@ -14,15 +14,21 @@ import {
 } from './auth.js';
 import {
   addKnownLink,
+  addKnownPending,
+  applyReferral,
   backfillFounderConnections,
   findSurya,
   findUserByFirstName,
+  getOrCreateReferralCode,
   knownForUser,
+  knownPhoneKey,
+  listKnownPending,
   healConnectionSymmetry,
   healEdgesForUser,
   linkUsers,
   introRevealedPeerIds,
   networkForUser,
+  resolveKnownPendingOnSignup,
   rowToPerson,
   unlinkUsers,
 } from './people.js';
@@ -38,10 +44,12 @@ import {
 } from './sms.js';
 import {
   activatePhrase,
+  confirmInvitePending,
   confirmPhrase,
   consumeInviteToken,
   ensureConnectTables,
   getActiveInviteToken,
+  listInvitePendingForOwner,
   listPendingForUser,
   mintInviteToken,
   registerLivePhrase,
@@ -49,11 +57,17 @@ import {
 import {
   closeThread,
   ensureNoteTables,
+  expireInactiveThreads,
   getThread,
   listThreads,
   openThread,
+  agentReviewGateReport,
+  decideGateReport,
+  listGateReports,
+  reportGateMistake,
   sendMessage,
 } from './notes.js';
+import { productKpis } from './founderOps.js';
 
 /** App deep link only — no public website. */
 function publicJoinUrl(code) {
@@ -202,6 +216,8 @@ app.get('/founder/stats', async (req, res) => {
          (SELECT COUNT(*)::int FROM analytics_events WHERE type = 'connect' AND created_at::date = CURRENT_DATE) AS connects`
     );
 
+    const product = await productKpis().catch(() => null);
+
     res.json({
       ok: true,
       totals: {
@@ -226,6 +242,7 @@ app.get('/founder/stats', async (req, res) => {
         meta: r.meta,
         visitorId: r.visitor_id,
       })),
+      product: product || undefined,
     });
   } catch (err) {
     console.error(err);
@@ -385,6 +402,21 @@ app.post('/auth/signup', async (req, res) => {
       if (surya?.id) await linkUsers(id, surya.id);
     } catch (linkErr) {
       console.error('surya link on signup failed', linkErr);
+    }
+
+    // Soft-Known contacts who saved this phone → Known + notify “add them to Circle”.
+    try {
+      await resolveKnownPendingOnSignup(id, phoneE164, name);
+    } catch (knownErr) {
+      console.error('known pending resolve on signup failed', knownErr);
+    }
+
+    // Personal app invite: joiner soft-adds inviter (helps mutual Known).
+    try {
+      const ref = String(req.body.referralCode || req.body.referredBy || '').trim();
+      if (ref) await applyReferral({ joinerId: id, code: ref });
+    } catch (refErr) {
+      console.error('referral on signup failed', refErr);
     }
 
     const token = await createSession(id);
@@ -1151,7 +1183,7 @@ app.put('/me/privacy', async (req, res) => {
   }
 });
 
-/** Match device contact emails to existing Circle users (for Know them). */
+/** Match device contact emails/phones to existing Circle users (for Know them). */
 app.post('/contacts/match', async (req, res) => {
   try {
     const user = await userFromAuth(req);
@@ -1162,25 +1194,138 @@ app.post('/contacts/match', async (req, res) => {
           .filter((e) => e.includes('@'))
           .slice(0, 200)
       : [];
-    if (!emails.length) return res.json({ ok: true, matches: [] });
-    const { rows } = await query(
-      `SELECT id, name, email FROM users
-       WHERE LOWER(email) = ANY($1::text[])
-         AND id <> $2
-       LIMIT 200`,
-      [emails, user.id]
-    );
-    res.json({
-      ok: true,
-      matches: rows.map((r) => ({
-        userId: r.id,
-        name: r.name,
-        email: String(r.email || '').toLowerCase(),
-      })),
-    });
+    const phones = Array.isArray(req.body.phones)
+      ? [
+          ...new Set(
+            req.body.phones
+              .map((p) => knownPhoneKey(p))
+              .filter((p) => p.length >= 10)
+          ),
+        ].slice(0, 200)
+      : [];
+    if (!emails.length && !phones.length) return res.json({ ok: true, matches: [] });
+
+    const matches = [];
+    if (emails.length) {
+      const { rows } = await query(
+        `SELECT id, name, email, phone FROM users
+         WHERE LOWER(email) = ANY($1::text[])
+           AND id <> $2
+         LIMIT 200`,
+        [emails, user.id]
+      );
+      for (const r of rows) {
+        matches.push({
+          userId: r.id,
+          name: r.name,
+          email: String(r.email || '').toLowerCase(),
+          phoneKey: knownPhoneKey(r.phone || ''),
+        });
+      }
+    }
+    if (phones.length) {
+      const { rows } = await query(
+        `SELECT id, name, email, phone FROM users
+         WHERE id <> $1
+         LIMIT 5000`,
+        [user.id]
+      );
+      const want = new Set(phones);
+      for (const r of rows) {
+        const key = knownPhoneKey(r.phone || '');
+        if (!key || !want.has(key)) continue;
+        if (matches.some((m) => m.userId === r.id)) continue;
+        matches.push({
+          userId: r.id,
+          name: r.name,
+          email: String(r.email || '').toLowerCase(),
+          phoneKey: key,
+        });
+      }
+    }
+    res.json({ ok: true, matches });
   } catch (err) {
     console.error(err);
     res.status(500).json({ ok: false, error: 'Contact match failed.' });
+  }
+});
+
+/** Soft-Known: link to an existing user, or pending by phone until they join. */
+/** Personal app-invite code (not Circle QR). */
+app.get('/referral', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const code = await getOrCreateReferralCode(user.id);
+    if (!code) return res.status(500).json({ ok: false, error: 'Could not mint invite.' });
+    res.json({ ok: true, code });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Referral lookup failed.' });
+  }
+});
+
+app.post('/referral/apply', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const result = await applyReferral({
+      joinerId: user.id,
+      code: req.body.code || req.body.referralCode,
+    });
+    if (!result.ok) return res.status(result.status || 400).json({ ok: false, error: result.error });
+    res.json({
+      ok: true,
+      inviter: result.inviter,
+      alreadyConnected: !!result.alreadyConnected,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not apply invite.' });
+  }
+});
+
+app.post('/known', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const personId = String(req.body.personId || '').trim();
+    const phone = String(req.body.phone || '').trim();
+    const name = String(req.body.name || '').trim();
+    if (personId && personId !== user.id) {
+      await addKnownLink(user.id, personId);
+      return res.json({ ok: true, mode: 'link', personId });
+    }
+    const key = knownPhoneKey(phone);
+    if (key.length < 10) {
+      return res.status(400).json({ ok: false, error: 'Need a Circle member or a phone number.' });
+    }
+    // If they already signed up, link immediately.
+    const { rows } = await query(`SELECT id, name, phone FROM users WHERE id <> $1 LIMIT 5000`, [
+      user.id,
+    ]);
+    const hit = rows.find((r) => knownPhoneKey(r.phone || '') === key);
+    if (hit) {
+      await addKnownLink(user.id, hit.id);
+      return res.json({ ok: true, mode: 'link', personId: hit.id, name: hit.name });
+    }
+    await addKnownPending(user.id, phone, name);
+    return res.json({ ok: true, mode: 'pending', phoneKey: key });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not save Known.' });
+  }
+});
+
+app.get('/known/pending', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const pending = await listKnownPending(user.id);
+    res.json({ ok: true, pending });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not load pending Known.' });
   }
 });
 
@@ -1475,6 +1620,10 @@ async function boot() {
   await migrate();
   await ensureConnectTables();
   await ensureNoteTables();
+  await expireInactiveThreads().catch((err) => console.warn('expire notes', err));
+  setInterval(() => {
+    void expireInactiveThreads().catch(() => {});
+  }, 60 * 60 * 1000);
   await healConnectionSymmetry().catch((err) => console.warn('heal connections', err));
   try {
     const surya = await findSurya();
@@ -1522,7 +1671,13 @@ app.post('/connect/phrase/activate', async (req, res) => {
       myName: req.body.myName || user.name,
     });
     if (!result.ok) return res.status(result.status || 400).json({ ok: false, error: result.error });
-    res.json({ ok: true, pending: result.pending });
+    res.json({
+      ok: true,
+      pending: result.pending || null,
+      connected: !!result.connected,
+      mutualKnown: !!result.mutualKnown,
+      peer: result.peer || undefined,
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({ ok: false, error: 'Phrase activate failed.' });
@@ -1577,10 +1732,47 @@ app.post('/connect/invite/consume', async (req, res) => {
     if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
     const result = await consumeInviteToken({ user, token: req.body.token });
     if (!result.ok) return res.status(result.status || 400).json({ ok: false, error: result.error });
-    res.json({ ok: true, peer: result.peer, method: result.method });
+    res.json({
+      ok: true,
+      peer: result.peer,
+      method: result.method,
+      status: result.status || 'connected',
+      mutualKnown: !!result.mutualKnown,
+      pendingId: result.pendingId || undefined,
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({ ok: false, error: 'Invite redeem failed.' });
+  }
+});
+
+app.post('/connect/invite/confirm', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const result = await confirmInvitePending({ user, pendingId: req.body.pendingId });
+    if (!result.ok) return res.status(result.status || 400).json({ ok: false, error: result.error });
+    res.json({
+      ok: true,
+      peer: result.peer,
+      method: result.method,
+      status: result.status,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Invite confirm failed.' });
+  }
+});
+
+app.get('/connect/invite/pending', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const pending = await listInvitePendingForOwner(user.id);
+    res.json({ ok: true, pending });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Invite pending lookup failed.' });
   }
 });
 
@@ -1636,6 +1828,68 @@ app.post('/notes/:id/messages', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ ok: false, error: 'Could not send.' });
+  }
+});
+
+app.post('/notes/:id/gate-report', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const result = await reportGateMistake(user.id, req.params.id, {
+      body: req.body.body || '',
+      code: req.body.code || '',
+      reason: req.body.reason || '',
+    });
+    if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
+    res.json({ ok: true, id: result.id });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not file report.' });
+  }
+});
+
+/** Founder: gate-report queue (mistakes + agent opinion). */
+app.get('/founder/gate-reports', async (req, res) => {
+  try {
+    const founder = await requireFounder(req, res);
+    if (!founder) return;
+    const status = String(req.query.status || 'open');
+    const reports = await listGateReports({
+      status: status === 'all' ? undefined : status,
+    });
+    res.json({ ok: true, reports });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Gate reports failed.' });
+  }
+});
+
+app.post('/founder/gate-reports/:id/review', async (req, res) => {
+  try {
+    const founder = await requireFounder(req, res);
+    if (!founder) return;
+    const result = await agentReviewGateReport(req.params.id);
+    if (!result.ok) return res.status(404).json({ ok: false, error: result.error });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Agent review failed.' });
+  }
+});
+
+app.post('/founder/gate-reports/:id/decide', async (req, res) => {
+  try {
+    const founder = await requireFounder(req, res);
+    if (!founder) return;
+    const result = await decideGateReport(req.params.id, {
+      decision: req.body.decision,
+      note: req.body.note,
+    });
+    if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
+    res.json({ ok: true, report: result.report });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Decision failed.' });
   }
 });
 

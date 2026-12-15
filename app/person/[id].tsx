@@ -17,17 +17,58 @@ import {
   Person,
   degreeLabel,
   getPerson,
+  initialsFromName,
   isIdentityHidden,
   locationStateAbbr,
   personSkills,
   personSocialInterests,
   privacyPublicLine,
+  type IntroRequest,
 } from '@/constants/mockData';
 import { Colors, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { realProfession } from '@/lib/profileDisplay';
+import { canMessagePerson, canRequestIntroTo } from '@/lib/introGate';
 
 type Panel = 'none' | 'ask_second' | 'introduce' | 'remove';
+
+function personFromIntro(id: string, intros: IntroRequest[]): Person | undefined {
+  for (const i of intros) {
+    if (i.fromId === id) {
+      const name = i.fromName || 'Member';
+      return {
+        id,
+        name,
+        firstName: name.trim().split(/\s+/)[0] || name,
+        profession: 'Member',
+        location: '',
+        interests: [],
+        bio: '',
+        degree: 2,
+        color: Colors.accent,
+        initials: initialsFromName(name),
+        photo: '',
+      };
+    }
+    if (i.toId === id) {
+      const name = i.toName || 'Member';
+      return {
+        id,
+        name,
+        firstName: name.trim().split(/\s+/)[0] || name,
+        profession: 'Member',
+        location: '',
+        interests: [],
+        bio: '',
+        degree: 2,
+        color: Colors.accent,
+        initials: initialsFromName(name),
+        photo: '',
+      };
+    }
+  }
+  return undefined;
+}
 
 export default function PersonDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -39,12 +80,25 @@ export default function PersonDetail() {
     removeFromCircle,
     fetchPersonCircle,
     networkFirst,
+    networkSecond,
+    knownPeople,
     intros,
+    notes,
     profile,
     isKnown,
   } = useApp();
 
-  const person = getPerson(String(id));
+  const sid = String(id || '');
+  const person = useMemo(() => {
+    if (!sid) return undefined;
+    return (
+      getPerson(sid) ||
+      networkFirst.find((p) => p.id === sid) ||
+      networkSecond.find((p) => p.id === sid) ||
+      knownPeople.find((p) => p.id === sid) ||
+      personFromIntro(sid, intros)
+    );
+  }, [sid, networkFirst, networkSecond, knownPeople, intros]);
   const [panel, setPanel] = useState<Panel>('none');
   const [herCircle, setHerCircle] = useState<Person[]>([]);
   const [loadingCircle, setLoadingCircle] = useState(false);
@@ -102,19 +156,26 @@ export default function PersonDetail() {
     );
   }
 
-  const hidden = isIdentityHidden(person);
+  const introApproved = intros.some(
+    (i) =>
+      (i.toId === person.id || i.fromId === person.id) &&
+      (i.status === 'accepted' || i.status === 'channel_open')
+  );
+  // Accepted intro reveals identity even if privacy still says ghost.
+  const hidden = isIdentityHidden(person) && !introApproved;
   const known = isKnown(person.id) || person.layer === 'known';
   const first = person.degree === 1;
   const second = person.degree === 2;
-  const introApproved = intros.some(
-    (i) => i.toId === person.id && (i.status === 'accepted' || i.status === 'channel_open')
-  );
-  const displayName = hidden ? privacyPublicLine(person) : person.name;
+  const publicLine = privacyPublicLine(person);
   const firstName = hidden ? 'them' : person.firstName;
   const region = person.showLocation === false ? null : locationStateAbbr(person.location);
-  const role =
-    hidden || person.showProfession === false ? '' : realProfession(person.profession);
-  const canNote = (first && !hidden && !known) || (second && introApproved);
+  const role = hidden
+    ? ''
+    : person.showProfession === false
+      ? ''
+      : realProfession(person.profession);
+  const canNote = canMessagePerson(person, intros);
+  const allowAskIntro = second && canRequestIntroTo(person.id, notes, intros);
 
   const openNote = () =>
     router.push({ pathname: '/note/[id]', params: { id: 'new', peerId: person.id } });
@@ -153,9 +214,15 @@ export default function PersonDetail() {
             glow
             photo={hidden ? undefined : person.photo}
           />
-          <Text style={styles.name}>{hidden ? 'Confidential' : displayName}</Text>
-          {role ? <Text style={styles.professionHero}>{role}</Text> : null}
-          {region ? <Text style={styles.location}>{region}</Text> : null}
+          <Text style={styles.name}>{hidden ? 'Confidential' : person.name}</Text>
+          {hidden ? (
+            publicLine && publicLine !== 'Private' ? (
+              <Text style={styles.professionHero}>{publicLine}</Text>
+            ) : null
+          ) : role ? (
+            <Text style={styles.professionHero}>{role}</Text>
+          ) : null}
+          {!hidden && region ? <Text style={styles.location}>{region}</Text> : null}
           <Text style={styles.path}>
             {known ? 'Known' : degreeLabel(person.degree)}
             {person.via ? ` · via ${person.via}` : ''}
@@ -210,15 +277,16 @@ export default function PersonDetail() {
               <Text style={styles.empty}>No one else yet.</Text>
             ) : (
               herProfessionals.map((t) => {
-                const hide = isIdentityHidden(t);
-                const theirRole = hide
-                  ? privacyPublicLine(t)
-                  : t.showProfession === false
-                    ? ''
-                    : realProfession(t.profession);
-                const line = hide
-                  ? locationStateAbbr(t.location) || 'Confidential'
-                  : `${t.firstName}${locationStateAbbr(t.location) ? ` | ${locationStateAbbr(t.location)}` : ''}`;
+                const revealed = intros.some(
+                  (i) =>
+                    (i.toId === t.id || i.fromId === t.id) &&
+                    (i.status === 'accepted' || i.status === 'channel_open')
+                );
+                const hide = isIdentityHidden(t) && !revealed;
+                const publicLine = privacyPublicLine(t);
+                const theirRole =
+                  hide || t.showProfession === false ? '' : realProfession(t.profession);
+                const place = locationStateAbbr(t.location);
                 return (
                   <Pressable
                     key={t.id}
@@ -233,9 +301,15 @@ export default function PersonDetail() {
                       size={40}
                     />
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.pickName}>{hide ? theirRole || 'Confidential' : t.name}</Text>
+                      <Text style={styles.pickName}>
+                        {hide ? 'Confidential' : t.name}
+                      </Text>
                       <Text style={styles.pickMeta}>
-                        {[theirRole && !hide ? theirRole : null, line].filter(Boolean).join(' · ')}
+                        {hide
+                          ? publicLine !== 'Private'
+                            ? publicLine
+                            : place || 'In reach'
+                          : [theirRole, place].filter(Boolean).join(' · ')}
                       </Text>
                     </View>
                     <Text style={styles.askLink}>Ask</Text>
@@ -257,7 +331,7 @@ export default function PersonDetail() {
             />
           ) : null}
 
-          {second && !introApproved ? (
+          {allowAskIntro ? (
             <IntroByPicker
               person={person}
               onRequest={(bridge) => {
@@ -416,7 +490,7 @@ const styles = StyleSheet.create({
     borderRadius: Radii.full,
     backgroundColor: Colors.accentSoft,
     borderWidth: 1,
-    borderColor: 'rgba(196,165,116,0.35)',
+    borderColor: 'rgba(214,180,119,0.35)',
   },
   skillText: { color: Colors.accent, fontSize: 12, fontWeight: '600' },
   socialTag: {

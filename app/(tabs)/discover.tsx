@@ -1,6 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -10,27 +9,30 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   Person,
-  channelLabel,
   discoverPool,
   enrichPerson,
   getPerson,
   isConfidential,
   isGhostToSecond,
-  openPreferredChannel,
   personBridges,
+  privacyPublicLine,
 } from '@/constants/mockData';
-import { ADD_COPY } from '@/constants/addCopy';
 import { Colors, Fonts, Radii, Spacing, Typography } from '@/constants/theme';
-import { avatarSource } from '@/lib/avatars';
+import { OrbitAvatar } from '@/components/OrbitAvatar';
+import { IntroByPicker } from '@/components/IntroByPicker';
 import { rankDiscoverResults } from '@/lib/discoverRank';
+import { locationStateAbbr } from '@/lib/usLocations';
+import { orbitLayerTone } from '@/lib/orbitVisual';
+import { canMessagePerson, canRequestIntroTo, hasActiveMessageLink } from '@/lib/introGate';
 import { useApp } from '@/context/AppContext';
 import DiscoverWeb from '@/components/web/DiscoverPage';
+import { PremiumBackdrop } from '@/components/PremiumBackdrop';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
 
 const DISMISS_KEY = 'circle.discover.dismissed.v1';
@@ -47,18 +49,36 @@ function bridgeFirstName(bridge: { id?: string; name: string }) {
   return mutual?.firstName || bridge.name.split(/\s+/)[0] || 'mutual';
 }
 
-function introLabel(bridge: { id?: string; name: string }) {
-  return `Ask ${bridgeFirstName(bridge)} to introduce`;
+function displayName(person: Person) {
+  if (isGhostToSecond(person) || isConfidential(person)) return 'Confidential';
+  return person.name;
 }
 
-function layerMeta(person: Person): { label: string; tone: 'circle' | 'known' | 'reach' } {
-  if (person.degree === 1 && person.layer !== 'known') {
-    return { label: ADD_COPY.circleSection.split(' — ')[0] || 'Circle', tone: 'circle' };
+function roleLine(person: Person) {
+  if (isGhostToSecond(person) || isConfidential(person)) {
+    const line = privacyPublicLine(person);
+    return line === 'Private' ? null : line;
   }
-  if (person.layer === 'known' || person.degree === 1) {
-    return { label: ADD_COPY.knownLayer, tone: 'known' };
+  if (person.showProfession === false) return null;
+  const role = (person.profession || '').trim();
+  if (!role || /^member$/i.test(role)) return null;
+  return role;
+}
+
+function placeLine(person: Person) {
+  if (isGhostToSecond(person) || isConfidential(person)) return null;
+  if (person.showLocation === false) return null;
+  return locationStateAbbr(person.location) || person.location || null;
+}
+
+function pathLine(person: Person) {
+  const bridges = personBridges(person);
+  if (person.layer === 'known') return 'Known';
+  if (person.degree === 1) return 'In your Circle';
+  if (bridges.length) {
+    return `Via ${bridges.map((b) => bridgeFirstName(b)).join(', ')}`;
   }
-  return { label: 'In reach', tone: 'reach' };
+  return 'In reach';
 }
 
 function DiscoverNative() {
@@ -66,15 +86,22 @@ function DiscoverNative() {
   const router = useRouter();
   const {
     requestIntro,
-    showToast,
     profile,
     networkFirst,
     networkSecond,
+    refreshNetwork,
+    intros,
+    notes,
   } = useApp();
   const [query, setQuery] = useState('');
-  const [submitted, setSubmitted] = useState('');
   const [dismissed, setDismissed] = useState<string[]>([]);
   const [showFirstRun, setShowFirstRun] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshNetwork();
+    }, [refreshNetwork])
+  );
 
   useEffect(() => {
     void AsyncStorage.getItem(DISMISS_KEY).then((raw) => {
@@ -106,102 +133,94 @@ function DiscoverNative() {
     [networkFirst, networkSecond, dismissed]
   );
 
+  const q = query.trim();
   const results = useMemo(() => {
-    const q = submitted.trim();
-    if (!q) return reach.slice(0, 20);
+    if (!q) return reach.slice(0, 24);
     return rankDiscoverResults(reach, q);
-  }, [submitted, reach]);
-
-  const runSearch = () => {
-    const q = query.trim();
-    if (!q) return;
-    setSubmitted(q);
-    setQuery('');
-  };
-
-  const clearSearch = () => {
-    setSubmitted('');
-    setQuery('');
-  };
+  }, [q, reach]);
 
   const askForIntro = (p: Person, bridge?: { id?: string; name?: string }) => {
+    if (p.layer === 'known') {
+      router.push({ pathname: '/connect', params: { personId: p.id, intent: 'circle' } });
+      return;
+    }
+    if (p.degree === 1) {
+      router.push({ pathname: '/(tabs)', params: { focus: p.id } });
+      return;
+    }
+    if (!canRequestIntroTo(p.id, notes, intros)) {
+      return;
+    }
     const from = profile.name.split(' ')[0] || 'You';
     const target = isGhostToSecond(p) ? 'someone' : p.name;
     requestIntro(p.id, `${from} would like an introduction to ${target}.`, bridge);
     router.push('/(tabs)/introductions');
   };
 
-  const messageViaPreferred = async (p: Person) => {
-    const from = profile.name.split(' ')[0] || 'You';
-    const msg = `Hi ${p.firstName}, it's ${from} from Circle.`;
-    const result = await openPreferredChannel(p, msg, {
-      subject: `Hello from ${from}`,
+  const openNote = (p: Person) => {
+    router.push({
+      pathname: '/note/[id]',
+      params: { id: 'new', peerId: p.id },
     });
-    if (result === 'opened') {
-      showToast(`Opening ${channelLabel(p.contactChannel || 'mycircle')}`);
-    } else if (result === 'mycircle') {
-      showToast('Prefers Circle notices');
-    } else {
-      showToast(`${channelLabel(p.contactChannel || 'mycircle')} unavailable`);
-    }
   };
+
+  const openProfile = (p: Person) => {
+    if (isGhostToSecond(p)) return;
+    router.push(`/person/${p.id}`);
+  };
+
+  const canMessage = (p: Person) => canMessagePerson(p, intros);
 
   return (
     <KeyboardAvoidingView
-      style={[styles.screen, { paddingTop: insets.top + 10 }]}
+      style={[styles.screen, { paddingTop: insets.top + 8 }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={8}
     >
+      <PremiumBackdrop />
       <Text style={styles.title}>Discover</Text>
-      <Text style={styles.lead}>People in your orbit — Circle first, then Known.</Text>
+      <Text style={styles.subtitle}>
+        {reach.length
+          ? 'People you can reach through your Circle'
+          : 'Connect people to search here'}
+      </Text>
 
-      {showFirstRun ? (
+      {showFirstRun && reach.length > 0 ? (
         <Pressable style={styles.firstRun} onPress={dismissFirstRun}>
-          <Text style={styles.firstRunTxt}>
-            Browse who’s already in reach — no cold search. Tap anyone to ask for an intro.
-          </Text>
+          <Text style={styles.firstRunTxt}>Search by name, place, or profession.</Text>
           <Text style={styles.firstRunDismiss}>Got it</Text>
         </Pressable>
       ) : null}
 
-      <View style={styles.composer}>
-        <Ionicons name="search" size={16} color={Colors.textMuted} />
+      <View style={styles.search}>
+        <Ionicons name="search" size={17} color={Colors.textMuted} />
         <TextInput
           value={query}
           onChangeText={setQuery}
-          placeholder="Search name, place, or profession"
+          placeholder="Name, place, or profession"
           placeholderTextColor={Colors.textMuted}
-          style={styles.composerInput}
+          style={styles.searchInput}
           returnKeyType="search"
-          onSubmitEditing={runSearch}
-          blurOnSubmit
+          clearButtonMode="never"
+          maxLength={40}
+          autoCorrect={false}
+          autoCapitalize="words"
         />
-        {submitted || query ? (
-          <Pressable
-            style={styles.clearBtn}
-            onPress={submitted ? clearSearch : () => setQuery('')}
-            hitSlop={8}
-          >
-            <Ionicons name="close" size={16} color={Colors.textMuted} />
+        {q ? (
+          <Pressable onPress={() => setQuery('')} hitSlop={10} accessibilityLabel="Clear search">
+            <Ionicons name="close-circle" size={18} color={Colors.textMuted} />
           </Pressable>
         ) : null}
-        <Pressable
-          style={[styles.sendBtn, !query.trim() && styles.sendBtnDisabled]}
-          onPress={runSearch}
-          disabled={!query.trim()}
-        >
-          <Ionicons name="arrow-up" size={16} color={Colors.bg} />
-        </Pressable>
       </View>
 
-      <Text style={styles.context}>
-        {submitted
+      <Text style={styles.count}>
+        {q
           ? results.length === 0
-            ? `No matches for “${submitted}”`
-            : `${results.length} match${results.length === 1 ? '' : 'es'} · “${submitted}”`
+            ? `No matches for “${q}”`
+            : `${results.length} match${results.length === 1 ? '' : 'es'}`
           : results.length
             ? `${results.length} in reach`
-            : 'Connect people to search them here'}
+            : ''}
       </Text>
 
       <ScrollView
@@ -209,100 +228,101 @@ function DiscoverNative() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 100 }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
       >
         {results.length === 0 ? (
-          <Text style={styles.empty}>No results.</Text>
+          <Text style={styles.empty}>
+            {q ? 'Try another name, place, or profession.' : 'No one in reach yet.'}
+          </Text>
         ) : (
           results.map((person, index) => {
-            const bridges = personBridges(person);
             const hidden = isGhostToSecond(person) || isConfidential(person);
             const isDirect = person.degree === 1 && person.layer !== 'known';
-            const layer = layerMeta(person);
-            const reason =
-              'matchReasons' in person &&
-              Array.isArray((person as { matchReasons?: string[] }).matchReasons)
-                ? (person as { matchReasons: string[] }).matchReasons[0]
-                : null;
+            const role = roleLine(person);
+            const place = placeLine(person);
+            const meta = [role, place].filter(Boolean).join(' · ');
+            const path = pathLine(person);
+
             return (
-              <View
+              <Pressable
                 key={person.id}
                 style={[styles.row, index === results.length - 1 && styles.rowLast]}
+                onPress={() => openProfile(person)}
               >
-                {hidden ? (
-                  <View style={styles.ghostPhoto}>
-                    <Text style={styles.ghostMark}>?</Text>
-                  </View>
-                ) : (
-                  <Image source={avatarSource(person.photo)} style={styles.photo} />
-                )}
+                <OrbitAvatar
+                  photo={person.photo}
+                  size={46}
+                  tone={orbitLayerTone(person)}
+                  hidden={hidden}
+                />
                 <View style={styles.rowBody}>
-                  <View style={styles.nameRow}>
-                    <Text style={[styles.name, hidden && styles.nameGhost]} numberOfLines={1}>
-                      {isGhostToSecond(person)
-                        ? 'Confidential'
-                        : isConfidential(person)
-                          ? person.profession
-                          : person.name}
-                    </Text>
-                    <View
-                      style={[
-                        styles.chip,
-                        layer.tone === 'circle' && styles.chipCircle,
-                        layer.tone === 'known' && styles.chipKnown,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.chipTxt,
-                          layer.tone === 'circle' && styles.chipTxtCircle,
-                          layer.tone === 'known' && styles.chipTxtKnown,
-                        ]}
-                      >
-                        {layer.label}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={styles.meta} numberOfLines={1}>
-                    {hidden
-                      ? `Via ${bridges.map((b) => bridgeFirstName(b)).join(', ') || 'mutual'}`
-                      : `${
-                          person.showProfession === false ? 'Profession hidden' : person.profession
-                        }${person.location ? ` · ${person.location}` : ''}`}
+                  <Text style={[styles.name, hidden && styles.nameGhost]} numberOfLines={1}>
+                    {displayName(person)}
                   </Text>
-                  {reason ? (
-                    <Text style={styles.why} numberOfLines={1}>
-                      {reason}
+                  {meta ? (
+                    <Text style={styles.meta} numberOfLines={1}>
+                      {meta}
                     </Text>
                   ) : null}
+                  <Text style={styles.path} numberOfLines={1}>
+                    {path}
+                  </Text>
+
                   {isDirect ? (
-                    <Pressable
-                      style={[styles.cta, styles.ctaDirect]}
-                      onPress={() => void messageViaPreferred(person)}
-                    >
-                      <Text style={styles.ctaTxt}>Message</Text>
-                    </Pressable>
-                  ) : bridges.length > 0 ? (
-                    bridges.map((bridge) => (
+                    <View style={styles.actions}>
+                      {canMessage(person) ? (
+                        <Pressable
+                          style={styles.primary}
+                          onPress={(e) => {
+                            e.stopPropagation?.();
+                            openNote(person);
+                          }}
+                        >
+                          <Text style={styles.primaryTxt}>Message</Text>
+                        </Pressable>
+                      ) : null}
                       <Pressable
-                        key={`${person.id}-${bridge.id || bridge.name}`}
-                        style={[styles.cta, styles.ctaIntro]}
-                        onPress={() => askForIntro(person, bridge)}
+                        style={styles.secondary}
+                        onPress={(e) => {
+                          e.stopPropagation?.();
+                          askForIntro(person);
+                        }}
                       >
-                        <Text style={[styles.ctaTxt, styles.ctaTxtIntro]}>
-                          {introLabel(bridge)}
-                        </Text>
+                        <Text style={styles.secondaryTxt}>Ask intro</Text>
                       </Pressable>
-                    ))
+                    </View>
                   ) : (
-                    <Pressable
-                      style={[styles.cta, styles.ctaIntro]}
-                      onPress={() => askForIntro(person)}
-                    >
-                      <Text style={[styles.ctaTxt, styles.ctaTxtIntro]}>Ask to introduce</Text>
-                    </Pressable>
+                    <View style={styles.actionsCol}>
+                      {canMessage(person) && !hidden ? (
+                        <Pressable
+                          style={styles.primary}
+                          onPress={(e) => {
+                            e.stopPropagation?.();
+                            openNote(person);
+                          }}
+                        >
+                          <Text style={styles.primaryTxt}>
+                            {hasActiveMessageLink(person.id, notes)
+                              ? 'Open chat'
+                              : 'Message'}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                      {canRequestIntroTo(person.id, notes, intros) && !hidden ? (
+                        <View
+                          style={styles.introWrap}
+                          onStartShouldSetResponder={() => true}
+                        >
+                          <IntroByPicker
+                            person={person}
+                            onRequest={(bridge) => askForIntro(person, bridge)}
+                          />
+                        </View>
+                      ) : null}
+                    </View>
                   )}
                 </View>
-              </View>
+              </Pressable>
             );
           })
         )}
@@ -318,24 +338,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg,
   },
   title: {
-    ...Typography.hero,
+    ...Typography.title,
     marginBottom: 4,
   },
-  lead: {
+  subtitle: {
     ...Typography.bodySm,
-    marginBottom: 18,
+    color: Colors.textMuted,
+    marginBottom: 16,
   },
   firstRun: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: Colors.bgCard,
-    borderRadius: Radii.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.borderStrong,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: 14,
+    paddingVertical: 10,
+    marginBottom: 8,
   },
   firstRunTxt: {
     flex: 1,
@@ -347,167 +363,103 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.sansSemi,
     fontSize: 13,
   },
-  composer: {
+  search: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     backgroundColor: Colors.bgElevated,
     borderRadius: Radii.full,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     borderColor: Colors.borderStrong,
-    paddingLeft: 14,
-    paddingRight: 6,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 4,
+    minHeight: 48,
   },
-  composerInput: {
+  searchInput: {
     flex: 1,
     color: Colors.text,
     fontFamily: Fonts.sans,
     fontSize: 16,
     lineHeight: 22,
-    letterSpacing: 0.15,
     paddingVertical: 10,
   },
-  clearBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sendBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: Colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sendBtnDisabled: {
-    opacity: 0.35,
-  },
-  context: {
+  count: {
     ...Typography.caption,
-    marginTop: 16,
+    marginTop: 14,
     marginBottom: 4,
+    minHeight: 16,
   },
   empty: {
     ...Typography.bodySm,
-    marginTop: 36,
+    marginTop: 40,
     textAlign: 'center',
+    color: Colors.textMuted,
   },
   row: {
     flexDirection: 'row',
     gap: 14,
-    paddingVertical: 16,
+    paddingVertical: 18,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Colors.border,
   },
   rowLast: {
     borderBottomWidth: 0,
   },
-  photo: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: Colors.bgElevated,
-  },
-  ghostPhoto: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: Colors.bgElevated,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.borderStrong,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ghostMark: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.sansBold,
-    fontSize: 16,
-  },
-  rowBody: { flex: 1, minWidth: 0, gap: 3 },
-  nameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
+  rowBody: { flex: 1, minWidth: 0 },
   name: {
-    flex: 1,
-    minWidth: 0,
     color: Colors.text,
     fontFamily: Fonts.sansSemi,
     fontSize: 16,
     lineHeight: 22,
-    letterSpacing: -0.15,
+    letterSpacing: -0.2,
   },
-  nameGhost: { color: Colors.textSecondary, fontStyle: 'italic' },
-  chip: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radii.full,
-    backgroundColor: Colors.bgElevated,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.border,
-  },
-  chipCircle: {
-    backgroundColor: Colors.accentSoft,
-    borderColor: 'rgba(196,165,116,0.4)',
-  },
-  chipKnown: {
-    backgroundColor: 'rgba(126,184,201,0.12)',
-    borderColor: 'rgba(126,184,201,0.35)',
-  },
-  chipTxt: {
-    ...Typography.caption,
-    fontSize: 10,
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
-  },
-  chipTxtCircle: {
-    color: Colors.accent,
-    fontFamily: Fonts.sansSemi,
-  },
-  chipTxtKnown: {
-    color: Colors.cyan,
-    fontFamily: Fonts.sansSemi,
+  nameGhost: {
+    color: Colors.textSecondary,
+    fontStyle: 'italic',
   },
   meta: {
     ...Typography.meta,
     color: Colors.textSecondary,
+    marginTop: 2,
   },
-  why: {
-    color: Colors.accent,
-    fontFamily: Fonts.sansMedium,
-    fontSize: 12,
-    lineHeight: 16,
-    marginTop: 1,
+  path: {
+    ...Typography.caption,
+    color: Colors.textMuted,
+    marginTop: 4,
   },
-  cta: {
-    alignSelf: 'flex-start',
-    marginTop: 10,
-    paddingHorizontal: 13,
+  actions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 12,
+  },
+  actionsCol: {
+    gap: 8,
+    marginTop: 12,
+  },
+  primary: {
+    paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: Radii.full,
-  },
-  ctaDirect: {
     backgroundColor: Colors.accentSoft,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(196,165,116,0.45)',
+    borderColor: 'rgba(214,180,119,0.4)',
   },
-  ctaIntro: {
-    backgroundColor: 'transparent',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.borderStrong,
-  },
-  ctaTxt: {
+  primaryTxt: {
     color: Colors.accent,
     fontFamily: Fonts.sansSemi,
     fontSize: 13,
-    letterSpacing: 0.15,
   },
-  ctaTxtIntro: {
-    color: Colors.textSecondary,
+  secondary: {
+    paddingHorizontal: 4,
+    paddingVertical: 8,
+  },
+  secondaryTxt: {
+    color: Colors.textMuted,
+    fontFamily: Fonts.sansMedium,
+    fontSize: 13,
+  },
+  introWrap: {
+    marginTop: 10,
   },
 });

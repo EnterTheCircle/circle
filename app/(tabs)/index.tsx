@@ -1,9 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import {
+  Animated,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { ForceNetworkGraph } from '@/components/ForceNetworkGraph';
 import { ProfilePreview } from '@/components/ProfilePreview';
 import { Logo } from '@/components/Logo';
@@ -13,13 +21,19 @@ import {
   activeCircle,
   getPerson,
   initialsFromName,
+  isIdentityHidden,
   reachThroughCircle,
 } from '@/constants/mockData';
 import { Colors, Fonts, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import CircleWeb from '@/components/web/CirclePage';
 import { EmptyStateCoach } from '@/components/EmptyStateCoach';
+import { PremiumBackdrop } from '@/components/PremiumBackdrop';
+import { canMessagePerson, canRequestIntroTo } from '@/lib/introGate';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
+
+const HELP_PULSE_KEY = 'circle.help.pulse.v1';
+const NATIVE = Platform.OS !== 'web';
 
 /** Room above the floating tab bar for orbit edge. */
 const TAB_CLEARANCE = 96;
@@ -36,7 +50,7 @@ function CircleNative() {
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
   const router = useRouter();
-  const params = useLocalSearchParams<{ focus?: string }>();
+  const params = useLocalSearchParams<{ focus?: string; celebrate?: string }>();
   const {
     unreadCount,
     pendingIntroCount,
@@ -53,9 +67,53 @@ function CircleNative() {
     networkFirst,
     networkSecond,
     intros,
+    notes,
   } = useApp();
   const [focusId, setFocusId] = useState('me');
   const [preview, setPreview] = useState<Person | null>(null);
+  const [celebrateId, setCelebrateId] = useState<string | null>(null);
+  const [pulseHelp, setPulseHelp] = useState(false);
+  const [helpPulse] = useState(() => new Animated.Value(1));
+
+  useEffect(() => {
+    let cancelled = false;
+    void AsyncStorage.getItem(HELP_PULSE_KEY).then((v) => {
+      if (!cancelled && v !== 'seen') setPulseHelp(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!pulseHelp) {
+      helpPulse.stopAnimation();
+      helpPulse.setValue(1);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(helpPulse, {
+          toValue: 1.22,
+          duration: 700,
+          useNativeDriver: NATIVE,
+        }),
+        Animated.timing(helpPulse, {
+          toValue: 1,
+          duration: 700,
+          useNativeDriver: NATIVE,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulseHelp, helpPulse]);
+
+  const openHelp = useCallback(() => {
+    setPulseHelp(false);
+    void AsyncStorage.setItem(HELP_PULSE_KEY, 'seen');
+    startTour();
+  }, [startTour]);
 
   // Discover "Ask …" lands here with ?focus=<personId> to center their orbit.
   useEffect(() => {
@@ -66,6 +124,18 @@ function CircleNative() {
     setFocusId(id);
     setPreview(null);
   }, [params.focus]);
+
+  // After connect-success: stay on your orbit and blip the new spoke.
+  useEffect(() => {
+    const raw = params.celebrate;
+    const id = Array.isArray(raw) ? raw[0] : raw;
+    if (!id || id === 'me') return;
+    setFocusId('me');
+    setPreview(null);
+    setCelebrateId(id);
+    const clear = setTimeout(() => setCelebrateId(null), 3800);
+    return () => clearTimeout(clear);
+  }, [params.celebrate]);
 
   // Fresh Circle / photos whenever you land on Orbit.
   useFocusEffect(
@@ -129,27 +199,23 @@ function CircleNative() {
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 2 }]}>
-      {/* Ember field — warm lamplight, not cool neon. */}
-      <LinearGradient
-        colors={['#1A1612', Colors.bg, '#12100E']}
-        locations={[0, 0.45, 1]}
-        style={StyleSheet.absoluteFill}
-        pointerEvents="none"
-      />
-      <LinearGradient
-        colors={['rgba(196,165,116,0.1)', 'transparent', 'rgba(126,184,201,0.04)']}
-        style={StyleSheet.absoluteFill}
-        pointerEvents="none"
-      />
+      <PremiumBackdrop />
       <View style={styles.header}>
         <View style={styles.headerBrand}>
           <Logo stacked size={38} />
           {statusLine ? <Text style={styles.status}>{statusLine}</Text> : null}
         </View>
         <View style={styles.topActions}>
-          <Pressable style={styles.iconBtn} onPress={startTour} hitSlop={8}>
-            <Text style={styles.tourMark}>?</Text>
-          </Pressable>
+          <Animated.View style={{ transform: [{ scale: helpPulse }] }}>
+            <Pressable
+              style={[styles.iconBtn, pulseHelp && styles.iconBtnPulse]}
+              onPress={openHelp}
+              hitSlop={8}
+              accessibilityLabel="How Circle works"
+            >
+              <Text style={styles.tourMark}>?</Text>
+            </Pressable>
+          </Animated.View>
           <Pressable style={styles.bell} onPress={() => router.push('/notifications')}>
             <Ionicons name="notifications-outline" size={20} color={Colors.text} />
             {attentionCount > 0 ? (
@@ -176,14 +242,15 @@ function CircleNative() {
       <View
         style={[
           styles.globeArea,
-          { paddingBottom: preview ? 0 : bottomClear - 28 },
+          { paddingBottom: preview ? 0 : bottomClear - 48 },
         ]}
       >
         <ForceNetworkGraph
           width={forceGraphW}
           height={forceGraphH}
           focusId={focusId}
-          highlightId={preview?.id}
+          highlightId={celebrateId || preview?.id}
+          celebrateId={celebrateId}
           mePerson={mePerson}
           onInvite={() => router.push('/connect')}
           onFocusPerson={(p) => {
@@ -194,6 +261,37 @@ function CircleNative() {
         />
       </View>
 
+      {focusId === 'me' && !preview ? (
+        <View
+          style={[styles.legend, { bottom: Math.max(insets.bottom, 8) + 124 }]}
+          pointerEvents="none"
+        >
+          <View style={styles.legendItem}>
+            <View style={[styles.legendRing, { borderColor: '#34D399' }]} />
+            <View style={styles.legendCopy}>
+              <Text style={styles.legendTitle}>Circle</Text>
+              <Text style={styles.legendSub}>Direct connection</Text>
+            </View>
+          </View>
+          <View style={styles.legendSep} />
+          <View style={styles.legendItem}>
+            <View style={[styles.legendRing, styles.legendRingDashed]} />
+            <View style={styles.legendCopy}>
+              <Text style={styles.legendTitle}>Known</Text>
+              <Text style={styles.legendSub}>Soft added</Text>
+            </View>
+          </View>
+          <View style={styles.legendSep} />
+          <View style={styles.legendItem}>
+            <View style={[styles.legendRing, styles.legendRingYou]} />
+            <View style={styles.legendCopy}>
+              <Text style={styles.legendTitle}>You</Text>
+              <Text style={styles.legendSub}>Your profile</Text>
+            </View>
+          </View>
+        </View>
+      ) : null}
+
       {preview ? (
         <View
           style={[styles.previewDock, { bottom: Math.max(insets.bottom, 8) + 88 }]}
@@ -202,15 +300,17 @@ function CircleNative() {
           <ProfilePreview
             person={preview}
             saved={isSaved(preview.id)}
-            canMessage={
-              preview.id !== 'me' &&
-              ((preview.degree === 1 && preview.layer !== 'known') ||
-                intros.some(
-                  (i) =>
-                    (i.toId === preview.id || i.fromId === preview.id) &&
-                    (i.status === 'accepted' || i.status === 'channel_open')
-                ))
-            }
+            canMessage={(() => {
+              if (preview.id === 'me') return false;
+              const introOk = intros.some(
+                (i) =>
+                  (i.toId === preview.id || i.fromId === preview.id) &&
+                  (i.status === 'accepted' || i.status === 'channel_open')
+              );
+              if (isIdentityHidden(preview) && !introOk) return false;
+              return canMessagePerson(preview, intros);
+            })()}
+            canAskIntro={canRequestIntroTo(preview.id, notes, intros)}
             bottomInset={0}
             onClose={() => setPreview(null)}
             onView={() => {
@@ -306,22 +406,25 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    borderWidth: 1,
-    borderColor: Colors.border,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: Colors.bgCard,
+    backgroundColor: 'rgba(18,16,14,0.55)',
+    borderWidth: 0,
   },
-  tourMark: { color: Colors.accent, fontSize: 15, fontWeight: '800' },
+  iconBtnPulse: {
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.55)',
+    backgroundColor: 'rgba(214,180,119,0.16)',
+  },
+  tourMark: { color: Colors.accent, fontSize: 15, fontWeight: '700' },
   bell: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    borderWidth: 1,
-    borderColor: Colors.border,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: Colors.bgCard,
+    backgroundColor: 'rgba(18,16,14,0.55)',
+    borderWidth: 0,
   },
   dot: {
     position: 'absolute',
@@ -330,7 +433,7 @@ const styles = StyleSheet.create({
     minWidth: 16,
     height: 16,
     borderRadius: 8,
-    backgroundColor: Colors.accentStrong,
+    backgroundColor: Colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 3,
@@ -350,5 +453,68 @@ const styles = StyleSheet.create({
     alignItems: 'stretch',
     overflow: 'visible',
     marginTop: 0,
+  },
+  legend: {
+    position: 'absolute',
+    alignSelf: 'center',
+    left: 12,
+    right: 12,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'nowrap',
+    gap: 0,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    backgroundColor: 'rgba(12,11,10,0.86)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(244,240,232,0.14)',
+  },
+  legendItem: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0,
+  },
+  legendSep: {
+    width: StyleSheet.hairlineWidth,
+    alignSelf: 'stretch',
+    marginVertical: 2,
+    marginHorizontal: 6,
+    backgroundColor: 'rgba(244,240,232,0.14)',
+  },
+  legendCopy: { flexShrink: 1, minWidth: 0 },
+  legendRing: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 2.2,
+    backgroundColor: 'transparent',
+  },
+  legendRingDashed: {
+    borderColor: '#77736D',
+    borderStyle: 'dashed',
+    borderWidth: 1.5,
+  },
+  legendRingYou: {
+    borderColor: Colors.accent,
+    shadowColor: Colors.accent,
+    shadowOpacity: 0.75,
+    shadowRadius: 5,
+    shadowOffset: { width: 0, height: 0 },
+  },
+  legendTitle: {
+    color: Colors.text,
+    fontSize: 12,
+    fontFamily: Fonts.sansSemi,
+    letterSpacing: 0.1,
+  },
+  legendSub: {
+    color: Colors.textMuted,
+    fontSize: 10,
+    fontFamily: Fonts.sans,
+    marginTop: 1,
   },
 });

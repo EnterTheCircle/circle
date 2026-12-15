@@ -6,7 +6,8 @@ import { query } from './db.js';
 
 export const NOTE_MAX = 240;
 export const NOTE_STREAK = 2;
-export const NOTE_TTL_DAYS = 7;
+/** Auto-end chats with no activity for this many days. */
+export const NOTE_TTL_DAYS = 5;
 
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 const URL_RE = /https?:\/\/|www\.|linkedin\.com\/in|calendly\.com|cal\.com|wa\.me\//i;
@@ -33,10 +34,33 @@ export async function ensureNoteTables() {
       body TEXT NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS note_gate_reports (
+      id TEXT PRIMARY KEY,
+      thread_id TEXT REFERENCES note_threads(id) ON DELETE SET NULL,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      peer_id TEXT,
+      body TEXT NOT NULL,
+      code TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
+      open_to TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'open',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
     CREATE INDEX IF NOT EXISTS note_messages_thread_idx ON note_messages(thread_id, created_at);
     CREATE INDEX IF NOT EXISTS note_threads_a_idx ON note_threads(a_id);
     CREATE INDEX IF NOT EXISTS note_threads_b_idx ON note_threads(b_id);
+    CREATE INDEX IF NOT EXISTS note_gate_reports_status_idx ON note_gate_reports(status, created_at DESC);
   `);
+  // Agent + founder review columns (safe to re-run).
+  await query(`
+    ALTER TABLE note_gate_reports ADD COLUMN IF NOT EXISTS agent_verdict TEXT;
+    ALTER TABLE note_gate_reports ADD COLUMN IF NOT EXISTS agent_reason TEXT NOT NULL DEFAULT '';
+    ALTER TABLE note_gate_reports ADD COLUMN IF NOT EXISTS agent_confidence REAL;
+    ALTER TABLE note_gate_reports ADD COLUMN IF NOT EXISTS agent_reviewed_at TIMESTAMPTZ;
+    ALTER TABLE note_gate_reports ADD COLUMN IF NOT EXISTS founder_decision TEXT;
+    ALTER TABLE note_gate_reports ADD COLUMN IF NOT EXISTS founder_note TEXT NOT NULL DEFAULT '';
+    ALTER TABLE note_gate_reports ADD COLUMN IF NOT EXISTS founder_decided_at TIMESTAMPTZ;
+  `).catch(() => {});
 }
 
 function pairKey(a, b) {
@@ -67,33 +91,55 @@ export function heuristicCheck(body) {
   return { ok: true, code: 'ok', reason: '' };
 }
 
-/** True when the note fits any selected Open to topic. */
+/** True when the note fits any selected Open to topic (generous keyword match). */
 export function allowedByOpenTo(body, openTo) {
   const text = String(body || '').trim().toLowerCase();
   const allow = String(openTo || '').toLowerCase();
   if (!text || !allow) return false;
-  const asksIntro = /\bintro/.test(text);
-  // Legacy intros + professional opportunities
+  const has = (...needles) => needles.some((n) => allow.includes(n));
+
+  // Opportunities (+ legacy Intros)
   if (
-    (asksIntro || /\b(opportunit|role|hiring|open role)\b/.test(text)) &&
-    (allow.includes('opportunit') || allow.includes('intro'))
+    has('opportunit', 'intro') &&
+    /\b(opportunit|role|hiring|open role|recruit|job|position|opening|looking for|might be a fit|a fit|intro)\b/.test(
+      text
+    )
   ) {
     return true;
   }
+  // Work
   if (
-    /\b(work|project|collab|meeting)\b/.test(text) &&
-    allow.includes('work')
+    has('work') &&
+    /\b(work|project|collab|meeting|work-related|deadline|ship|client|build)\b/.test(text)
   ) {
     return true;
   }
-  if (/\b(event|coming up|invite)\b/.test(text) && allow.includes('event')) return true;
+  // Events
   if (
-    /\b(advice|mentor|mentorship|guidance)\b/.test(text) &&
-    allow.includes('advice')
+    has('event') &&
+    /\b(event|coming up|invite|dinner|meetup|conference|hang|gather|rsvp)\b/.test(text)
   ) {
     return true;
   }
-  if (!asksIntro && allow.includes('catch') && /^(hey|hi|hello)\b/.test(text)) return true;
+  // Advice / mentorship
+  if (
+    has('advice', 'mentor') &&
+    /\b(advice|mentor|mentorship|guidance|quick question|could use|thoughts on|open to a quick)\b/.test(
+      text
+    )
+  ) {
+    return true;
+  }
+  // Catch-up — greeting or catch-up language (hyphenated catch-up counts)
+  if (
+    has('catch') &&
+    (/^(hey|hi|hello|howdy)\b/.test(text) ||
+      /\b(catch(?:ing)?[\s-]*up|how are you|been a while|long time|checking in|just catching|reconnect|touch base|been meaning to)\b/.test(
+        text
+      ))
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -152,6 +198,9 @@ async function areCircle(a, b) {
   return rows.length > 0;
 }
 
+/** Notes unlock only after both sides have an open channel — not mid-approval. */
+const NOTE_INTRO_STATUSES = ['channel_open', 'accepted'];
+
 async function findIntroBetween(a, b, introId) {
   if (introId) {
     const { rows } = await query(`SELECT * FROM intro_requests WHERE id = $1 LIMIT 1`, [introId]);
@@ -159,16 +208,16 @@ async function findIntroBetween(a, b, introId) {
     if (!intro) return null;
     const parties = [intro.from_id, intro.to_id].filter(Boolean);
     if (!parties.includes(a) || !parties.includes(b)) return null;
-    if (!['awaiting_target', 'channel_open', 'accepted'].includes(intro.status)) return null;
+    if (!NOTE_INTRO_STATUSES.includes(intro.status)) return null;
     return intro;
   }
   const { rows } = await query(
     `SELECT * FROM intro_requests
-     WHERE status IN ('awaiting_target','channel_open','accepted')
+     WHERE status = ANY($3::text[])
        AND ((from_id = $1 AND to_id = $2) OR (from_id = $2 AND to_id = $1))
      ORDER BY created_at DESC
      LIMIT 1`,
-    [a, b]
+    [a, b, NOTE_INTRO_STATUSES]
   );
   return rows[0] || null;
 }
@@ -180,7 +229,7 @@ export async function assertCanNote(userId, peerId, introId) {
   const circle = (await areCircle(userId, peerId)) && (await areCircle(peerId, userId));
   const intro = await findIntroBetween(userId, peerId, introId);
   if (!circle && !intro) {
-    return { ok: false, error: 'Write after you’re in Circle, or after an intro is approved.' };
+    return { ok: false, error: 'Write after you’re in Circle, or after an intro opens a channel.' };
   }
   return { ok: true, intro, circle };
 }
@@ -217,11 +266,30 @@ function reciprocated(messages, a, b) {
 
 async function maybeExpire(thread) {
   if (thread.status !== 'open') return thread;
-  if (new Date(thread.expires_at).getTime() > Date.now()) return thread;
+  const exp = new Date(thread.expires_at).getTime();
+  const lastActive = new Date(thread.updated_at || thread.created_at).getTime();
+  const idleMs = NOTE_TTL_DAYS * 24 * 60 * 60 * 1000;
+  const inactive = Date.now() - lastActive >= idleMs;
+  if (exp > Date.now() && !inactive) return thread;
   await query(`UPDATE note_threads SET status = 'expired', updated_at = NOW() WHERE id = $1`, [
     thread.id,
   ]);
   return { ...thread, status: 'expired' };
+}
+
+/** Bulk-close open chats idle for NOTE_TTL_DAYS (safe to call often). */
+export async function expireInactiveThreads() {
+  const { rowCount } = await query(
+    `UPDATE note_threads
+     SET status = 'expired', updated_at = NOW()
+     WHERE status = 'open'
+       AND (
+         expires_at <= NOW()
+         OR updated_at <= NOW() - ($1 || ' days')::interval
+       )`,
+    [String(NOTE_TTL_DAYS)]
+  );
+  return rowCount || 0;
 }
 
 async function peerRow(peerId) {
@@ -290,6 +358,7 @@ async function hydrateThread(thread, userId) {
 }
 
 export async function listThreads(userId) {
+  await expireInactiveThreads().catch(() => 0);
   const { rows } = await query(
     `SELECT * FROM note_threads
      WHERE a_id = $1 OR b_id = $1
@@ -361,6 +430,11 @@ export async function sendMessage(userId, threadId, body) {
     return { ok: false, error: 'This conversation has ended.' };
   }
   const peerId = thread.a_id === userId ? thread.b_id : thread.a_id;
+  // Re-check relationship on every send (don’t rely on an old open thread alone).
+  const rel = await assertCanNote(userId, peerId, thread.intro_id || undefined);
+  if (!rel.ok) {
+    return { ok: false, code: 'no_access', error: rel.error };
+  }
   const messages = await loadMessages(thread.id);
   const { lastFrom, count } = streakFrom(messages);
   if (lastFrom === userId && count >= NOTE_STREAK) {
@@ -391,6 +465,7 @@ export async function sendMessage(userId, threadId, body) {
   const openTo =
     String(prefs.open_to || '').trim() ||
     'Catch-up, Opportunities, Work';
+  const topicOk = allowedByOpenTo(body, openTo);
   const recent = messages.slice(-4).map((m) => ({
     from: m.from_id === userId ? 'you' : peer.firstName,
     body: m.body,
@@ -401,11 +476,23 @@ export async function sendMessage(userId, threadId, body) {
     recent,
     peerName: peer.firstName,
   }).catch(() => null);
-  if (ai && !ai.ok && !allowedByOpenTo(body, openTo)) {
+  // Gate: AI reject stands unless keywords clearly match Open to.
+  // No AI: still enforce Open to so topics aren’t a free pass.
+  // Ongoing chats (both sides have written) get a softer pass — hard heuristics already ran.
+  const continued = reciprocated(messages, thread.a_id, thread.b_id);
+  if (ai) {
+    if (!ai.ok && !topicOk) {
+      return {
+        ok: false,
+        code: ai.code || 'off_topic',
+        error: `${ai.reason || 'That doesn’t fit this conversation.'} They’re open to ${openTo}. Not sent.`,
+      };
+    }
+  } else if (!topicOk && !continued) {
     return {
       ok: false,
-      code: ai.code || 'off_topic',
-      error: `${ai.reason || 'That doesn’t fit this conversation.'} They’re open to ${openTo}. Not sent.`,
+      code: 'off_topic',
+      error: `Stay on what they’re open to: ${openTo}. Not sent.`,
     };
   }
   const mid = newId('nmsg');
@@ -438,6 +525,210 @@ export async function sendMessage(userId, threadId, body) {
   ).catch(() => {});
   const fresh = await getThread(userId, thread.id);
   return { ok: true, thread: fresh };
+}
+
+/** User flags a bounced note as a false positive — stored for review. */
+export async function reportGateMistake(userId, threadId, { body, code, reason } = {}) {
+  const text = String(body || '').trim().slice(0, NOTE_MAX);
+  if (!text) return { ok: false, error: 'Nothing to report.' };
+  const { rows } = await query(`SELECT * FROM note_threads WHERE id = $1`, [threadId]);
+  const raw = rows[0];
+  if (!raw || (raw.a_id !== userId && raw.b_id !== userId)) {
+    return { ok: false, error: 'Not found' };
+  }
+  const peerId = raw.a_id === userId ? raw.b_id : raw.a_id;
+  const openTo = await openToFor(peerId);
+  const id = newId('ngate');
+  await query(
+    `INSERT INTO note_gate_reports
+       (id, thread_id, user_id, peer_id, body, code, reason, open_to, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'open')`,
+    [
+      id,
+      threadId,
+      userId,
+      peerId,
+      text,
+      String(code || '').slice(0, 40),
+      String(reason || '').slice(0, 240),
+      openTo.slice(0, 200),
+    ]
+  );
+  // Kick agent review in the background — founder still has final word.
+  void agentReviewGateReport(id).catch((err) => console.warn('gate agent review', err));
+  return { ok: true, id };
+}
+
+/**
+ * Agent re-reads a bounced note and recommends allow / block / unsure.
+ * Does not send the note — founder decides.
+ */
+export async function agentReviewGateReport(reportId) {
+  const { rows } = await query(`SELECT * FROM note_gate_reports WHERE id = $1`, [reportId]);
+  const report = rows[0];
+  if (!report) return { ok: false, error: 'Not found' };
+
+  const topicOk = allowedByOpenTo(report.body, report.open_to);
+  const heur = heuristicCheck(report.body);
+  let verdict = 'unsure';
+  let reason = '';
+  let confidence = 0.4;
+
+  const apiKey = process.env.OPENAI_API_KEY?.trim();
+  if (apiKey) {
+    const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
+    const system = `You review Circle Notes that were blocked, then flagged by the sender as a mistake.
+Circle Notes are short, on-topic, reciprocal. Open to topics may include Catch up, Professional opportunities, Work-related discussions, Event invitations, Advice and mentorship.
+Recommend "allow" only if the draft clearly fits at least one selected Open to topic and is not a pitch, recruit spam, fundraising, dating, or asking for email/phone/links.
+Recommend "block" if it clearly violates those rules.
+Recommend "unsure" when judgment is close.
+Return ONLY JSON: {"verdict":"allow"|"block"|"unsure","reason":"max 140 chars","confidence":0-1}`;
+    const user = `Open to: ${report.open_to || '(none)'}
+Block code: ${report.code || '—'}
+Block reason shown to user: ${report.reason || '—'}
+Keyword topic match: ${topicOk ? 'yes' : 'no'}
+Hard heuristic: ${heur.ok ? 'pass' : heur.code}
+Draft:
+${report.body}`;
+    try {
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({
+          model,
+          temperature: 0,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: user },
+          ],
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const parsed = JSON.parse(data?.choices?.[0]?.message?.content || '{}');
+        const v = String(parsed.verdict || '').toLowerCase();
+        if (v === 'allow' || v === 'block' || v === 'unsure') verdict = v;
+        reason = String(parsed.reason || '').slice(0, 160);
+        const c = Number(parsed.confidence);
+        if (Number.isFinite(c)) confidence = Math.min(1, Math.max(0, c));
+      }
+    } catch {
+      /* fall through to heuristic opinion */
+    }
+  }
+
+  if (!reason) {
+    if (!heur.ok) {
+      verdict = 'block';
+      reason = `Hard rule: ${heur.reason || heur.code}`;
+      confidence = 0.9;
+    } else if (topicOk) {
+      verdict = 'allow';
+      reason = 'Fits a selected Open to topic by keyword; likely a false block.';
+      confidence = 0.65;
+    } else {
+      verdict = 'unsure';
+      reason = 'No clear topic match — needs a human read.';
+      confidence = 0.45;
+    }
+  }
+
+  await query(
+    `UPDATE note_gate_reports
+     SET agent_verdict = $2,
+         agent_reason = $3,
+         agent_confidence = $4,
+         agent_reviewed_at = NOW()
+     WHERE id = $1`,
+    [reportId, verdict, reason, confidence]
+  );
+  return { ok: true, verdict, reason, confidence };
+}
+
+function serializeGateReport(r) {
+  return {
+    id: r.id,
+    threadId: r.thread_id || undefined,
+    userId: r.user_id,
+    peerId: r.peer_id || undefined,
+    reporterName: r.reporter_name || 'Member',
+    peerName: r.peer_name || 'Peer',
+    body: r.body,
+    code: r.code || '',
+    reason: r.reason || '',
+    openTo: r.open_to || '',
+    status: r.status,
+    createdAt: new Date(r.created_at).getTime(),
+    agentVerdict: r.agent_verdict || null,
+    agentReason: r.agent_reason || '',
+    agentConfidence:
+      r.agent_confidence == null ? null : Number(r.agent_confidence),
+    agentReviewedAt: r.agent_reviewed_at
+      ? new Date(r.agent_reviewed_at).getTime()
+      : null,
+    founderDecision: r.founder_decision || null,
+    founderNote: r.founder_note || '',
+    founderDecidedAt: r.founder_decided_at
+      ? new Date(r.founder_decided_at).getTime()
+      : null,
+  };
+}
+
+/** Founder queue of mistake reports. */
+export async function listGateReports({ status } = {}) {
+  const filter =
+    status === 'open'
+      ? `WHERE r.status = 'open'`
+      : status === 'decided'
+        ? `WHERE r.founder_decision IS NOT NULL`
+        : '';
+  const { rows } = await query(
+    `SELECT r.*,
+            COALESCE(u.name, 'Member') AS reporter_name,
+            COALESCE(p.name, 'Peer') AS peer_name
+     FROM note_gate_reports r
+     LEFT JOIN users u ON u.id = r.user_id
+     LEFT JOIN users p ON p.id = r.peer_id
+     ${filter}
+     ORDER BY r.created_at DESC
+     LIMIT 80`
+  );
+  return rows.map(serializeGateReport);
+}
+
+/** Founder final word — does not auto-send; trains the review loop. */
+export async function decideGateReport(reportId, { decision, note } = {}) {
+  const d = String(decision || '').toLowerCase();
+  if (d !== 'allow' && d !== 'keep_block') {
+    return { ok: false, error: 'Decision must be allow or keep_block.' };
+  }
+  const { rows } = await query(`SELECT * FROM note_gate_reports WHERE id = $1`, [reportId]);
+  if (!rows[0]) return { ok: false, error: 'Not found' };
+  await query(
+    `UPDATE note_gate_reports
+     SET founder_decision = $2,
+         founder_note = $3,
+         founder_decided_at = NOW(),
+         status = $4
+     WHERE id = $1`,
+    [reportId, d, String(note || '').slice(0, 240), d === 'allow' ? 'allowed' : 'kept_block']
+  );
+  const { rows: fresh } = await query(
+    `SELECT r.*,
+            COALESCE(u.name, 'Member') AS reporter_name,
+            COALESCE(p.name, 'Peer') AS peer_name
+     FROM note_gate_reports r
+     LEFT JOIN users u ON u.id = r.user_id
+     LEFT JOIN users p ON p.id = r.peer_id
+     WHERE r.id = $1`,
+    [reportId]
+  );
+  return { ok: true, report: serializeGateReport(fresh[0]) };
 }
 
 /** Either side can close — stops new messages until someone opens again. */

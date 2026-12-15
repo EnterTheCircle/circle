@@ -1,0 +1,1030 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex,nofollow" />
+  <title>Circle · Ops</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #11100e;
+      --bg-2: #171512;
+      --panel: #1c1916;
+      --line: rgba(232, 224, 210, 0.1);
+      --line-2: rgba(214, 180, 119, 0.28);
+      --ink: #efe8dc;
+      --ink-2: #b7aea0;
+      --ink-3: #7a7368;
+      --gold: #c9a86a;
+      --gold-2: #a8864a;
+      --teal: #6a9eab;
+      --visit: #8a847a;
+      --ok: #5f9e7e;
+      --bad: #b5746e;
+      --warn: #b8965c;
+      --serif: "Source Serif 4", Georgia, serif;
+      --sans: "IBM Plex Sans", "Helvetica Neue", sans-serif;
+      --mono: "IBM Plex Mono", ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      font-family: var(--sans);
+      color: var(--ink);
+      background:
+        linear-gradient(180deg, rgba(201,168,106,0.03), transparent 220px),
+        repeating-linear-gradient(
+          0deg,
+          transparent,
+          transparent 23px,
+          rgba(255,255,255,0.015) 23px,
+          rgba(255,255,255,0.015) 24px
+        ),
+        var(--bg);
+    }
+    .shell {
+      display: grid;
+      grid-template-columns: 220px 1fr;
+      min-height: 100vh;
+    }
+    @media (max-width: 860px) {
+      .shell { grid-template-columns: 1fr; }
+      .rail { border-right: 0; border-bottom: 1px solid var(--line); }
+    }
+    .rail {
+      background: var(--bg-2);
+      border-right: 1px solid var(--line);
+      padding: 28px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .brand-mark {
+      width: 18px;
+      height: 18px;
+      border: 1.5px solid var(--gold);
+      border-radius: 50%;
+      position: relative;
+    }
+    .brand-mark::after {
+      content: "";
+      position: absolute;
+      inset: 4px;
+      border: 1px solid rgba(201,168,106,0.45);
+      border-radius: 50%;
+    }
+    .brand h1 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    .brand span {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-3);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .rail-meta {
+      font-size: 12px;
+      color: var(--ink-3);
+      line-height: 1.5;
+    }
+    .rail-meta strong { color: var(--ink-2); font-weight: 500; }
+    .nav { display: grid; gap: 4px; }
+    .nav button {
+      text-align: left;
+      background: transparent;
+      border: 0;
+      color: var(--ink-2);
+      padding: 10px 12px;
+      font: 500 13px/1.2 var(--sans);
+      cursor: pointer;
+      border-left: 2px solid transparent;
+    }
+    .nav button:hover { color: var(--ink); background: rgba(255,255,255,0.02); }
+    .nav button.on {
+      color: var(--ink);
+      border-left-color: var(--gold);
+      background: rgba(201,168,106,0.06);
+    }
+    .nav button small {
+      display: block;
+      margin-top: 3px;
+      color: var(--ink-3);
+      font-weight: 400;
+      font-size: 11px;
+    }
+    .rail-foot { margin-top: auto; display: grid; gap: 8px; }
+    .main { padding: 28px 32px 64px; max-width: 1120px; }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      margin-bottom: 28px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--line);
+    }
+    .topbar h2 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+    }
+    .topbar p {
+      margin: 6px 0 0;
+      color: var(--ink-3);
+      font-size: 13px;
+    }
+    .top-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    button, .btn {
+      appearance: none;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      color: var(--ink);
+      border-radius: 4px;
+      padding: 8px 12px;
+      font: 500 12px/1 var(--sans);
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--gold);
+      border-color: var(--gold);
+      color: #1a1510;
+    }
+    button.danger {
+      border-color: rgba(181,116,110,0.45);
+      color: var(--bad);
+      background: rgba(181,116,110,0.08);
+    }
+    button.ghost { color: var(--ink-2); background: transparent; }
+    button:disabled { opacity: 0.4; cursor: default; }
+    .warn {
+      margin-bottom: 18px;
+      padding: 10px 12px;
+      border: 1px solid rgba(184,150,92,0.35);
+      background: rgba(184,150,92,0.08);
+      color: var(--warn);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 1px;
+      background: var(--line);
+      border: 1px solid var(--line);
+      margin-bottom: 24px;
+    }
+    @media (max-width: 900px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+    .kpi {
+      background: var(--panel);
+      padding: 16px 16px 14px;
+      min-height: 96px;
+      display: grid;
+      align-content: space-between;
+    }
+    .kpi .l {
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+    }
+    .kpi .v {
+      font-family: var(--serif);
+      font-size: 34px;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      line-height: 1;
+      margin-top: 10px;
+    }
+    .kpi .d {
+      margin-top: 8px;
+      font-size: 11px;
+      color: var(--ink-3);
+    }
+    .kpi .d.up { color: var(--ok); }
+    .kpi .spark { width: 100%; height: 28px; margin-top: 8px; }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      margin-bottom: 18px;
+    }
+    .panel-h {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--line);
+    }
+    .panel-h h3 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .panel-h span {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--ink-3);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .panel-b { padding: 16px; }
+    .split {
+      display: grid;
+      grid-template-columns: 1.6fr 1fr;
+      gap: 18px;
+    }
+    @media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+    canvas.chart { width: 100%; height: 220px; display: block; }
+    canvas.chart-sm { width: 100%; height: 160px; display: block; }
+    .legend {
+      display: flex;
+      gap: 16px;
+      margin-top: 12px;
+      font-size: 11px;
+      color: var(--ink-3);
+    }
+    .legend i {
+      display: inline-block;
+      width: 10px;
+      height: 2px;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+    .table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .table th {
+      text-align: left;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+      font-weight: 500;
+      padding: 0 0 10px;
+      border-bottom: 1px solid var(--line);
+    }
+    .table td {
+      padding: 11px 0;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+    }
+    .table tr:last-child td { border-bottom: 0; }
+    .mono { font-family: var(--mono); font-size: 12px; color: var(--ink-2); }
+    .path-bar {
+      height: 6px;
+      background: rgba(255,255,255,0.06);
+      margin-top: 6px;
+      position: relative;
+    }
+    .path-bar > span {
+      display: block;
+      height: 100%;
+      background: var(--gold);
+    }
+    .filters { display: flex; gap: 0; border: 1px solid var(--line); width: fit-content; margin-bottom: 14px; }
+    .filters button {
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      border-right: 1px solid var(--line);
+      color: var(--ink-3);
+      padding: 8px 12px;
+    }
+    .filters button:last-child { border-right: 0; }
+    .filters button.on { color: var(--ink); background: rgba(201,168,106,0.08); }
+    .report {
+      border: 1px solid var(--line);
+      background: var(--bg-2);
+      padding: 16px;
+      margin-bottom: 12px;
+      display: grid;
+      gap: 12px;
+    }
+    .report-top {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: baseline;
+    }
+    .report-top strong { font-weight: 600; font-size: 14px; }
+    .draft {
+      font-family: var(--serif);
+      font-size: 16px;
+      line-height: 1.45;
+      color: var(--ink);
+      border-left: 2px solid var(--line-2);
+      padding-left: 12px;
+    }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 700px) { .grid2 { grid-template-columns: 1fr; } }
+    .field .l {
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+      margin-bottom: 4px;
+    }
+    .field .v { font-size: 13px; color: var(--ink-2); line-height: 1.45; }
+    .agent {
+      background: rgba(0,0,0,0.2);
+      border: 1px solid var(--line);
+      padding: 12px;
+    }
+    .agent-top {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 6px;
+    }
+    .tag {
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 3px 7px;
+      border: 1px solid var(--line);
+    }
+    .tag.allow { color: var(--ok); border-color: rgba(95,158,126,0.4); }
+    .tag.block { color: var(--bad); border-color: rgba(181,116,110,0.4); }
+    .tag.unsure { color: var(--warn); border-color: rgba(184,150,92,0.4); }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    input {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      color: var(--ink);
+      padding: 10px 12px;
+      font: 400 13px/1.3 var(--sans);
+      outline: none;
+    }
+    input:focus { border-color: var(--line-2); }
+    .login-wrap {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+    .login {
+      width: min(400px, 100%);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 28px;
+      display: grid;
+      gap: 12px;
+    }
+    .login h1 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 26px;
+      font-weight: 600;
+    }
+    .login .sub { margin: 0; color: var(--ink-3); font-size: 13px; line-height: 1.45; }
+    .err { color: var(--bad); font-size: 12px; }
+    .empty { color: var(--ink-3); font-size: 13px; line-height: 1.5; padding: 8px 0; }
+    .hidden { display: none !important; }
+    .loading {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-3);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 16px;
+    }
+  </style>
+</head>
+<body>
+  <div id="loginView" class="login-wrap hidden">
+    <div class="login">
+      <div class="brand">
+        <div class="brand-mark"></div>
+        <h1>Circle</h1>
+        <span>Ops</span>
+      </div>
+      <p class="sub">Local founder console · 127.0.0.1 only</p>
+      <div id="passField" class="hidden">
+        <div class="field"><div class="l">Local passcode</div></div>
+        <input id="localPass" type="password" autocomplete="off" />
+      </div>
+      <div class="field"><div class="l">Username or phone</div></div>
+      <input id="username" autocomplete="username" placeholder="9297861716" />
+      <div class="field"><div class="l">Password</div></div>
+      <input id="password" type="password" autocomplete="current-password" />
+      <div class="field"><div class="l">Or session token</div></div>
+      <input id="token" type="password" autocomplete="off" />
+      <div id="loginErr" class="err hidden"></div>
+      <button class="primary" id="loginBtn" type="button">Sign in</button>
+      <button class="ghost hidden" id="envTokenBtn" type="button">Use OPS_FOUNDER_TOKEN</button>
+    </div>
+  </div>
+
+  <div id="appView" class="shell hidden">
+    <aside class="rail">
+      <div>
+        <div class="brand">
+          <div class="brand-mark"></div>
+          <h1>Circle</h1>
+          <span>Ops</span>
+        </div>
+        <p class="rail-meta" style="margin-top:14px">
+          Signed in as <strong id="whoName">Founder</strong><br />
+          Host-bound · not in the product
+        </p>
+      </div>
+      <nav class="nav">
+        <button class="on" data-tab="overview" type="button">
+          Growth
+          <small>Traffic & acquisition</small>
+        </button>
+        <button data-tab="product" type="button">
+          Product
+          <small>Network & notes</small>
+        </button>
+        <button data-tab="reports" type="button" id="reportsNav">
+          Gate review
+          <small>Mistake reports</small>
+        </button>
+      </nav>
+      <div class="rail-foot">
+        <button class="ghost" id="refreshBtn" type="button">Refresh data</button>
+        <button class="ghost" id="logoutBtn" type="button">Sign out</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="topbar">
+        <div>
+          <h2 id="pageTitle">Growth</h2>
+          <p id="pageSub">Visits, signups, and connects across Circle.</p>
+        </div>
+        <div class="top-actions">
+          <span class="mono" id="apiHost"></span>
+        </div>
+      </div>
+      <div id="loading" class="loading hidden">Loading</div>
+      <div id="err" class="warn hidden"></div>
+      <div id="panel-overview"></div>
+      <div id="panel-product" class="hidden"></div>
+      <div id="panel-reports" class="hidden"></div>
+    </main>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let tab = 'overview';
+    let stats = null;
+    let reports = [];
+    let reportFilter = 'open';
+    let notes = {};
+    const titles = {
+      overview: ['Growth', 'Visits, signups, and connects across Circle.'],
+      product: ['Product', 'Circle density, intros, and Notes health.'],
+      reports: ['Gate review', 'Bounced notes flagged as mistakes — agent recommends, you decide.'],
+    };
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, {
+        ...opts,
+        headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+        credentials: 'same-origin',
+      });
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok && data.ok !== false, status: res.status, ...data };
+    }
+
+    function show(el, on) { el.classList.toggle('hidden', !on); }
+    function fmtWhen(v) {
+      try {
+        return new Date(v).toLocaleString(undefined, {
+          month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+        });
+      } catch { return String(v); }
+    }
+    function escapeHtml(s) {
+      return String(s || '').replace(/[&<>"']/g, (c) => (
+        { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+      ));
+    }
+    function escapeAttr(s) { return escapeHtml(s).replace(/\n/g, ' '); }
+    function num(n) { return Number(n || 0).toLocaleString(); }
+
+    function setTab(next) {
+      tab = next;
+      document.querySelectorAll('.nav button').forEach((b) => {
+        b.classList.toggle('on', b.dataset.tab === tab);
+      });
+      $('pageTitle').textContent = titles[tab][0];
+      $('pageSub').textContent = titles[tab][1];
+      show($('panel-overview'), tab === 'overview');
+      show($('panel-product'), tab === 'product');
+      show($('panel-reports'), tab === 'reports');
+      if (tab === 'overview') paintOverviewCharts();
+      if (tab === 'product') paintProductCharts();
+    }
+
+    function sparkline(canvas, values, color) {
+      if (!canvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      const w = canvas.clientWidth || 120;
+      const h = canvas.clientHeight || 28;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+      const vals = values.length ? values : [0];
+      const max = Math.max(...vals, 1);
+      const min = Math.min(...vals, 0);
+      const span = Math.max(max - min, 1);
+      ctx.beginPath();
+      vals.forEach((v, i) => {
+        const x = vals.length === 1 ? w / 2 : (i / (vals.length - 1)) * (w - 2) + 1;
+        const y = h - 2 - ((v - min) / span) * (h - 4);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    function lineChart(canvas, series) {
+      if (!canvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      const w = canvas.clientWidth || 640;
+      const h = canvas.clientHeight || 220;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      const pad = { t: 12, r: 12, b: 28, l: 36 };
+      const days = series.days || [];
+      const keys = [
+        { k: 'visits', c: '#8a847a' },
+        { k: 'signups', c: '#c9a86a' },
+        { k: 'connects', c: '#6a9eab' },
+      ];
+      const all = days.flatMap((d) => keys.map((x) => d[x.k] || 0));
+      const max = Math.max(...all, 1);
+      const innerW = w - pad.l - pad.r;
+      const innerH = h - pad.t - pad.b;
+
+      ctx.strokeStyle = 'rgba(232,224,210,0.08)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const y = pad.t + (innerH * i) / 4;
+        ctx.beginPath();
+        ctx.moveTo(pad.l, y);
+        ctx.lineTo(w - pad.r, y);
+        ctx.stroke();
+        ctx.fillStyle = '#7a7368';
+        ctx.font = '10px "IBM Plex Mono"';
+        ctx.textAlign = 'right';
+        ctx.fillText(String(Math.round(max * (1 - i / 4))), pad.l - 6, y + 3);
+      }
+
+      keys.forEach(({ k, c }) => {
+        ctx.beginPath();
+        days.forEach((d, i) => {
+          const x = days.length === 1
+            ? pad.l + innerW / 2
+            : pad.l + (i / (days.length - 1)) * innerW;
+          const y = pad.t + innerH - ((d[k] || 0) / max) * innerH;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = c;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        // soft fill under first series only looks muddy; skip fills for clarity
+      });
+
+      ctx.fillStyle = '#7a7368';
+      ctx.font = '10px "IBM Plex Mono"';
+      ctx.textAlign = 'center';
+      const step = Math.max(1, Math.ceil(days.length / 7));
+      days.forEach((d, i) => {
+        if (i % step !== 0 && i !== days.length - 1) return;
+        const x = days.length === 1
+          ? pad.l + innerW / 2
+          : pad.l + (i / (days.length - 1)) * innerW;
+        ctx.fillText(String(d.day || '').slice(5), x, h - 8);
+      });
+    }
+
+    function donut(canvas, parts) {
+      if (!canvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      const w = canvas.clientWidth || 220;
+      const h = canvas.clientHeight || 160;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+      const total = parts.reduce((s, p) => s + p.value, 0) || 1;
+      const cx = w / 2;
+      const cy = h / 2;
+      const r = Math.min(w, h) * 0.36;
+      let a = -Math.PI / 2;
+      parts.forEach((p) => {
+        const slice = (p.value / total) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, r, a, a + slice);
+        ctx.closePath();
+        ctx.fillStyle = p.color;
+        ctx.fill();
+        a += slice;
+      });
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.58, 0, Math.PI * 2);
+      ctx.fillStyle = '#1c1916';
+      ctx.fill();
+      ctx.fillStyle = '#efe8dc';
+      ctx.font = '600 20px "Source Serif 4"';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(total), cx, cy - 4);
+      ctx.fillStyle = '#7a7368';
+      ctx.font = '10px "IBM Plex Mono"';
+      ctx.fillText('REPORTS', cx, cy + 14);
+    }
+
+    function paintOverviewCharts() {
+      if (!stats) return;
+      const days = stats.last14Days || [];
+      lineChart($('growthChart'), { days });
+      const visits = days.map((d) => d.visits || 0);
+      const signups = days.map((d) => d.signups || 0);
+      const connects = days.map((d) => d.connects || 0);
+      sparkline($('sparkVisits'), visits, '#8a847a');
+      sparkline($('sparkSignups'), signups, '#c9a86a');
+      sparkline($('sparkConnects'), connects, '#6a9eab');
+      sparkline($('sparkAsks'), days.map(() => stats.totals?.connectAsks || 0), '#c9a86a');
+    }
+
+    function paintProductCharts() {
+      if (!stats?.product) return;
+      const p = stats.product;
+      donut($('gateDonut'), [
+        { value: p.gateReportsOpen || 0, color: '#c9a86a' },
+        { value: p.gateFounderAllow || 0, color: '#5f9e7e' },
+        { value: p.gateFounderKeep || 0, color: '#b5746e' },
+      ]);
+    }
+
+    function renderOverview() {
+      if (!stats) return;
+      const days = stats.last14Days || [];
+      const last = days[days.length - 1] || {};
+      const prev = days[days.length - 2] || {};
+      const delta = (a, b) => {
+        const d = (a || 0) - (b || 0);
+        if (!d) return '<span class="d">flat vs prior day</span>';
+        return `<span class="d ${d > 0 ? 'up' : ''}">${d > 0 ? '+' : ''}${d} vs prior day</span>`;
+      };
+      const paths = (stats.topPaths || []).slice(0, 6);
+      const maxPath = Math.max(1, ...paths.map((p) => p.n || 0));
+
+      $('panel-overview').innerHTML = `
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="l">Visits today</div>
+            <div class="v">${num(stats.today.visits)}</div>
+            ${delta(stats.today.visits, prev.visits)}
+            <canvas class="spark" id="sparkVisits"></canvas>
+          </div>
+          <div class="kpi">
+            <div class="l">Signups today</div>
+            <div class="v">${num(stats.today.signups)}</div>
+            ${delta(stats.today.signups, prev.signups)}
+            <canvas class="spark" id="sparkSignups"></canvas>
+          </div>
+          <div class="kpi">
+            <div class="l">Connects today</div>
+            <div class="v">${num(stats.today.connects)}</div>
+            ${delta(stats.today.connects, prev.connects)}
+            <canvas class="spark" id="sparkConnects"></canvas>
+          </div>
+          <div class="kpi">
+            <div class="l">Connect asks · all time</div>
+            <div class="v">${num(stats.totals.connectAsks)}</div>
+            <span class="d">${num(stats.totals.connects)} confirmed</span>
+            <canvas class="spark" id="sparkAsks"></canvas>
+          </div>
+        </div>
+
+        <div class="split">
+          <div class="panel">
+            <div class="panel-h">
+              <h3>Fourteen-day trend</h3>
+              <span>${days.length || 0} days</span>
+            </div>
+            <div class="panel-b">
+              <canvas class="chart" id="growthChart"></canvas>
+              <div class="legend">
+                <span><i style="background:#8a847a"></i>Visits</span>
+                <span><i style="background:#c9a86a"></i>Signups</span>
+                <span><i style="background:#6a9eab"></i>Connects</span>
+              </div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-h">
+              <h3>Top paths</h3>
+              <span>all time</span>
+            </div>
+            <div class="panel-b">
+              ${paths.length ? `
+                <table class="table">
+                  <thead><tr><th>Path</th><th style="text-align:right">Hits</th></tr></thead>
+                  <tbody>
+                    ${paths.map((p) => `
+                      <tr>
+                        <td>
+                          <div class="mono">${escapeHtml(p.path || '/')}</div>
+                          <div class="path-bar"><span style="width:${Math.max(4, (p.n / maxPath) * 100)}%"></span></div>
+                        </td>
+                        <td style="text-align:right">${num(p.n)}</td>
+                      </tr>`).join('')}
+                  </tbody>
+                </table>` : '<div class="empty">No visits recorded yet.</div>'}
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-h">
+            <h3>Lifetime signups</h3>
+            <span>${num(stats.totals.signups)} total · ${num(stats.totals.uniqueVisitors)} uniques</span>
+          </div>
+          <div class="panel-b">
+            ${(stats.recentSignups || []).length ? `
+              <table class="table">
+                <thead><tr><th>Member</th><th>Location</th><th>When</th></tr></thead>
+                <tbody>
+                  ${stats.recentSignups.slice(0, 12).map((u) => `
+                    <tr>
+                      <td><strong>${escapeHtml(u.name)}</strong> <span class="mono">@${escapeHtml(u.username)}</span></td>
+                      <td class="mono">${escapeHtml(u.location || '—')}</td>
+                      <td class="mono">${fmtWhen(u.createdAt)}</td>
+                    </tr>`).join('')}
+                </tbody>
+              </table>` : '<div class="empty">No signups yet.</div>'}
+          </div>
+        </div>`;
+      requestAnimationFrame(paintOverviewCharts);
+    }
+
+    function renderProduct() {
+      const p = stats?.product || {};
+      $('panel-product').innerHTML = `
+        <div class="kpi-grid">
+          <div class="kpi"><div class="l">Members</div><div class="v">${num(p.members)}</div><div class="d">excluding internal accounts</div></div>
+          <div class="kpi"><div class="l">Circle edges</div><div class="v">${num(p.circleEdges)}</div><div class="d">direct connections</div></div>
+          <div class="kpi"><div class="l">Known links</div><div class="v">${num(p.knownLinks)}</div><div class="d">soft adds</div></div>
+          <div class="kpi"><div class="l">Open chats</div><div class="v">${num(p.noteThreadsOpen)}</div><div class="d">${num(p.noteMsgs7d)} msgs · 7d</div></div>
+        </div>
+        <div class="split">
+          <div class="panel">
+            <div class="panel-h"><h3>Intros</h3><span>pipeline</span></div>
+            <div class="panel-b">
+              <div class="kpi-grid" style="margin:0">
+                <div class="kpi"><div class="l">In flight</div><div class="v">${num(p.introsOpen)}</div></div>
+                <div class="kpi"><div class="l">Channels open</div><div class="v">${num(p.introsDone)}</div></div>
+                <div class="kpi"><div class="l">Notes · all</div><div class="v">${num(p.noteMsgsAll)}</div></div>
+                <div class="kpi"><div class="l">Gate reports</div><div class="v">${num(p.gateReportsAll)}</div></div>
+              </div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-h"><h3>Gate quality</h3><span>founder decisions</span></div>
+            <div class="panel-b">
+              <canvas class="chart-sm" id="gateDonut"></canvas>
+              <div class="legend">
+                <span><i style="background:#c9a86a"></i>Open ${num(p.gateReportsOpen)}</span>
+                <span><i style="background:#5f9e7e"></i>Allowed ${num(p.gateFounderAllow)}</span>
+                <span><i style="background:#b5746e"></i>Kept ${num(p.gateFounderKeep)}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="empty">Open reports are bounced notes members flagged as mistakes. Agent reviews each; your decision trains the gate.</p>`;
+      requestAnimationFrame(paintProductCharts);
+    }
+
+    function renderReports() {
+      const chips = [['open', 'Needs you'], ['decided', 'Decided'], ['all', 'All']]
+        .map(([id, label]) => `<button class="${reportFilter === id ? 'on' : ''}" data-filter="${id}" type="button">${label}</button>`)
+        .join('');
+      const cards = reports.length ? reports.map((r) => {
+        const tag = r.agentVerdict
+          ? `<span class="tag ${r.agentVerdict}">${r.agentVerdict}${r.agentConfidence != null ? ` · ${Math.round(r.agentConfidence * 100)}%` : ''}</span>`
+          : `<span class="tag">pending</span>`;
+        return `<article class="report">
+          <div class="report-top">
+            <strong>${escapeHtml(r.reporterName)} → ${escapeHtml(r.peerName)}</strong>
+            <span class="mono">${fmtWhen(r.createdAt)}</span>
+          </div>
+          <div class="draft">${escapeHtml(r.body)}</div>
+          <div class="grid2">
+            <div class="field">
+              <div class="l">Blocked</div>
+              <div class="v">${escapeHtml(r.code || 'off_topic')}${r.reason ? ' · ' + escapeHtml(r.reason) : ''}</div>
+            </div>
+            <div class="field">
+              <div class="l">Open to</div>
+              <div class="v">${escapeHtml(r.openTo || '—')}</div>
+            </div>
+          </div>
+          <div class="agent">
+            <div class="agent-top">
+              <div class="l" style="margin:0">Agent review</div>
+              ${tag}
+            </div>
+            <div class="v">${escapeHtml(r.agentReason || 'Not reviewed yet.')}</div>
+          </div>
+          ${r.founderDecision
+            ? `<div class="mono" style="color:var(--gold)">Your call: ${r.founderDecision === 'allow' ? 'should have passed' : 'keep blocked'}${r.founderNote ? ' — ' + escapeHtml(r.founderNote) : ''}</div>`
+            : `<input placeholder="Optional note for the review log" data-note="${r.id}" value="${escapeAttr(notes[r.id] || '')}" />
+               <div class="actions">
+                 <button class="ghost" data-act="review" data-id="${r.id}" type="button">${r.agentVerdict ? 'Re-run agent' : 'Run agent'}</button>
+                 <button class="danger" data-act="keep" data-id="${r.id}" type="button">Keep block</button>
+                 <button class="primary" data-act="allow" data-id="${r.id}" type="button">Should pass</button>
+               </div>`}
+        </article>`;
+      }).join('') : `<div class="empty">${reportFilter === 'open' ? 'No open mistake reports.' : 'Nothing in this filter.'}</div>`;
+
+      $('panel-reports').innerHTML = `<div class="filters">${chips}</div>${cards}`;
+      $('panel-reports').querySelectorAll('[data-filter]').forEach((b) => {
+        b.onclick = () => { reportFilter = b.dataset.filter; loadReports(); };
+      });
+      $('panel-reports').querySelectorAll('[data-note]').forEach((inp) => {
+        inp.oninput = () => { notes[inp.dataset.note] = inp.value; };
+      });
+      $('panel-reports').querySelectorAll('[data-act]').forEach((b) => {
+        b.onclick = () => onReportAction(b.dataset.act, b.dataset.id, b);
+      });
+    }
+
+    async function onReportAction(act, id, btn) {
+      btn.disabled = true;
+      try {
+        if (act === 'review') {
+          const res = await api(`/api/gate-reports/${encodeURIComponent(id)}/review`, { method: 'POST', body: '{}' });
+          if (!res.ok) return alert(res.error || 'Review failed');
+        } else {
+          const decision = act === 'allow' ? 'allow' : 'keep_block';
+          const res = await api(`/api/gate-reports/${encodeURIComponent(id)}/decide`, {
+            method: 'POST',
+            body: JSON.stringify({ decision, note: notes[id] || '' }),
+          });
+          if (!res.ok) return alert(res.error || 'Decision failed');
+        }
+        await Promise.all([loadStats(), loadReports()]);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function loadStats() {
+      const res = await api('/api/stats');
+      if (!res.ok) throw new Error(res.error || 'Stats failed');
+      stats = res;
+      renderOverview();
+      renderProduct();
+      const open = stats.product?.gateReportsOpen;
+      const nav = $('reportsNav');
+      if (nav) {
+        nav.innerHTML = `Gate review<small>${open ? open + ' waiting' : 'Mistake reports'}</small>`;
+      }
+      return res;
+    }
+
+    async function loadReports() {
+      const res = await api(`/api/gate-reports?status=${encodeURIComponent(reportFilter)}`);
+      if (!res.ok) throw new Error(res.error || 'Reports failed');
+      reports = res.reports || [];
+      renderReports();
+      return res;
+    }
+
+    async function loadAll() {
+      show($('loading'), true);
+      show($('err'), false);
+      try {
+        const [s, r] = await Promise.all([loadStats(), loadReports()]);
+        const warn = s.warning || r.warning;
+        if (warn) {
+          $('err').textContent = warn;
+          show($('err'), true);
+        }
+        setTab(tab);
+      } catch (e) {
+        $('err').textContent = e.message || 'Load failed';
+        show($('err'), true);
+      } finally {
+        show($('loading'), false);
+      }
+    }
+
+    async function afterLogin(user, meta) {
+      show($('loginView'), false);
+      show($('appView'), true);
+      $('whoName').textContent = user?.name || user?.username || 'Founder';
+      if (meta?.api) {
+        try { $('apiHost').textContent = new URL(meta.api).host; }
+        catch { $('apiHost').textContent = meta.api; }
+      }
+      await loadAll();
+    }
+
+    async function boot() {
+      try {
+        const meta = await api('/api/meta');
+        if (meta.passRequired) show($('passField'), true);
+        if (meta.tokenEnv) show($('envTokenBtn'), true);
+        if (meta.signedIn) {
+          const me = await api('/api/me');
+          await afterLogin(me.ok ? me.user : { name: 'Founder' }, meta);
+        } else {
+          show($('loginView'), true);
+          show($('appView'), false);
+        }
+      } catch {
+        show($('loginView'), true);
+        $('loginErr').textContent = 'Cannot reach local Ops. Run: npm run ops';
+        show($('loginErr'), true);
+      }
+    }
+
+    $('loginBtn').onclick = async () => {
+      show($('loginErr'), false);
+      const token = $('token').value.trim();
+      const payload = token
+        ? { token, localPass: $('localPass')?.value || '' }
+        : {
+            username: $('username').value.trim(),
+            password: $('password').value,
+            localPass: $('localPass')?.value || '',
+          };
+      const res = await api('/api/login', { method: 'POST', body: JSON.stringify(payload) });
+      if (!res.ok) {
+        $('loginErr').textContent = res.error || 'Sign in failed';
+        show($('loginErr'), true);
+        return;
+      }
+      const meta = await api('/api/meta');
+      await afterLogin(res.user, meta);
+    };
+
+    $('envTokenBtn').onclick = async () => {
+      show($('loginErr'), false);
+      const res = await api('/api/login', {
+        method: 'POST',
+        body: JSON.stringify({ useEnvToken: true, localPass: $('localPass')?.value || '' }),
+      });
+      if (!res.ok) {
+        $('loginErr').textContent = res.error || 'Token sign-in failed';
+        show($('loginErr'), true);
+        return;
+      }
+      const meta = await api('/api/meta');
+      await afterLogin(res.user, meta);
+    };
+
+    $('logoutBtn').onclick = async () => {
+      await api('/api/logout', { method: 'POST', body: '{}' });
+      location.reload();
+    };
+    $('refreshBtn').onclick = () => loadAll();
+    document.querySelectorAll('.nav button').forEach((b) => {
+      b.onclick = () => setTab(b.dataset.tab);
+    });
+    window.addEventListener('resize', () => {
+      if (tab === 'overview') paintOverviewCharts();
+      if (tab === 'product') paintProductCharts();
+    });
+
+    boot();
+  </script>
+</body>
+</html>

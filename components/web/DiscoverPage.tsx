@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -12,7 +11,9 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Glyph } from '@/components/Glyph';
+import { OrbitAvatar } from '@/components/OrbitAvatar';
 import { PrimaryButton } from '@/components/ui';
+import { IntroByPicker } from '@/components/IntroByPicker';
 import {
   Person,
   channelLabel,
@@ -21,19 +22,19 @@ import {
   getPerson,
   isConfidential,
   isGhostToSecond,
-  openPreferredChannel,
   personBridges,
 } from '@/constants/mockData';
 import { Colors, Radii } from '@/constants/theme';
-import { avatarSource } from '@/lib/avatars';
 import { rankDiscoverResults } from '@/lib/discoverRank';
+import { canMessagePerson, canRequestIntroTo } from '@/lib/introGate';
+import { orbitLayerTone } from '@/lib/orbitVisual';
 import { useApp } from '@/context/AppContext';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
 
 export default function DiscoverWeb() {
   const router = useRouter();
   const narrow = useIsNarrowWeb();
-  const { requestIntro, showToast, profile, networkFirst, networkSecond } = useApp();
+  const { requestIntro, showToast, profile, networkFirst, networkSecond, intros, notes } = useApp();
   const [query, setQuery] = useState('');
   const [submitted, setSubmitted] = useState('');
   const [selected, setSelected] = useState<Person | null>(null);
@@ -53,22 +54,28 @@ export default function DiscoverWeb() {
   }, [submitted, query, reach]);
 
   const askForIntro = (person: Person, bridge?: { id?: string; name?: string }) => {
+    if (person.layer === 'known') {
+      router.push({ pathname: '/connect', params: { personId: person.id, intent: 'circle' } });
+      return;
+    }
+    if (person.degree === 1) {
+      router.push({ pathname: '/(tabs)', params: { focus: person.id } });
+      return;
+    }
+    if (!canRequestIntroTo(person.id, notes, intros)) return;
     const from = profile.name.split(' ')[0] || 'You';
     const target = isGhostToSecond(person) ? 'someone' : person.name;
     requestIntro(person.id, `${from} would like an introduction to ${target}.`, bridge);
-    router.push('/introductions');
+    router.push('/(tabs)/introductions');
   };
 
-  const messageViaPreferred = async (person: Person) => {
-    const from = profile.name.split(' ')[0] || 'You';
-    const result = await openPreferredChannel(
-      person,
-      `Hi ${person.firstName}, it's ${from} from MyCircle.`,
-      { subject: `Hello from ${from}` }
-    );
-    if (result === 'opened') showToast(`Opening ${channelLabel(person.contactChannel || 'mycircle')}`);
-    else if (result === 'mycircle') showToast(`${person.firstName} prefers MyCircle notices`);
-    else showToast(`${channelLabel(person.contactChannel || 'mycircle')} not available`);
+  const canMessage = (person: Person) => canMessagePerson(person, intros);
+
+  const openNote = (person: Person) => {
+    router.push({
+      pathname: '/note/[id]',
+      params: { id: 'new', peerId: person.id },
+    });
   };
 
   const detail = selected && results.find((p) => p.id === selected.id) ? selected : results[0];
@@ -82,7 +89,7 @@ export default function DiscoverWeb() {
         <View style={{ flex: 1 }}>
           <Text style={[styles.title, narrow && styles.titleNarrow]}>Discover</Text>
           <Text style={styles.sub}>
-            {reach.length === 0 ? 'Connect people to search them here.' : 'Your circle'}
+            {reach.length === 0 ? 'Connect people to search here.' : `${reach.length} in reach`}
           </Text>
         </View>
       </View>
@@ -98,6 +105,8 @@ export default function DiscoverWeb() {
           placeholder="Search"
           placeholderTextColor={Colors.textMuted}
           style={styles.searchInput}
+          maxLength={40}
+          autoCorrect={false}
           onSubmitEditing={() => setSubmitted(query)}
         />
         {query ? (
@@ -130,13 +139,14 @@ export default function DiscoverWeb() {
                   active && styles.cardActive,
                 ]}
               >
-                {ghost || person.confidential ? (
-                  <View style={styles.ghostPhoto}>
-                    <Text style={styles.ghostMark}>?</Text>
-                  </View>
-                ) : (
-                  <Image source={avatarSource(person.photo)} style={styles.photo} />
-                )}
+                <View style={styles.avatarWrap}>
+                  <OrbitAvatar
+                    photo={person.photo}
+                    size={56}
+                    tone={orbitLayerTone(person)}
+                    hidden={ghost || !!person.confidential}
+                  />
+                </View>
                 <Text style={[styles.name, (ghost || person.confidential) && styles.nameGhost]} numberOfLines={2}>
                   {ghost ? 'Confidential' : person.confidential ? person.profession : person.name}
                 </Text>
@@ -144,7 +154,11 @@ export default function DiscoverWeb() {
                   {ghost ? `Via ${person.via || 'mutual'}` : person.confidential ? 'Confidential' : profession}
                 </Text>
                 <Text style={styles.path}>
-                  {person.degree === 1 ? 'Direct' : 'In reach'}
+                  {person.degree === 1
+                    ? orbitLayerTone(person) === 'known'
+                      ? 'Known'
+                      : 'Circle'
+                    : 'In reach'}
                 </Text>
               </Pressable>
             );
@@ -158,8 +172,10 @@ export default function DiscoverWeb() {
           <PersonPane
             person={detail}
             narrow={narrow}
+            canMessage={canMessage(detail)}
+            canAskIntro={canRequestIntroTo(detail.id, notes, intros)}
             onAsk={askForIntro}
-            onMessage={messageViaPreferred}
+            onMessage={openNote}
             onProfile={() => router.push(`/person/${detail.id}`)}
           />
         ) : null}
@@ -171,12 +187,16 @@ export default function DiscoverWeb() {
 function PersonPane({
   person,
   narrow,
+  canMessage,
+  canAskIntro = true,
   onAsk,
   onMessage,
   onProfile,
 }: {
   person: Person;
   narrow?: boolean;
+  canMessage: boolean;
+  canAskIntro?: boolean;
   onAsk: (p: Person, bridge?: { id?: string; name?: string }) => void;
   onMessage: (p: Person) => void;
   onProfile: () => void;
@@ -200,13 +220,12 @@ function PersonPane({
   return (
     <View style={[styles.pane, narrow && styles.paneNarrow]}>
       <View style={styles.paneHead}>
-        {ghost || isConfidential(person) ? (
-          <View style={[styles.panePhoto, styles.ghostPhotoLarge]}>
-            <Text style={styles.ghostMarkLarge}>?</Text>
-          </View>
-        ) : (
-          <Image source={avatarSource(person.photo)} style={styles.panePhoto} />
-        )}
+        <OrbitAvatar
+          photo={person.photo}
+          size={72}
+          tone={orbitLayerTone(person)}
+          hidden={ghost || isConfidential(person)}
+        />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={[styles.paneName, (ghost || isConfidential(person)) && styles.nameGhost]} numberOfLines={2}>
             {ghost ? 'Confidential' : isConfidential(person) ? person.profession : person.name}
@@ -228,25 +247,32 @@ function PersonPane({
         <Text style={styles.pathChipTxt}>{pathLabel}</Text>
       </View>
 
-      {person.bio && !ghost ? <Text style={styles.bio}>{person.bio}</Text> : null}
 
       <View style={styles.paneActions}>
         {isDirect ? (
-          <PrimaryButton title="Message" onPress={() => onMessage(person)} />
-        ) : bridges.length > 0 ? (
-          bridges.map((bridge) => {
-            const first =
-              getPerson(bridge.id)?.firstName || bridge.name.split(/\s+/)[0] || 'mutual';
-            return (
-              <PrimaryButton
-                key={`${person.id}-${bridge.id || bridge.name}`}
-                title={`Ask ${first} to introduce`}
-                onPress={() => onAsk(person, bridge)}
-              />
-            );
-          })
+          <>
+            {canMessage ? (
+              <PrimaryButton title="Message" onPress={() => onMessage(person)} />
+            ) : null}
+            <PrimaryButton
+              title="Ask to introduce"
+              variant="secondary"
+              onPress={() => onAsk(person)}
+            />
+          </>
         ) : (
-          <PrimaryButton title="Ask to introduce" onPress={() => onAsk(person)} />
+          <>
+            {canMessage && !ghost ? (
+              <PrimaryButton title="Message" onPress={() => onMessage(person)} />
+            ) : null}
+            {canAskIntro && !ghost ? (
+              <IntroByPicker
+                person={person}
+                variant={canMessage ? 'ghost' : 'primary'}
+                onRequest={(bridge) => onAsk(person, bridge)}
+              />
+            ) : null}
+          </>
         )}
         {!ghost ? (
           <PrimaryButton title="Profile" variant="ghost" onPress={onProfile} />
@@ -312,23 +338,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(167,139,250,0.2)',
   },
   cardActive: { borderColor: Colors.accent, backgroundColor: Colors.accentSoft },
-  photo: { width: 56, height: 56, borderRadius: 28, marginBottom: 10 },
-  ghostPhoto: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    marginBottom: 10,
-    backgroundColor: 'rgba(100,116,139,0.25)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ghostMark: { color: '#94A3B8', fontSize: 22, fontWeight: '700' },
-  ghostPhotoLarge: {
-    backgroundColor: 'rgba(100,116,139,0.25)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ghostMarkLarge: { color: '#94A3B8', fontSize: 36, fontWeight: '700' },
+  avatarWrap: { marginBottom: 10 },
   name: { color: Colors.text, fontWeight: '700', fontSize: 14 },
   nameGhost: { color: Colors.textSecondary, fontStyle: 'italic' },
   meta: { color: Colors.textSecondary, fontSize: 12, marginTop: 4, minHeight: 32 },
@@ -345,7 +355,6 @@ const styles = StyleSheet.create({
   },
   paneNarrow: { width: '100%', alignSelf: 'stretch' },
   paneHead: { flexDirection: 'row', gap: 14, alignItems: 'center' },
-  panePhoto: { width: 64, height: 64, borderRadius: 32 },
   paneName: { color: Colors.text, fontSize: 18, fontWeight: '800', letterSpacing: -0.3 },
   paneMeta: { color: Colors.textSecondary, marginTop: 4, fontSize: 13, lineHeight: 18 },
   prefers: { color: Colors.textMuted, marginTop: 4, fontSize: 12 },
@@ -360,7 +369,6 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(167,139,250,0.28)',
   },
   pathChipTxt: { color: '#C4B5FD', fontSize: 12, fontWeight: '700' },
-  bio: { color: Colors.textSecondary, marginTop: 12, lineHeight: 20, fontSize: 14 },
   paneActions: { gap: 8, marginTop: 16 },
   paneRow: { flexDirection: 'row', gap: 8 },
 });

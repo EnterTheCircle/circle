@@ -55,10 +55,14 @@ async function request<T>(
       code?: string;
     };
     if (!res.ok || data.ok === false) {
+      const rawErr = String(data.error || '');
+      const htmlMiss = /cannot (get|post|put|delete)/i.test(rawErr);
       return {
         ok: false,
-        error: data.error || `Request failed (${res.status})`,
-        code: data.code,
+        error: htmlMiss
+          ? `Cannot ${res.status === 404 ? 'reach' : 'use'} this API route yet (${res.status}).`
+          : rawErr || `Request failed (${res.status})`,
+        code: data.code || (res.status === 404 ? 'not_found' : undefined),
       };
     }
     return { ok: true, ...(data as T) };
@@ -115,26 +119,6 @@ export const api = {
       token,
       body: JSON.stringify(body),
     }),
-  founderStats: (token: string) =>
-    request<{
-      totals: {
-        visits: number;
-        uniqueVisitors: number;
-        signups: number;
-        connects: number;
-        connectAsks: number;
-      };
-      today: { visits: number; signups: number; connects: number };
-      last14Days: { day: string; visits: number; signups: number; connects: number }[];
-      topPaths: { path: string; n: number }[];
-      recentSignups: { name: string; username: string; location: string; createdAt: string }[];
-      recentConnects: {
-        createdAt: string;
-        path: string;
-        meta: Record<string, unknown>;
-        visitorId: string;
-      }[];
-    }>('/founder/stats', { token }),
   network: (token: string) =>
     request<{
       first: import('@/constants/mockData').Person[];
@@ -227,6 +211,16 @@ export const api = {
       token,
       body: JSON.stringify({ body }),
     }),
+  reportNoteGate: (
+    token: string,
+    id: string,
+    body: { body: string; code?: string; reason?: string }
+  ) =>
+    request<{ id: string }>(`/notes/${id}/gate-report`, {
+      method: 'POST',
+      token,
+      body: JSON.stringify(body),
+    }),
   closeNote: (token: string, id: string) =>
     request<{ thread: NoteThreadDto }>(`/notes/${id}/close`, {
       method: 'POST',
@@ -267,13 +261,40 @@ export const api = {
       token,
       body: JSON.stringify(body),
     }),
-  matchContacts: (body: { emails: string[] }, token?: string) =>
+  matchContacts: (body: { emails?: string[]; phones?: string[] }, token?: string) =>
     request<{
-      matches: { userId: string; name: string; email: string }[];
+      matches: { userId: string; name: string; email: string; phoneKey?: string }[];
     }>('/contacts/match', {
       method: 'POST',
       token,
       body: JSON.stringify(body),
+    }),
+  softKnown: (
+    body: { personId?: string; phone?: string; name?: string },
+    token?: string
+  ) =>
+    request<{ mode: 'link' | 'pending'; personId?: string; phoneKey?: string; name?: string }>(
+      '/known',
+      {
+        method: 'POST',
+        token,
+        body: JSON.stringify(body),
+      }
+    ),
+  referralGet: (token: string) =>
+    request<{ code: string }>('/referral', { token }),
+  referralApply: (body: { code: string }, token?: string) =>
+    request<{ inviter?: { id: string; name: string }; alreadyConnected?: boolean }>(
+      '/referral/apply',
+      {
+        method: 'POST',
+        token,
+        body: JSON.stringify(body),
+      }
+    ),
+  knownPending: (token: string) =>
+    request<{ pending: { phone: string; phoneKey: string; name: string }[] }>('/known/pending', {
+      token,
     }),
   phraseMine: (token: string) =>
     request<{
@@ -290,7 +311,12 @@ export const api = {
     body: { theirPhrase: string; myPhrase: string; myName: string },
     token?: string
   ) =>
-    request<{ pending: Record<string, unknown> }>('/connect/phrase/activate', {
+    request<{
+      pending: Record<string, unknown> | null;
+      connected?: boolean;
+      mutualKnown?: boolean;
+      peer?: { id: string; name: string };
+    }>('/connect/phrase/activate', {
       method: 'POST',
       token,
       body: JSON.stringify(body),
@@ -318,11 +344,36 @@ export const api = {
       }
     ),
   inviteConsume: (body: { token: string }, authToken?: string) =>
-    request<{ peer: { id: string; name: string }; method: string }>('/connect/invite/consume', {
+    request<{
+      peer: { id: string; name: string };
+      method: string;
+      status?: 'connected' | 'pending_confirm';
+      mutualKnown?: boolean;
+      pendingId?: string;
+    }>('/connect/invite/consume', {
       method: 'POST',
       token: authToken,
       body: JSON.stringify(body),
     }),
+  inviteConfirm: (body: { pendingId: string }, authToken?: string) =>
+    request<{ peer: { id: string; name: string }; method: string; status?: string }>(
+      '/connect/invite/confirm',
+      {
+        method: 'POST',
+        token: authToken,
+        body: JSON.stringify(body),
+      }
+    ),
+  invitePending: (token: string) =>
+    request<{
+      pending: {
+        id: string;
+        redeemerId: string;
+        redeemerName: string;
+        createdAt: string;
+        expiresAt: string;
+      }[];
+    }>('/connect/invite/pending', { token }),
   /** Send phone OTP (signup | login | recovery). */
   sendOtp: (body: { phone: string; purpose: string; email?: string }) =>
     request<{
