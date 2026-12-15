@@ -22,6 +22,11 @@ import { api, type NoteThreadDto } from '@/lib/api';
 import { hasRealPhoto } from '@/lib/avatars';
 import { getApiToken } from '@/lib/circleAuth';
 import { hapticLight, hapticSuccess, hapticWarning } from '@/lib/feedback';
+import {
+  spellHighlightRuns,
+  suggestNoteSpelling,
+  type SpellSuggestion,
+} from '@/lib/noteSpellAssist';
 import { OPEN_TO_OPTIONS, parseOpenTo, promptForChip } from '@/lib/openTo';
 
 const MAX = 240;
@@ -47,6 +52,8 @@ export default function NoteScreen() {
   const [kb, setKb] = useState(0);
   const [prefsOpen, setPrefsOpen] = useState(true);
   const prefsSeeded = useRef(false);
+  const [spell, setSpell] = useState<SpellSuggestion | null>(null);
+  const [spellChoice, setSpellChoice] = useState<'fixed' | 'original'>('fixed');
 
   useEffect(() => {
     const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -124,23 +131,30 @@ export default function NoteScreen() {
     setReported(false);
   };
 
-  const send = async () => {
+  const clearSpell = () => {
+    setSpell(null);
+    setSpellChoice('fixed');
+  };
+
+  const deliver = async (text: string) => {
     if (!thread || busy) return;
-    const text = draft.trim();
-    if (!text) return;
+    const body = text.trim();
+    if (!body) return;
     hapticLight();
     setBusy(true);
     clearGate();
+    clearSpell();
     try {
       const token = await getApiToken();
       if (!token) return;
-      const res = await api.sendNote(token, thread.id, text);
+      const res = await api.sendNote(token, thread.id, body);
       if (!res.ok) {
         hapticWarning();
         setGate(res.error);
         setGateCode(res.code || '');
-        setGateBody(text);
+        setGateBody(body);
         setReported(false);
+        setDraft(body);
         return;
       }
       hapticSuccess();
@@ -150,6 +164,28 @@ export default function NoteScreen() {
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Spelling check first (quiet when clean) → then gate on the chosen text. */
+  const send = async () => {
+    if (!thread || busy) return;
+    const text = draft.trim();
+    if (!text) return;
+
+    if (spell) {
+      const chosen = spellChoice === 'fixed' ? spell.corrected : spell.original;
+      await deliver(chosen);
+      return;
+    }
+
+    const suggestion = suggestNoteSpelling(text);
+    if (suggestion) {
+      hapticLight();
+      setSpell(suggestion);
+      setSpellChoice('fixed');
+      return;
+    }
+    await deliver(text);
   };
 
   const reportMistake = async () => {
@@ -475,12 +511,68 @@ export default function NoteScreen() {
               </ScrollView>
             ) : null}
 
+            {spell ? (
+              <View style={styles.spellBox}>
+                <Text style={styles.spellLabel}>Did you mean</Text>
+                <Pressable
+                  onPress={() => setSpellChoice('fixed')}
+                  style={[styles.spellOption, spellChoice === 'fixed' && styles.spellOptionOn]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: spellChoice === 'fixed' }}
+                >
+                  <Text style={styles.spellOptionLabel}>Suggested</Text>
+                  <Text style={styles.spellPreview}>
+                    {spellHighlightRuns(spell.corrected, spell.edits).map((run, idx) => (
+                      <Text
+                        key={`f-${idx}`}
+                        style={run.fixed ? styles.spellFixed : undefined}
+                      >
+                        {run.text}
+                      </Text>
+                    ))}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setSpellChoice('original')}
+                  style={[styles.spellOption, spellChoice === 'original' && styles.spellOptionOn]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: spellChoice === 'original' }}
+                >
+                  <Text style={styles.spellOptionLabel}>As written</Text>
+                  <Text style={styles.spellPreview}>{spell.original}</Text>
+                </Pressable>
+                <View style={styles.spellActions}>
+                  <Pressable
+                    onPress={clearSpell}
+                    disabled={busy}
+                    style={styles.spellEdit}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.spellEditTxt}>Edit</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void send()}
+                    disabled={busy}
+                    style={({ pressed }) => [
+                      styles.spellSend,
+                      pressed && { opacity: 0.88 },
+                      busy && { opacity: 0.6 },
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.spellSendTxt}>{busy ? 'Sending…' : 'Send'}</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
+
             <View style={styles.row}>
               <TextInput
                 value={draft}
                 onChangeText={(t) => {
                   setDraft(t.slice(0, MAX));
                   if (gate) clearGate();
+                  if (spell) clearSpell();
                 }}
                 placeholder={locked ? 'Waiting on them' : 'Write a note…'}
                 placeholderTextColor={Colors.textMuted}
@@ -716,6 +808,80 @@ const styles = StyleSheet.create({
     color: Colors.success,
     fontSize: 12,
     fontFamily: Fonts.sansMedium,
+  },
+  spellBox: {
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.28)',
+    backgroundColor: 'rgba(214,180,119,0.06)',
+    borderRadius: Radii.lg,
+    padding: 12,
+    gap: 8,
+    marginBottom: 4,
+  },
+  spellLabel: {
+    color: Colors.accent,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 11,
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+  },
+  spellOption: {
+    borderWidth: 1,
+    borderColor: 'rgba(244,240,232,0.1)',
+    borderRadius: Radii.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  spellOptionOn: {
+    borderColor: 'rgba(214,180,119,0.55)',
+    backgroundColor: 'rgba(214,180,119,0.1)',
+  },
+  spellOptionLabel: {
+    color: Colors.textMuted,
+    fontSize: 11,
+    fontFamily: Fonts.sansMedium,
+  },
+  spellPreview: {
+    color: Colors.text,
+    fontSize: 15,
+    lineHeight: 21,
+    fontFamily: Fonts.sans,
+  },
+  spellFixed: {
+    color: Colors.accent,
+    textDecorationLine: 'underline',
+    fontFamily: Fonts.sansSemi,
+  },
+  spellActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 4,
+  },
+  spellEdit: {
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: Radii.full,
+    borderWidth: 1,
+    borderColor: 'rgba(244,240,232,0.14)',
+  },
+  spellEditTxt: {
+    color: Colors.textSecondary,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 13,
+  },
+  spellSend: {
+    flex: 1,
+    backgroundColor: Colors.accent,
+    borderRadius: Radii.full,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  spellSendTxt: {
+    color: Colors.bg,
+    fontFamily: Fonts.sansBold,
+    fontSize: 14,
   },
   wait: { color: Colors.textMuted, fontSize: 13 },
   quickRow: { gap: 8, paddingBottom: 2 },

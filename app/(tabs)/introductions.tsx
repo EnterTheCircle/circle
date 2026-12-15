@@ -271,8 +271,6 @@ function IntroductionsNative() {
         visible={!!shareIntro}
         personName={shareIntro?.fromName || 'Them'}
         openTo={profile.openTo}
-        contactChannel={account.contactChannel}
-        contactHandle={account.contactHandle}
         busy={shareBusy}
         onBack={() => {
           if (shareBusy) return;

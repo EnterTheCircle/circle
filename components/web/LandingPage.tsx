@@ -350,7 +350,7 @@ export default function LandingPage() {
         await enterApp(
           res.session.name,
           res.session.credential || res.session.email,
-          res.session.channel || 'email',
+          res.session.channel || 'mycircle',
           { username: res.session.username, phone: res.session.phone, returning: true }
         );
         return;
@@ -495,7 +495,7 @@ export default function LandingPage() {
       await enterApp(
         sessionRes.session.name,
         sessionRes.session.credential || sessionRes.session.email,
-        sessionRes.session.channel || 'email',
+        sessionRes.session.channel || 'mycircle',
         {
           username: sessionRes.session.username,
           phone: sessionRes.session.phone || targetPhone,

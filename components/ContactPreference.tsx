@@ -57,7 +57,7 @@ export function ContactPreference({
 
   return (
     <View style={styles.wrap}>
-      <Text style={styles.label}>Preferred method of messaging</Text>
+      <Text style={styles.label}>How people reach you</Text>
 
       <Pressable
         onPress={() => {
@@ -71,7 +71,7 @@ export function ContactPreference({
         </View>
         <View style={styles.circleHead}>
           <Text style={styles.circleTitle}>Circle Notes</Text>
-          {circleOn ? <Text style={styles.defaultTag}>On</Text> : null}
+          {circleOn ? <Text style={styles.defaultTag}>Default</Text> : null}
         </View>
         {NOTE_RULES.map((r, i) => (
           <View key={r.text} style={[styles.rule, i === NOTE_RULES.length - 1 && styles.ruleLast]}>
@@ -93,7 +93,7 @@ export function ContactPreference({
         accessibilityRole="button"
         accessibilityState={{ expanded: ownOpen }}
       >
-        <Text style={styles.also}>On your own</Text>
+        <Text style={styles.also}>Use something else</Text>
         <Ionicons
           name={ownOpen ? 'chevron-up' : 'chevron-down'}
           size={16}

@@ -3,7 +3,6 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Fonts, Radii } from '@/constants/theme';
-import { channelLabel, type ContactChannel } from '@/constants/mockData';
 import { openToLabel, parseOpenTo } from '@/lib/openTo';
 
 type Props = {
@@ -12,37 +11,25 @@ type Props = {
   personName: string;
   /** Your Open to topics (raw profile string). */
   openTo?: string;
-  /** Your preferred contact channel. */
-  contactChannel?: ContactChannel | string;
-  contactHandle?: string;
   busy?: boolean;
   onBack: () => void;
   onConfirm: () => void;
 };
 
-/** Confirm before Share — clear, premium, few words. */
+/**
+ * Confirm before opening an intro channel.
+ * Always Circle Notes — never hand off phone / iMessage here.
+ */
 export function ShareContactConfirm({
   visible,
   personName,
   openTo,
-  contactChannel,
-  contactHandle,
   busy,
   onBack,
   onConfirm,
 }: Props) {
   const who = (personName || 'Them').trim().split(/\s+/)[0] || 'Them';
-  const topics = parseOpenTo(openTo)
-    .map((id) => openToLabel(id))
-    .join(' · ');
-  const method = channelLabel((contactChannel as ContactChannel) || 'mycircle');
-  const handle = (contactHandle || '').trim();
-  const via =
-    method === 'Circle'
-      ? 'Circle Notes'
-      : handle
-        ? `${method} (${handle})`
-        : method;
+  const topics = parseOpenTo(openTo).map((id) => openToLabel(id));
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onBack}>
@@ -52,14 +39,26 @@ export function ShareContactConfirm({
           <BlurView intensity={36} tint="dark" style={StyleSheet.absoluteFill} />
           <View style={styles.inner}>
             <View style={styles.iconWrap}>
-              <Ionicons name="shield-checkmark-outline" size={22} color={Colors.accent} />
+              <Ionicons name="chatbubble-ellipses-outline" size={22} color={Colors.accent} />
             </View>
-            <Text style={styles.title}>Share with {who}?</Text>
+
+            <Text style={styles.eyebrow}>Circle Notes</Text>
+            <Text style={styles.title}>Open a note with {who}?</Text>
             <Text style={styles.body}>
-              Sharing lets {who} reach out to you about your approved topics
-              {topics ? ` — ${topics}` : ''} — via {via}.
+              {who} can message you here — only about topics you’re open to. Nothing leaves Circle.
             </Text>
-            <Text style={styles.hint}>Only if you accept. You can close notes anytime.</Text>
+
+            {topics.length ? (
+              <View style={styles.topics}>
+                {topics.map((t) => (
+                  <View key={t} style={styles.topicChip}>
+                    <Text style={styles.topicTxt}>{t}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            <Text style={styles.hint}>You can close the chat anytime.</Text>
 
             <View style={styles.actions}>
               <Pressable
@@ -68,7 +67,7 @@ export function ShareContactConfirm({
                 style={({ pressed }) => [styles.backBtn, pressed && { opacity: 0.75 }]}
                 accessibilityRole="button"
               >
-                <Text style={styles.backTxt}>Back</Text>
+                <Text style={styles.backTxt}>Not now</Text>
               </Pressable>
               <Pressable
                 onPress={onConfirm}
@@ -80,7 +79,7 @@ export function ShareContactConfirm({
                 ]}
                 accessibilityRole="button"
               >
-                <Text style={styles.shareTxt}>{busy ? 'Sharing…' : 'Share'}</Text>
+                <Text style={styles.shareTxt}>{busy ? 'Opening…' : 'Open note'}</Text>
               </Pressable>
             </View>
           </View>
@@ -124,7 +123,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: Colors.accentSoft,
-    marginBottom: 14,
+    marginBottom: 12,
+  },
+  eyebrow: {
+    color: Colors.accent,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 12,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    marginBottom: 6,
   },
   title: {
     color: Colors.text,
@@ -134,15 +141,34 @@ const styles = StyleSheet.create({
   },
   body: {
     color: Colors.textSecondary,
-    fontSize: 14,
-    lineHeight: 21,
+    fontSize: 15,
+    lineHeight: 22,
     marginTop: 10,
+  },
+  topics: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 14,
+  },
+  topicChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radii.full,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.28)',
+    backgroundColor: 'rgba(214,180,119,0.08)',
+  },
+  topicTxt: {
+    color: Colors.textSecondary,
+    fontFamily: Fonts.sansMedium,
+    fontSize: 12,
   },
   hint: {
     color: Colors.textMuted,
     fontSize: 12,
     lineHeight: 17,
-    marginTop: 10,
+    marginTop: 12,
   },
   actions: {
     flexDirection: 'row',

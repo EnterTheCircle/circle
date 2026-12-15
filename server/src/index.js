@@ -279,8 +279,11 @@ app.post('/auth/signup', async (req, res) => {
       .toLowerCase()
       .replace(/^@/, '');
     const password = String(req.body.password || '');
-    const channel = String(req.body.channel || 'email');
-    const credential = String(req.body.credential || '').trim();
+    // Default messaging is Circle Notes; off-app channels are opt-in only.
+    const rawChannel = String(req.body.channel || 'mycircle').trim().toLowerCase();
+    const channel = rawChannel || 'mycircle';
+    const credential =
+      channel === 'mycircle' ? '' : String(req.body.credential || '').trim();
     const location = String(req.body.location || '').trim();
     const optionalEmail = String(req.body.email || '').trim().toLowerCase();
     const phoneE164 = toE164(req.body.phone || '');
