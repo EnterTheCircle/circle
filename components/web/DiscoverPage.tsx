@@ -214,7 +214,9 @@ function PersonPane({
   narrow,
   canMessage,
   canAskIntro = true,
+  askPending = false,
   onAsk,
+  onAskPending,
   onMessage,
   onProfile,
 }: {
@@ -222,7 +224,9 @@ function PersonPane({
   narrow?: boolean;
   canMessage: boolean;
   canAskIntro?: boolean;
+  askPending?: boolean;
   onAsk: (p: Person, bridge?: { id?: string; name?: string }) => void;
+  onAskPending?: () => void;
   onMessage: (p: Person) => void;
   onProfile: () => void;
 }) {
