@@ -156,6 +156,36 @@ export function allowedByOpenTo(body, openTo) {
   return false;
 }
 
+/**
+ * Same gate for every message — no first-message / continued-chat bypass.
+ * Order: hard heuristic → Open to keywords → AI can only further block (never widen).
+ * When AI is unavailable, keywords decide.
+ */
+export function gateNoteBody(body, openTo, ai = null) {
+  const open =
+    String(openTo || '').trim() || 'Catch-up, Opportunities, Work';
+  const heur = heuristicCheck(body, open);
+  if (!heur.ok) {
+    return { ok: false, code: heur.code, error: heur.reason };
+  }
+  const topicOk = allowedByOpenTo(body, open);
+  if (ai && !ai.ok) {
+    return {
+      ok: false,
+      code: ai.code || 'off_topic',
+      error: `${ai.reason || 'That doesn’t fit this conversation.'} They’re open to ${open}. Not sent.`,
+    };
+  }
+  if (!topicOk) {
+    return {
+      ok: false,
+      code: 'off_topic',
+      error: `Stay on what they’re open to: ${open}. Not sent.`,
+    };
+  }
+  return { ok: true, code: 'ok', error: '' };
+}
+
 export async function aiCheck({ body, topic, recent, peerName }) {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) return null;
@@ -500,9 +530,6 @@ export async function sendMessage(userId, threadId, body) {
   const openTo =
     String(prefs.open_to || '').trim() ||
     'Catch-up, Opportunities, Work';
-  const heur = heuristicCheck(body, openTo);
-  if (!heur.ok) return { ok: false, code: heur.code, error: heur.reason };
-  const topicOk = allowedByOpenTo(body, openTo);
   const recent = messages.slice(-4).map((m) => ({
     from: m.from_id === userId ? 'you' : peer.firstName,
     body: m.body,
@@ -513,35 +540,10 @@ export async function sendMessage(userId, threadId, body) {
     recent,
     peerName: peer.firstName,
   }).catch(() => null);
-  // Gate: Open to always applies on first messages.
-  // AI can only soft-block when keywords don’t match; AI “ok” alone never bypasses Open to.
-  // Reciprocated threads stay softer (hard heuristics already ran) but still need topicOk or AI ok.
-  const continued = reciprocated(messages, thread.a_id, thread.b_id);
-  if (!topicOk) {
-    if (!continued) {
-      return {
-        ok: false,
-        code: (ai && !ai.ok && ai.code) || 'off_topic',
-        error: ai && !ai.ok && ai.reason
-          ? `${ai.reason} They’re open to ${openTo}. Not sent.`
-          : `Stay on what they’re open to: ${openTo}. Not sent.`,
-      };
-    }
-    // Ongoing chat: allow only if AI explicitly ok (or AI unavailable → still block off-topic).
-    if (ai && !ai.ok) {
-      return {
-        ok: false,
-        code: ai.code || 'off_topic',
-        error: `${ai.reason || 'That doesn’t fit this conversation.'} They’re open to ${openTo}. Not sent.`,
-      };
-    }
-    if (!ai) {
-      return {
-        ok: false,
-        code: 'off_topic',
-        error: `Stay on what they’re open to: ${openTo}. Not sent.`,
-      };
-    }
+  // Every message — first or 50th — runs the same gate. No continued-chat bypass.
+  const gated = gateNoteBody(body, openTo, ai);
+  if (!gated.ok) {
+    return { ok: false, code: gated.code, error: gated.error };
   }
   const mid = newId('nmsg');
   const text = String(body).trim().slice(0, NOTE_MAX);
