@@ -765,7 +765,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const showToast = useCallback((message: string) => {
     setToast(message);
-    setTimeout(() => setToast(null), 2400);
+    setTimeout(() => setToast(null), 2800);
   }, []);
 
   const clearToast = useCallback(() => setToast(null), []);
@@ -1386,19 +1386,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [demoMode, intros, persistIntros, refreshIntros, showToast]
   );
 
-  const INTRO_LIMIT_MAX = 5;
-  const INTRO_LIMIT_WINDOW_MS = 5 * 24 * 60 * 60 * 1000;
-
-  const isIntroRateLimited = useCallback(() => {
-    const cutoff = Date.now() - INTRO_LIMIT_WINDOW_MS;
-    const recentSent = intros.filter((i) => {
-      if (i.type !== 'sent') return false;
-      const ts = i.createdAt ?? (i.id.startsWith('intro-') ? Number(i.id.slice(6)) : 0);
-      return Number.isFinite(ts) && ts >= cutoff;
-    });
-    return recentSent.length >= INTRO_LIMIT_MAX;
-  }, [intros]);
-
   const requestIntro = useCallback(
     (personId: string, reason?: string, bridgeOpt?: { id?: string; name?: string }) => {
       const person = getPerson(personId);
@@ -1425,10 +1412,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
       if (!canRequestIntroTo(personId, notes, intros)) {
-        return false;
-      }
-      if (isIntroRateLimited()) {
-        showToast("You've used your 5 intros for this window.");
         return false;
       }
       void recordIntent({ kind: 'profile_view', professionOrQuery: person.profession });
@@ -1475,7 +1458,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       })();
       return true;
     },
-    [isIntroRateLimited, profile.name, pushIntro, showToast, notes, intros]
+    [profile.name, pushIntro, showToast, notes, intros]
   );
 
   const askHerToIntroduce = useCallback(

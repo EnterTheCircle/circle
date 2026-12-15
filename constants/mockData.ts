@@ -140,7 +140,7 @@ export type IntroRequest = {
   /** Target shared preferred contact — still not a 1st-circle connection */
   channelRevealed?: boolean;
   targetConfidential?: boolean;
-  /** Epoch ms when the intro request was sent (used for 5-per-5-day rate limit). */
+  /** Epoch ms when the intro request was sent. */
   createdAt?: number;
   /** Server-assigned role for the current viewer (bridge vs target vs requester). */
   viewerRole?: IntroViewerRole;

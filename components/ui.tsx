@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Image,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -13,6 +15,7 @@ import {
   KeyboardTypeOptions,
   TextInputProps,
 } from 'react-native';
+import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Fonts, Radii, Spacing, Typography } from '@/constants/theme';
 import { avatarSource, hasRealPhoto } from '@/lib/avatars';
@@ -249,11 +252,36 @@ export function Badge({ label, tone = 'accent' }: { label: string; tone?: 'accen
 }
 
 export function Toast({ message }: { message: string }) {
+  const opacity = useRef(new Animated.Value(0)).current;
+  const translateY = useRef(new Animated.Value(10)).current;
+
+  useEffect(() => {
+    opacity.setValue(0);
+    translateY.setValue(10);
+    Animated.parallel([
+      Animated.timing(opacity, {
+        toValue: 1,
+        duration: 220,
+        useNativeDriver: true,
+      }),
+      Animated.timing(translateY, {
+        toValue: 0,
+        duration: 220,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [message, opacity, translateY]);
+
   return (
     <View style={styles.toastWrap} pointerEvents="none">
-      <View style={styles.toast}>
-        <Text style={styles.toastText}>{message}</Text>
-      </View>
+      <Animated.View style={[styles.toastAnim, { opacity, transform: [{ translateY }] }]}>
+        <View style={styles.toast}>
+          {Platform.OS === 'ios' ? (
+            <BlurView intensity={28} tint="dark" style={StyleSheet.absoluteFill} />
+          ) : null}
+          <Text style={styles.toastText}>{message}</Text>
+        </View>
+      </Animated.View>
     </View>
   );
 }
@@ -401,23 +429,35 @@ const styles = StyleSheet.create({
     position: 'absolute',
     // Clear the floating tab bar (~96) + home indicator — never sit on the tabs.
     bottom: 118,
-    left: 16,
-    right: 16,
+    left: 24,
+    right: 24,
     alignItems: 'center',
     zIndex: 100,
   },
+  toastAnim: {
+    maxWidth: 340,
+    width: '100%',
+  },
   toast: {
-    backgroundColor: Colors.bgElevated,
-    borderRadius: 999,
+    overflow: 'hidden',
+    backgroundColor: Platform.OS === 'ios' ? 'rgba(22,20,18,0.72)' : Colors.bgCard,
+    borderRadius: Radii.lg,
     borderWidth: 1,
-    borderColor: 'rgba(214,180,119,0.35)',
-    paddingVertical: 10,
-    paddingHorizontal: 16,
+    borderColor: 'rgba(244,240,232,0.1)',
+    paddingVertical: 13,
+    paddingHorizontal: 18,
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 8,
   },
   toastText: {
-    color: Colors.text,
+    color: Colors.textSecondary,
     textAlign: 'center',
-    fontFamily: Fonts.sansSemi,
+    fontFamily: Fonts.sansMedium,
     fontSize: 14,
+    lineHeight: 20,
+    letterSpacing: 0.1,
   },
 });

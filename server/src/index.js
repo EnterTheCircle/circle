@@ -864,20 +864,6 @@ app.post('/intros', async (req, res) => {
       }
     }
 
-    // Rate limit: max 5 intro requests per user per rolling 5-day window
-    const { rows: rateRows } = await query(
-      `SELECT COUNT(*)::int AS cnt FROM intro_requests
-       WHERE user_id = $1 AND type = 'sent' AND created_at >= NOW() - INTERVAL '5 days'`,
-      [user.id]
-    );
-    if ((rateRows[0]?.cnt || 0) >= 5) {
-      return res.status(429).json({
-        ok: false,
-        code: 'INTRO_RATE_LIMIT',
-        error: "You've used your 5 intros for this window.",
-      });
-    }
-
     // Block duplicate in-flight asks to the same person.
     if (toId && (kind === 'ask_bridge' || kind === 'ask_her_circle')) {
       const { rows: dupRows } = await query(
