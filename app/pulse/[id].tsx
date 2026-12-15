@@ -756,11 +756,27 @@ export default function NoteScreen() {
               </View>
             ) : null}
             {closed ? (
-              <Text style={styles.wait}>
-                {directPeer
-                  ? 'Chat closed. Tap Message on their profile to open a new Pulse.'
-                  : 'Chat closed. A new intro is needed to Pulse again.'}
-              </Text>
+              <View style={styles.closedBox}>
+                <Text style={styles.wait}>
+                  {directPeer
+                    ? 'Chat closed. You can open a new Pulse anytime.'
+                    : 'Chat closed. A new intro is needed to Pulse again.'}
+                </Text>
+                {directPeer && peer?.id ? (
+                  <Pressable
+                    onPress={() => {
+                      router.replace({
+                        pathname: '/pulse/[id]',
+                        params: { id: 'new', peerId: peer.id },
+                      });
+                    }}
+                    style={styles.reopenBtn}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.reopenBtnTxt}>Open Pulse again</Text>
+                  </Pressable>
+                ) : null}
+              </View>
             ) : thread?.relationshipEnded ? (
               <Text style={styles.wait}>Pulse isn’t available anymore</Text>
             ) : thread?.waitingOnThem ? (
@@ -1285,6 +1301,18 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   wait: { color: Colors.textMuted, fontSize: 13 },
+  closedBox: { gap: 10, alignItems: 'flex-start' },
+  reopenBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: Radii.full,
+    backgroundColor: Colors.accent,
+  },
+  reopenBtnTxt: {
+    color: Colors.bg,
+    fontFamily: Fonts.sansBold,
+    fontSize: 13,
+  },
   row: { flexDirection: 'row', alignItems: 'flex-end', gap: 10 },
   input: {
     flex: 1,

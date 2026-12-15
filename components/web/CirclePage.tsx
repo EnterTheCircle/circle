@@ -310,6 +310,18 @@ export default function CircleWeb() {
                 ) : null}
                 {preview.id !== 'me' ? (
                   <>
+                    {!isGhostToSecond(preview) &&
+                    canMessagePerson(preview, intros, notes) ? (
+                      <PrimaryButton
+                        title="Message"
+                        onPress={() =>
+                          router.push({
+                            pathname: '/pulse/[id]',
+                            params: { id: 'new', peerId: preview.id },
+                          })
+                        }
+                      />
+                    ) : null}
                     {!isGhostToSecond(preview) ? (
                       <PrimaryButton
                         title={isSaved(preview.id) ? 'Saved' : 'Save'}

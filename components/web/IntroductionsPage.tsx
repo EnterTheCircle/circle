@@ -253,7 +253,15 @@ export default function IntroductionsWeb() {
           ? noteThreads.map((n) => (
               <Pressable
                 key={n.id}
-                onPress={() => router.push(`/pulse/${n.id}`)}
+                onPress={() => {
+                  const live = n.status !== 'closed' && n.status !== 'expired';
+                  if (live) router.push(`/pulse/${n.id}`);
+                  else
+                    router.push({
+                      pathname: '/pulse/[id]',
+                      params: { id: 'new', peerId: n.peer.id },
+                    });
+                }}
                 style={styles.card}
               >
                 <View style={styles.cardTop}>

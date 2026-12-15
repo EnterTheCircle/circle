@@ -351,7 +351,12 @@ function IntroductionsNative() {
                   key={p.id}
                   onPress={() => {
                     hapticLight();
-                    if (thread?.id) router.push(`/pulse/${thread.id}`);
+                    const live =
+                      thread &&
+                      thread.status !== 'closed' &&
+                      thread.status !== 'expired';
+                    // Closed/expired must go through openThread (id=new), not getThread.
+                    if (live && thread?.id) router.push(`/pulse/${thread.id}`);
                     else
                       router.push({
                         pathname: '/pulse/[id]',

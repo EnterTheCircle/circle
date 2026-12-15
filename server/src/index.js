@@ -878,6 +878,28 @@ app.post('/intros', async (req, res) => {
       });
     }
 
+    // Block duplicate in-flight asks to the same person.
+    if (toId && (kind === 'ask_bridge' || kind === 'ask_her_circle')) {
+      const { rows: dupRows } = await query(
+        `SELECT id, bridge_name FROM intro_requests
+         WHERE from_id = $1 AND to_id = $2
+           AND status IN ('pending', 'awaiting_target')
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [user.id, toId]
+      );
+      if (dupRows[0]) {
+        const bridge =
+          String(dupRows[0].bridge_name || 'them').trim().split(/\s+/)[0] || 'them';
+        const target = String(toName || 'them').trim().split(/\s+/)[0] || 'them';
+        return res.status(409).json({
+          ok: false,
+          code: 'INTRO_PENDING',
+          error: `Already asked ${bridge} to introduce you to ${target}`,
+        });
+      }
+    }
+
     // ask_bridge requires a bridge — never create a silent orphan intro.
     if (kind === 'ask_bridge' && !bridgeId) {
       return res.status(400).json({

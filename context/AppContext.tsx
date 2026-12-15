@@ -48,6 +48,8 @@ import {
   canRequestIntroTo,
   hasActiveMessageLink,
   hasPendingIntroTo,
+  pendingIntroAsk,
+  pendingIntroAskMessage,
 } from '@/lib/introGate';
 
 export type AddFiveKnownResult =
@@ -1482,6 +1484,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast('Add to my Circle first — then ask for an intro');
         return;
       }
+      if (hasActiveMessageLink(target.id, notes)) {
+        showToast('You already have an open chat — message them there');
+        return;
+      }
+      const pending = pendingIntroAsk(target.id, intros);
+      if (pending) {
+        showToast(pendingIntroAskMessage(pending, target.firstName || target.name));
+        return;
+      }
+      if (!canRequestIntroTo(target.id, notes, intros)) return;
       const draft: IntroRequest = {
         id: `intro-${Date.now()}`,
         type: 'sent',
@@ -1506,7 +1518,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
       if (ok) showToast(`Asked ${bridge.firstName} to introduce you`);
     },
-    [profile.name, pushIntro, showToast]
+    [profile.name, pushIntro, showToast, notes, intros]
   );
 
   const offerHelp = useCallback(
