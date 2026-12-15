@@ -1960,7 +1960,7 @@ app.post('/notes/:id/messages', async (req, res) => {
 });
 
 /** Per-chat Open to — what I accept in this Pulse (defaults from profile). */
-app.put('/notes/:id/open-to', async (req, res) => {
+async function handleNoteOpenTo(req, res) {
   try {
     const user = await userFromAuth(req);
     if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
@@ -1972,7 +1972,9 @@ app.put('/notes/:id/open-to', async (req, res) => {
     console.error(err);
     res.status(500).json({ ok: false, error: 'Could not update topics.' });
   }
-});
+}
+app.put('/notes/:id/open-to', handleNoteOpenTo);
+app.post('/notes/:id/open-to', handleNoteOpenTo);
 
 app.post('/notes/:id/gate-report', async (req, res) => {
   try {
