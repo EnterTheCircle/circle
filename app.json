@@ -70,7 +70,8 @@
           "photosPermission": "Circle uses your photos so you can set a profile picture.",
           "cameraPermission": "Circle uses the camera so you can take a profile picture."
         }
-      ]
+      ],
+      "@react-native-community/datetimepicker"
     ],
     "experiments": {
       "typedRoutes": true

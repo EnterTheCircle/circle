@@ -20,6 +20,53 @@ export function composeDobIso(parts: DobParts): string {
   return `${y}-${month}-${day}`;
 }
 
+export function isoFromDate(d: Date): string {
+  const y = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${mo}-${day}`;
+}
+
+export function dateFromIso(iso?: string | null): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '').trim());
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(y, mo - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
+  return dt;
+}
+
+/** Oldest allowed birth date (120 years). */
+export function minDobDate(now = new Date()): Date {
+  return new Date(now.getFullYear() - 120, now.getMonth(), now.getDate());
+}
+
+/** Youngest allowed birth date (exactly MIN_AGE today). */
+export function maxDobDate(now = new Date()): Date {
+  return new Date(now.getFullYear() - MIN_AGE, now.getMonth(), now.getDate());
+}
+
+/** Comfortable spinner start (~28 years old). */
+export function defaultDobPickerDate(now = new Date()): Date {
+  return new Date(now.getFullYear() - 28, now.getMonth(), now.getDate());
+}
+
+export function formatDobDisplay(iso?: string | null): string {
+  const d = dateFromIso(iso);
+  if (!d) return '';
+  try {
+    return d.toLocaleDateString(undefined, {
+      month: 'long',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  } catch {
+    return isoFromDate(d);
+  }
+}
+
 export function ageFromIso(iso: string, now = new Date()): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '').trim());
   if (!m) return null;
