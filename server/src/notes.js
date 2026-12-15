@@ -69,23 +69,39 @@ function firstName(full) {
     .split(/\s+/)[0] || 'Them';
 }
 
-export function heuristicCheck(body) {
+/** Party / dating / nightlife — only OK when Events (or similar) is selected. */
+const SOCIAL_OFFTOPIC =
+  /\b(party|parties|rave|club|nightlife|hook\s*up|hookup|netflix and chill|dtf|down bad|booty|netflix\s*&\s*chill|one[\s-]?night|friends with benefits|fwb|tinder|hinge|bumble|dating|date me|wanna date|let'?s date|come over|come thru|come through|drinks tonight|get drinks|get wasted|get lit|smash|netflix)\b/i;
+
+export function heuristicCheck(body, openTo) {
   const text = String(body || '').trim();
   if (!text) return { ok: false, code: 'empty', reason: 'Write a short note first.' };
   if (text.length > NOTE_MAX) {
     return { ok: false, code: 'too_long', reason: `Keep it under ${NOTE_MAX} characters.` };
   }
   // Email, phone, LinkedIn, and personal links are allowed in Circle Notes.
-  // Topic / pitch gating still applies via Open to + AI.
+  // Hard-block party/dating when Events isn’t in Open to (Catch-up is not a loophole).
+  const allow = String(openTo || '').toLowerCase();
+  const eventsOpen = /\bevent/.test(allow);
+  if (!eventsOpen && SOCIAL_OFFTOPIC.test(text)) {
+    return {
+      ok: false,
+      code: 'off_topic',
+      reason: 'That reads like a social / party invite — they’re not open to Events.',
+    };
+  }
   return { ok: true, code: 'ok', reason: '' };
 }
 
-/** True when the note fits any selected Open to topic (generous keyword match). */
+/** True when the note fits any selected Open to topic. */
 export function allowedByOpenTo(body, openTo) {
   const text = String(body || '').trim().toLowerCase();
   const allow = String(openTo || '').toLowerCase();
   if (!text || !allow) return false;
   const has = (...needles) => needles.some((n) => allow.includes(n));
+
+  // Never count party/dating as Catch-up / Work / Opportunities / Advice.
+  if (SOCIAL_OFFTOPIC.test(text) && !has('event')) return false;
 
   // Opportunities (+ legacy Intros)
   if (
@@ -103,10 +119,12 @@ export function allowedByOpenTo(body, openTo) {
   ) {
     return true;
   }
-  // Events
+  // Events — hangouts / invites (party allowed only here)
   if (
     has('event') &&
-    /\b(event|coming up|invite|dinner|meetup|conference|hang|gather|rsvp)\b/.test(text)
+    /\b(event|coming up|invite|dinner|meetup|conference|hang|gather|rsvp|party|parties|drinks)\b/.test(
+      text
+    )
   ) {
     return true;
   }
@@ -119,15 +137,21 @@ export function allowedByOpenTo(body, openTo) {
   ) {
     return true;
   }
-  // Catch-up — greeting or catch-up language (hyphenated catch-up counts)
-  if (
-    has('catch') &&
-    (/^(hey|hi|hello|howdy)\b/.test(text) ||
-      /\b(catch(?:ing)?[\s-]*up|how are you|been a while|long time|checking in|just catching|reconnect|touch base|been meaning to)\b/.test(
+  // Catch-up — real catch-up language, or a short greeting (not "hey + off-topic invite")
+  if (has('catch')) {
+    const catchUpPhrase =
+      /\b(catch(?:ing)?[\s-]*up|how are you|how'?s it going|been a while|long time|checking in|just catching|reconnect|touch base|been meaning to)\b/.test(
         text
-      ))
-  ) {
-    return true;
+      );
+    const shortGreeting = /^(hey|hi|hello|howdy|yo)([,.!]|\s+(there|friend))?[!.?\s]*$/i.test(
+      text
+    );
+    // "Hi how are you" / "H how are you" style — greeting + check-in only
+    const greetingCheckIn =
+      /^(h+|hey|hi|hello|howdy)\b[\s,.!]*\b(how are you|how'?s it going|how have you been)\b[.?!]*$/i.test(
+        text
+      );
+    if (catchUpPhrase || shortGreeting || greetingCheckIn) return true;
   }
   return false;
 }
@@ -140,7 +164,9 @@ export async function aiCheck({ body, topic, recent, peerName }) {
 Allowed topics are everything listed in Open to. A note may use ANY one of them. Do not limit it to the first topic.
 Open to may include: Catch up, Professional opportunities, Work-related discussions, Event invitations, Advice and mentorship (and legacy Intros).
 Sharing email, phone, LinkedIn, or other personal contact details inside Circle Notes is ALLOWED — do not block for that.
-Block only: topics they did not select, cold pitches, recruiting spam, fundraising spam, dating, or clearly off-topic notes.
+Catch up means checking in / reconnecting — NOT party invites, nightlife, dating, or hookups. Those require Event invitations (or are blocked).
+A greeting like "hey" plus an off-topic invite (party, drinks, date) is OFF TOPIC unless Events is selected.
+Block: topics they did not select, party/social invites without Events, cold pitches, recruiting spam, fundraising spam, dating, or clearly off-topic notes.
 Return ONLY JSON: {"ok":true|false,"code":"ok"|"off_topic"|"pitch"|"spam","reason":"max 90 chars, kind, second person"}`;
   const user = `Open to (any one of these is enough): ${topic || 'Catch-up, Opportunities, Work'}
 Peer: ${peerName || 'them'}
@@ -451,8 +477,6 @@ export async function sendMessage(userId, threadId, body) {
   if (lastFrom === userId && count >= NOTE_STREAK) {
     return { ok: false, code: 'waiting', error: 'Give them a chance to reply.' };
   }
-  const heur = heuristicCheck(body);
-  if (!heur.ok) return { ok: false, code: heur.code, error: heur.reason };
   const peer = await peerRow(peerId);
   const { rows: prefRows } = await query(
     `SELECT COALESCE(open_to, '') AS open_to, COALESCE(privacy, '{}'::jsonb) AS privacy
@@ -476,6 +500,8 @@ export async function sendMessage(userId, threadId, body) {
   const openTo =
     String(prefs.open_to || '').trim() ||
     'Catch-up, Opportunities, Work';
+  const heur = heuristicCheck(body, openTo);
+  if (!heur.ok) return { ok: false, code: heur.code, error: heur.reason };
   const topicOk = allowedByOpenTo(body, openTo);
   const recent = messages.slice(-4).map((m) => ({
     from: m.from_id === userId ? 'you' : peer.firstName,
@@ -591,7 +617,7 @@ export async function agentReviewGateReport(reportId) {
   if (!report) return { ok: false, error: 'Not found' };
 
   const topicOk = allowedByOpenTo(report.body, report.open_to);
-  const heur = heuristicCheck(report.body);
+  const heur = heuristicCheck(report.body, report.open_to);
   let verdict = 'unsure';
   let reason = '';
   let confidence = 0.4;
@@ -601,8 +627,8 @@ export async function agentReviewGateReport(reportId) {
     const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
     const system = `You review Circle Notes that were blocked, then flagged by the sender as a mistake.
 Circle Notes are short, on-topic, reciprocal. Open to topics may include Catch up, Professional opportunities, Work-related discussions, Event invitations, Advice and mentorship.
-Recommend "allow" only if the draft clearly fits at least one selected Open to topic and is not a pitch, recruit spam, fundraising, or dating.
-Sharing email, phone, LinkedIn, or personal links inside the note is ALLOWED — do not block for that.
+Recommend "allow" only if the draft clearly fits at least one selected Open to topic and is not a pitch, recruit spam, fundraising, dating, or a party/nightlife invite when Events is not selected.
+Catch up is checking in — not "hey let's party". Sharing email, phone, LinkedIn, or personal links is ALLOWED.
 Recommend "block" if it clearly violates those rules.
 Recommend "unsure" when judgment is close.
 Return ONLY JSON: {"verdict":"allow"|"block"|"unsure","reason":"max 140 chars","confidence":0-1}`;
