@@ -234,6 +234,12 @@ export const api = {
       token,
       body: JSON.stringify({}),
     }),
+  updateNoteOpenTo: (token: string, id: string, openTo: string) =>
+    request<{ thread: NoteThreadDto }>(`/notes/${id}/open-to`, {
+      method: 'PUT',
+      token,
+      body: JSON.stringify({ openTo }),
+    }),
   linkedInLookup: (
     body: {
       firstName: string;

@@ -7,6 +7,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -27,7 +28,13 @@ import {
   suggestNoteSpelling,
   type SpellSuggestion,
 } from '@/lib/noteSpellAssist';
-import { OPEN_TO_OPTIONS, parseOpenTo, promptForChip } from '@/lib/openTo';
+import {
+  formatOpenTo,
+  OPEN_TO_OPTIONS,
+  parseOpenTo,
+  promptForChip,
+  type OpenToChip,
+} from '@/lib/openTo';
 
 const MAX = 240;
 
@@ -275,24 +282,58 @@ export default function NoteScreen() {
   const locked = !!thread && (!thread.canSend || closed);
   const title = peer?.firstName || 'Pulse';
   const theirChips = parseOpenTo(thread?.openTo);
+  const myChips = parseOpenTo(thread?.myOpenTo);
 
   const openTopics = useMemo(
     () => OPEN_TO_OPTIONS.filter((o) => theirChips.includes(o.id)),
     [theirChips]
   );
-  const openSummary = useMemo(
-    () =>
-      openTopics.length
-        ? `Open to ${openTopics.map((o) => o.short).join(' · ')}`
-        : 'No topics open',
-    [openTopics]
-  );
+  const openSummary = useMemo(() => {
+    const mine = myChips.map((id) => OPEN_TO_OPTIONS.find((o) => o.id === id)?.short || id);
+    return mine.length ? `You receive · ${mine.join(' · ')}` : 'No topics open for you';
+  }, [myChips]);
 
   const pickTopic = (id: string) => {
     if (locked) return;
+    if (!theirChips.includes(id as OpenToChip)) {
+      showToast(`They’re not open to that here`);
+      return;
+    }
     hapticLight();
     setDraft(promptForChip(id));
     clearGate();
+  };
+
+  const toggleMyTopic = async (id: OpenToChip) => {
+    if (!thread || busy || closed || thread.relationshipEnded) return;
+    const next = myChips.includes(id)
+      ? myChips.filter((c) => c !== id)
+      : [...myChips, id];
+    if (!next.length) {
+      showToast('Keep at least one topic on');
+      return;
+    }
+    hapticLight();
+    const openTo = formatOpenTo(next);
+    setThread({ ...thread, myOpenTo: openTo });
+    setBusy(true);
+    try {
+      const token = await getApiToken();
+      if (!token) {
+        showToast('Sign in again');
+        return;
+      }
+      const res = await api.updateNoteOpenTo(token, thread.id, openTo);
+      if (!res.ok) {
+        showToast(res.error || 'Could not update topics');
+        void load({ quiet: true });
+        return;
+      }
+      setThread(res.thread);
+      void refreshNotes();
+    } finally {
+      setBusy(false);
+    }
   };
 
   const showReport =
@@ -408,6 +449,48 @@ export default function NoteScreen() {
 
             {prefsOpen ? (
               <>
+                <Text style={styles.sectionLabel}>You receive in this Pulse</Text>
+                <Text style={styles.sectionHint}>
+                  Defaults from your profile. Change them only for this chat.
+                </Text>
+                <View style={styles.myTopicList}>
+                  {OPEN_TO_OPTIONS.map((o) => {
+                    const on = myChips.includes(o.id);
+                    return (
+                      <View key={o.id} style={styles.myTopicRow}>
+                        <View
+                          style={[styles.topicIcon, on ? styles.topicIconOn : styles.topicIconOff]}
+                        >
+                          <Ionicons
+                            name={o.icon as keyof typeof Ionicons.glyphMap}
+                            size={15}
+                            color={on ? Colors.accent : Colors.textMuted}
+                          />
+                        </View>
+                        <Text
+                          style={[styles.topicLabel, !on && styles.topicLabelOff]}
+                          numberOfLines={2}
+                        >
+                          {o.label}
+                        </Text>
+                        <Switch
+                          value={on}
+                          onValueChange={() => void toggleMyTopic(o.id)}
+                          disabled={busy || closed || !!thread?.relationshipEnded}
+                          trackColor={{
+                            false: 'rgba(255,255,255,0.12)',
+                            true: 'rgba(214,180,119,0.55)',
+                          }}
+                          thumbColor={on ? Colors.accent : '#f4f3f4'}
+                        />
+                      </View>
+                    );
+                  })}
+                </View>
+
+                <Text style={styles.sectionLabel}>
+                  {peer?.firstName ? `${peer.firstName} accepts` : 'They accept'}
+                </Text>
                 <View style={styles.topicGrid}>
                   {OPEN_TO_OPTIONS.map((o) => {
                     const on = theirChips.includes(o.id);
@@ -441,7 +524,7 @@ export default function NoteScreen() {
                 <View style={styles.blockBanner}>
                   <Ionicons name="shield-checkmark" size={14} color={Colors.accent} />
                   <Text style={styles.blockBannerTxt}>
-                    Messages outside these topics are blocked
+                    What they send you is gated by your toggles above
                   </Text>
                 </View>
               </>
@@ -732,6 +815,27 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
     fontFamily: Fonts.sans,
+  },
+  sectionLabel: {
+    color: Colors.textMuted,
+    fontSize: 11,
+    fontFamily: Fonts.sansSemi,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    marginTop: 2,
+  },
+  sectionHint: {
+    color: Colors.textMuted,
+    fontSize: 12,
+    lineHeight: 16,
+    marginTop: -6,
+  },
+  myTopicList: { gap: 8 },
+  myTopicRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 40,
   },
   topicGrid: {
     flexDirection: 'row',

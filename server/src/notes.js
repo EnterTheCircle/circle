@@ -57,6 +57,11 @@ export async function ensureNoteTables() {
     ALTER TABLE note_gate_reports ADD COLUMN IF NOT EXISTS founder_note TEXT NOT NULL DEFAULT '';
     ALTER TABLE note_gate_reports ADD COLUMN IF NOT EXISTS founder_decided_at TIMESTAMPTZ;
   `).catch(() => {});
+  // Per-chat topic prefs (seeded from each user's profile Open to).
+  await query(`
+    ALTER TABLE note_threads ADD COLUMN IF NOT EXISTS a_open_to TEXT NOT NULL DEFAULT '';
+    ALTER TABLE note_threads ADD COLUMN IF NOT EXISTS b_open_to TEXT NOT NULL DEFAULT '';
+  `).catch(() => {});
 }
 
 function pairKey(a, b) {
@@ -422,15 +427,27 @@ export function serializeThread(thread, messages, meId, peer, extras = {}) {
   };
 }
 
+function threadOpenToFor(thread, userId, profileFallback) {
+  const raw =
+    thread.a_id === userId
+      ? thread.a_open_to
+      : thread.b_id === userId
+        ? thread.b_open_to
+        : '';
+  return String(raw || '').trim() || profileFallback;
+}
+
 async function hydrateThread(thread, userId) {
   const messages = await loadMessages(thread.id);
   const peerId = thread.a_id === userId ? thread.b_id : thread.a_id;
-  const [peer, openTo, myOpenTo, rel] = await Promise.all([
+  const [peer, profilePeer, profileMe, rel] = await Promise.all([
     peerRow(peerId),
     openToFor(peerId),
     openToFor(userId),
     assertCanNote(userId, peerId, thread.intro_id || undefined),
   ]);
+  const openTo = threadOpenToFor(thread, peerId, profilePeer);
+  const myOpenTo = threadOpenToFor(thread, userId, profileMe);
   const serialized = serializeThread(thread, messages, userId, peer, { openTo, myOpenTo });
   // History stays for former participants; sending requires a live Circle/intro link.
   if (!rel.ok) {
@@ -488,17 +505,41 @@ export async function openThread(userId, peerId, introId) {
         gate.intro.id,
       ]);
     }
+    // Seed per-chat Open to from profiles once (legacy rows / empty columns).
+    if (!String(thread.a_open_to || '').trim() || !String(thread.b_open_to || '').trim()) {
+      const [aOpen, bOpen] = await Promise.all([openToFor(thread.a_id), openToFor(thread.b_id)]);
+      await query(
+        `UPDATE note_threads
+         SET a_open_to = CASE WHEN COALESCE(a_open_to, '') = '' THEN $2 ELSE a_open_to END,
+             b_open_to = CASE WHEN COALESCE(b_open_to, '') = '' THEN $3 ELSE b_open_to END,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [thread.id, aOpen, bOpen]
+      );
+    }
     const fresh = await getThread(userId, thread.id);
     return { ok: true, thread: fresh };
   }
   const id = newId('note');
   const topic = topicFromIntro(gate.intro);
   const [a, b] = [userId, peerId].sort();
+  const [aOpen, bOpen] = await Promise.all([openToFor(a), openToFor(b)]);
   try {
     await query(
-      `INSERT INTO note_threads (id, pair_key, intro_id, a_id, b_id, topic, status, expires_at)
-       VALUES ($1,$2,$3,$4,$5,$6,'open', NOW() + ($7 || ' days')::interval)`,
-      [id, key, gate.intro?.id || introId || null, a, b, topic, String(NOTE_TTL_DAYS)]
+      `INSERT INTO note_threads
+         (id, pair_key, intro_id, a_id, b_id, topic, status, expires_at, a_open_to, b_open_to)
+       VALUES ($1,$2,$3,$4,$5,$6,'open', NOW() + ($7 || ' days')::interval, $8, $9)`,
+      [
+        id,
+        key,
+        gate.intro?.id || introId || null,
+        a,
+        b,
+        topic,
+        String(NOTE_TTL_DAYS),
+        aOpen,
+        bOpen,
+      ]
     );
   } catch (err) {
     // Parallel openThread races hit UNIQUE(pair_key) — reuse the winner.
@@ -556,9 +597,10 @@ export async function sendMessage(userId, threadId, body) {
   if (privacy.allowWrites === false) {
     return { ok: false, code: 'closed', error: `${peer.firstName} isn’t taking Pulse on Circle.` };
   }
-  const openTo =
-    String(prefs.open_to || '').trim() ||
-    'Catch-up, Opportunities, Work';
+  // Per-chat topics for the recipient (fallback to their profile Open to).
+  const profileOpen =
+    String(prefs.open_to || '').trim() || 'Catch-up, Opportunities, Work';
+  const openTo = threadOpenToFor(thread, peerId, profileOpen);
   const recent = messages.slice(-4).map((m) => ({
     from: m.from_id === userId ? 'you' : peer.firstName,
     body: m.body,
@@ -809,6 +851,49 @@ export async function decideGateReport(reportId, { decision, note } = {}) {
     [reportId]
   );
   return { ok: true, report: serializeGateReport(fresh[0]) };
+}
+
+const OPEN_TO_IDS = ['Catch-up', 'Opportunities', 'Work', 'Events', 'Advice'];
+const OPEN_TO_DEFAULT = 'Catch-up, Opportunities, Work';
+
+/** Normalize Open-to chip list; keep at least one topic. */
+export function normalizeOpenTo(raw) {
+  const lower = String(raw || '').toLowerCase();
+  const hits = [];
+  for (const id of OPEN_TO_IDS) {
+    if (lower.includes(id.toLowerCase())) hits.push(id);
+  }
+  // Aliases
+  if (/\bcatch/.test(lower) && !hits.includes('Catch-up')) hits.unshift('Catch-up');
+  if (/\bopportunit|\bintro/.test(lower) && !hits.includes('Opportunities')) hits.push('Opportunities');
+  if (/\bwork/.test(lower) && !hits.includes('Work')) hits.push('Work');
+  if (/\bevent/.test(lower) && !hits.includes('Events')) hits.push('Events');
+  if (/\badvice|\bmentor/.test(lower) && !hits.includes('Advice')) hits.push('Advice');
+  const ordered = OPEN_TO_IDS.filter((id) => hits.includes(id));
+  return (ordered.length ? ordered : OPEN_TO_DEFAULT.split(', ')).join(', ');
+}
+
+/** Update what *I* accept in this Pulse (does not change the peer's prefs). */
+export async function updateThreadOpenTo(userId, threadId, openToRaw) {
+  const { rows } = await query(`SELECT * FROM note_threads WHERE id = $1`, [threadId]);
+  const raw = rows[0];
+  if (!raw || (raw.a_id !== userId && raw.b_id !== userId)) {
+    return { ok: false, error: 'Not found' };
+  }
+  const openTo = normalizeOpenTo(openToRaw);
+  if (raw.a_id === userId) {
+    await query(`UPDATE note_threads SET a_open_to = $2, updated_at = NOW() WHERE id = $1`, [
+      threadId,
+      openTo,
+    ]);
+  } else {
+    await query(`UPDATE note_threads SET b_open_to = $2, updated_at = NOW() WHERE id = $1`, [
+      threadId,
+      openTo,
+    ]);
+  }
+  const thread = await getThread(userId, threadId);
+  return { ok: true, thread };
 }
 
 /** Either side can close — stops new messages until someone opens again. */

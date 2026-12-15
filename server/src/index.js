@@ -68,6 +68,7 @@ import {
   listGateReports,
   reportGateMistake,
   sendMessage,
+  updateThreadOpenTo,
 } from './notes.js';
 import { activityLog, productKpis } from './founderOps.js';
 
@@ -1955,6 +1956,21 @@ app.post('/notes/:id/messages', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ ok: false, error: 'Could not send.' });
+  }
+});
+
+/** Per-chat Open to — what I accept in this Pulse (defaults from profile). */
+app.put('/notes/:id/open-to', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const openTo = String(req.body.openTo ?? req.body.open_to ?? '');
+    const result = await updateThreadOpenTo(user.id, req.params.id, openTo);
+    if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
+    res.json({ ok: true, thread: result.thread });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not update topics.' });
   }
 });
 
