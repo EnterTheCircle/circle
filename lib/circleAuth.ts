@@ -200,8 +200,8 @@ function sessionFromApiUser(user: Record<string, string>, token: string): Circle
     name: user.name,
     username: user.username,
     phone: user.phone,
-    channel: user.channel as CircleChannel | undefined,
-    credential: user.credential,
+    channel: 'mycircle',
+    credential: '',
     token,
   };
 }
@@ -224,13 +224,9 @@ export async function signUp(input: {
   const phoneRaw = input.phone.trim();
   const phoneDigits = normalizePhoneDigits(phoneRaw);
   const password = input.password;
-  const channel = input.channel;
-  const credential =
-    channel === 'mycircle'
-      ? ''
-      : channel === 'whatsapp' || channel === 'imessage'
-        ? phoneRaw || input.credential.trim()
-        : input.credential.trim();
+  // Product: Circle Notes only — ignore any off-app channel from the client.
+  const channel: CircleChannel = 'mycircle';
+  const credential = '';
   const location = (input.location || '').trim();
   const optionalEmail = (input.email || '').trim().toLowerCase();
   const name = `${firstName} ${lastName}`.trim();
@@ -307,9 +303,7 @@ export async function signUp(input: {
 
   const id = `u_${Date.now().toString(36)}`;
   const passwordHash = await hashPassword(password, id);
-  const email =
-    optionalEmail ||
-    (channel === 'email' ? credential.toLowerCase() : `${username}@circle.local`);
+  const email = optionalEmail || `${username}@circle.local`;
   const user: CircleUser = {
     id,
     email,

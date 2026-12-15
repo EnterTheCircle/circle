@@ -46,7 +46,8 @@ export function publicUser(row) {
     firstName: row.first_name,
     lastName: row.last_name,
     phone: row.phone || '',
-    channel: row.channel,
-    credential: row.credential,
+    // Reach-out is Circle Notes only — never expose a preferred off-app channel.
+    channel: 'mycircle',
+    credential: '',
   };
 }

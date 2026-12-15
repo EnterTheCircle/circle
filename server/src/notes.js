@@ -9,10 +9,6 @@ export const NOTE_STREAK = 2;
 /** Auto-end chats with no activity for this many days. */
 export const NOTE_TTL_DAYS = 5;
 
-const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
-const URL_RE = /https?:\/\/|www\.|linkedin\.com\/in|calendly\.com|cal\.com|wa\.me\//i;
-const PHONE_RE = /(?:\+?\d[\d\s().-]{8,}\d)/;
-
 export async function ensureNoteTables() {
   await query(`
     CREATE TABLE IF NOT EXISTS note_threads (
@@ -79,15 +75,8 @@ export function heuristicCheck(body) {
   if (text.length > NOTE_MAX) {
     return { ok: false, code: 'too_long', reason: `Keep it under ${NOTE_MAX} characters.` };
   }
-  if (EMAIL_RE.test(text)) {
-    return { ok: false, code: 'contact_ask', reason: 'Leave email off Circle — share a channel later if you both want.' };
-  }
-  if (URL_RE.test(text)) {
-    return { ok: false, code: 'pitch', reason: 'Links feel like a pitch. Say it in a sentence instead.' };
-  }
-  if (PHONE_RE.test(text)) {
-    return { ok: false, code: 'contact_ask', reason: 'Don’t share a phone number here — keep that off Circle.' };
-  }
+  // Email, phone, LinkedIn, and personal links are allowed in Circle Notes.
+  // Topic / pitch gating still applies via Open to + AI.
   return { ok: true, code: 'ok', reason: '' };
 }
 
@@ -150,8 +139,9 @@ export async function aiCheck({ body, topic, recent, peerName }) {
   const system = `You gate short notes on Circle before the other person ever sees them.
 Allowed topics are everything listed in Open to. A note may use ANY one of them. Do not limit it to the first topic.
 Open to may include: Catch up, Professional opportunities, Work-related discussions, Event invitations, Advice and mentorship (and legacy Intros).
-Block only topics they did not select, cold pitches, recruiting, fundraising, dating, asks for email or phone, links, or moving the chat off Circle.
-Return ONLY JSON: {"ok":true|false,"code":"ok"|"off_topic"|"pitch"|"contact_ask"|"spam","reason":"max 90 chars, kind, second person"}`;
+Sharing email, phone, LinkedIn, or other personal contact details inside Circle Notes is ALLOWED — do not block for that.
+Block only: topics they did not select, cold pitches, recruiting spam, fundraising spam, dating, or clearly off-topic notes.
+Return ONLY JSON: {"ok":true|false,"code":"ok"|"off_topic"|"pitch"|"spam","reason":"max 90 chars, kind, second person"}`;
   const user = `Open to (any one of these is enough): ${topic || 'Catch-up, Opportunities, Work'}
 Peer: ${peerName || 'them'}
 Recent:
@@ -598,7 +588,8 @@ export async function agentReviewGateReport(reportId) {
     const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
     const system = `You review Circle Notes that were blocked, then flagged by the sender as a mistake.
 Circle Notes are short, on-topic, reciprocal. Open to topics may include Catch up, Professional opportunities, Work-related discussions, Event invitations, Advice and mentorship.
-Recommend "allow" only if the draft clearly fits at least one selected Open to topic and is not a pitch, recruit spam, fundraising, dating, or asking for email/phone/links.
+Recommend "allow" only if the draft clearly fits at least one selected Open to topic and is not a pitch, recruit spam, fundraising, or dating.
+Sharing email, phone, LinkedIn, or personal links inside the note is ALLOWED — do not block for that.
 Recommend "block" if it clearly violates those rules.
 Recommend "unsure" when judgment is close.
 Return ONLY JSON: {"verdict":"allow"|"block"|"unsure","reason":"max 140 chars","confidence":0-1}`;

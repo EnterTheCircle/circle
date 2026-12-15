@@ -1,4 +1,3 @@
-import { Linking } from 'react-native';
 import { defaultAvatar, hasRealPhoto, isGeneratedPhoto } from '@/lib/avatars';
 import { locationStateAbbr as usStateAbbr } from '@/lib/usLocations';
 
@@ -1123,21 +1122,21 @@ const PROFILE_EXTRAS: Record<
     >
   >
 > = {
-  misha: { contactChannel: 'whatsapp', contactHandle: '+15551230001', discoverable: 'extended' },
-  james: { contactChannel: 'linkedin', contactHandle: 'jameschen-vc', discoverable: 'extended' },
-  daniel: { contactChannel: 'linkedin', contactHandle: 'daniel-roberts-ib', discoverable: 'direct' },
-  'alex-morgan': { contactChannel: 'whatsapp', contactHandle: '+15551230088', discoverable: 'extended' },
-  david: { contactChannel: 'imessage', contactHandle: '+15551230111', discoverable: 'extended', ghostToSecond: true },
+  misha: { contactChannel: 'mycircle', contactHandle: '', discoverable: 'extended' },
+  james: { contactChannel: 'mycircle', contactHandle: '', discoverable: 'extended' },
+  daniel: { contactChannel: 'mycircle', contactHandle: '', discoverable: 'direct' },
+  'alex-morgan': { contactChannel: 'mycircle', contactHandle: '', discoverable: 'extended' },
+  david: { contactChannel: 'mycircle', contactHandle: '', discoverable: 'extended', ghostToSecond: true },
   olivia: {
-    contactChannel: 'email',
-    contactHandle: 'olivia@martinrealty.nyc',
+    contactChannel: 'mycircle',
+    contactHandle: '',
     discoverable: 'extended',
     ghostToSecond: true,
   },
-  sophie: { contactChannel: 'imessage', contactHandle: '+15551230222', discoverable: 'extended', ghostToSecond: true },
-  michael: { contactChannel: 'whatsapp', contactHandle: '+15551230444', discoverable: 'direct' },
-  priya: { contactChannel: 'linkedin', contactHandle: 'priya-sharma-ds', discoverable: 'hidden', showProfession: true },
-  rahul: { contactChannel: 'whatsapp', contactHandle: '+15551230555', discoverable: 'extended' },
+  sophie: { contactChannel: 'mycircle', contactHandle: '', discoverable: 'extended', ghostToSecond: true },
+  michael: { contactChannel: 'mycircle', contactHandle: '', discoverable: 'direct' },
+  priya: { contactChannel: 'mycircle', contactHandle: '', discoverable: 'hidden', showProfession: true },
+  rahul: { contactChannel: 'mycircle', contactHandle: '', discoverable: 'extended' },
 };
 
 /** Mutual contacts who can introduce you to this person (one Discover row each). */
@@ -1285,7 +1284,7 @@ export function channelLabel(ch: ContactChannel): string {
   }
 }
 
-/** Warm note the bridge sends to the target after approving (opens in their preferred app). */
+/** Warm note the bridge sends to the target after approving (stays in Circle Notes). */
 export function buildBridgeIntroMessage(
   bridgeName: string,
   requesterName: string,
@@ -1314,66 +1313,14 @@ export function buildIntroMessage(from: string, mutual: string, target: Person, 
 }
 
 /**
- * Opens the person's preferred third-party channel (WhatsApp, LinkedIn, email, iMessage).
- * MyCircle itself never hosts chat — it only hands off to their chosen app.
+ * Reach-out is Circle Notes only — never hand off to WhatsApp / LinkedIn / email / iMessage.
+ * Callers should route to `/note/[id]`; this stays as a safe no-op for legacy imports.
  */
 export async function openPreferredChannel(
-  person: Person,
-  message: string,
-  opts?: { subject?: string }
+  _person: Person,
+  _message: string,
+  _opts?: { subject?: string }
 ): Promise<'opened' | 'unavailable' | 'mycircle'> {
-  const channel = person.contactChannel || 'mycircle';
-  const handle = person.contactHandle || '';
-
-  const tryOpen = async (url: string) => {
-    try {
-      const can = await Linking.canOpenURL(url);
-      if (can) {
-        await Linking.openURL(url);
-        return true;
-      }
-    } catch {
-      /* fall through */
-    }
-    return false;
-  };
-
-  if (channel === 'whatsapp') {
-    const phone = handle.replace(/[^\d]/g, '');
-    if (!phone) return 'unavailable';
-    const ok = await tryOpen(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`);
-    return ok ? 'opened' : 'unavailable';
-  }
-
-  if (channel === 'linkedin') {
-    const slug = handle.replace(/^@/, '').trim();
-    if (!slug) return 'unavailable';
-    const ok = await tryOpen(`https://www.linkedin.com/in/${slug}`);
-    return ok ? 'opened' : 'unavailable';
-  }
-
-  if (channel === 'email') {
-    const subject = encodeURIComponent(opts?.subject || `Introduction — ${person.name}`);
-    const ok = await tryOpen(
-      `mailto:${handle}?subject=${subject}&body=${encodeURIComponent(message)}`
-    );
-    return ok ? 'opened' : 'unavailable';
-  }
-
-  if (channel === 'imessage') {
-    const phone = handle.replace(/[^\d+]/g, '') || handle;
-    // sms: works for Messages / iMessage handoff on device
-    const ok = await tryOpen(`sms:${phone}&body=${encodeURIComponent(message)}`);
-    return ok ? 'opened' : 'unavailable';
-  }
-
-  if (channel === 'discord') {
-    const clean = handle.replace(/^@/, '').trim();
-    const url = clean ? `https://discord.com/users/${encodeURIComponent(clean)}` : 'https://discord.com/app';
-    const ok = await tryOpen(url);
-    return ok ? 'opened' : 'unavailable';
-  }
-
   return 'mycircle';
 }
 

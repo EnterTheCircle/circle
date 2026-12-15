@@ -16,7 +16,6 @@ import { PrimaryButton } from '@/components/ui';
 import { IntroByPicker } from '@/components/IntroByPicker';
 import {
   Person,
-  channelLabel,
   discoverPool,
   enrichPerson,
   getPerson,
@@ -237,9 +236,6 @@ function PersonPane({
                 ? 'Confidential'
                 : `${profession}${location ? ` · ${location}` : ''}`}
           </Text>
-          {!ghost && !isConfidential(person) && person.contactChannel ? (
-            <Text style={styles.prefers}>Prefers {channelLabel(person.contactChannel)}</Text>
-          ) : null}
         </View>
       </View>
 

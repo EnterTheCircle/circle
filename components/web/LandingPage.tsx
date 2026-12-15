@@ -20,7 +20,6 @@ import { LocationPicker } from '@/components/LocationPicker';
 import { ContactPreference } from '@/components/ContactPreference';
 import { Colors, Fonts, Radii } from '@/constants/theme';
 import {
-  CircleChannel,
   getApiToken,
   checkOptionalEmail,
   checkPhone,
@@ -115,8 +114,6 @@ export default function LandingPage() {
   const [languages] = useState<string[]>([]);
   const [phone, setPhone] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
-  const [channel, setChannel] = useState<CircleChannel>('mycircle');
-  const [credential, setCredential] = useState('');
   const [city, setCity] = useState('');
   /** Sign-in / OTP identifier — phone only. */
   const [email, setEmail] = useState('');
@@ -273,16 +270,16 @@ export default function LandingPage() {
 
   const enterApp = async (
     displayName: string,
-    handle: string,
-    contactChannel: AccountState['contactChannel'] = 'mycircle',
+    _handle: string,
+    _contactChannel: AccountState['contactChannel'] = 'mycircle',
     opts?: { username?: string; phone?: string; returning?: boolean }
   ) => {
     const accountPhone = (opts?.phone || phone).trim();
     const account: AccountState = {
       phone: accountPhone,
       contactsPermission: 'undetermined',
-      contactChannel,
-      contactHandle: handle,
+      contactChannel: 'mycircle',
+      contactHandle: '',
     };
     if (opts?.returning) {
       // Returning sign-in: never overwrite the saved photo with an empty/default avatar.
@@ -380,15 +377,6 @@ export default function LandingPage() {
           setAuthError(emailError);
           return;
         }
-        if (
-          channel !== 'mycircle' &&
-          channel !== 'whatsapp' &&
-          channel !== 'imessage' &&
-          credential.trim().length < 2
-        ) {
-          setAuthError('Add how people should reach you.');
-          return;
-        }
         const otp = await sendPhoneOtp(phone.trim(), {
           purpose: 'signup',
           email: signupEmail.trim() || undefined,
@@ -441,20 +429,14 @@ export default function LandingPage() {
   const completeSignupAfterOtp = async () => {
     const fn = firstName.trim();
     const ln = lastName.trim();
-    const reachCredential =
-      channel === 'mycircle'
-        ? ''
-        : channel === 'whatsapp' || channel === 'imessage'
-          ? phone.trim()
-          : credential.trim();
     const res = await signUp({
       firstName: fn,
       lastName: ln,
       password,
       phone: phone.trim(),
       email: signupEmail.trim(),
-      channel,
-      credential: reachCredential,
+      channel: 'mycircle',
+      credential: '',
       location: city.trim(),
     });
     if (!res.ok) {
@@ -462,7 +444,7 @@ export default function LandingPage() {
       return;
     }
     clearPhoneOtp();
-    await enterApp(res.session.name, reachCredential, channel, {
+    await enterApp(res.session.name, '', 'mycircle', {
       username: res.session.username,
       phone: res.session.phone || phone.trim(),
     });
@@ -841,15 +823,7 @@ export default function LandingPage() {
                 maxLength={LIMITS.email}
                 style={styles.input}
               />
-              <ContactPreference
-                channel={channel}
-                handle={credential}
-                onChannel={(ch) => {
-                  setChannel(ch);
-                  if (ch === 'mycircle') setCredential('');
-                }}
-                onHandle={setCredential}
-              />
+              <ContactPreference />
             </>
           ) : null}
 
@@ -1516,20 +1490,6 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     marginBottom: 4,
   },
-  channelRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignSelf: 'stretch' },
-  channelPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: Colors.borderStrong,
-  },
-  channelPillOn: {
-    borderColor: 'rgba(214,180,119,0.55)',
-    backgroundColor: Colors.accentSoft,
-  },
-  channelTxt: { color: Colors.textMuted, fontSize: 12, fontWeight: '700' },
-  channelTxtOn: { color: Colors.accent },
   input: {
     alignSelf: 'stretch',
     backgroundColor: Colors.bgElevated,

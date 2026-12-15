@@ -146,9 +146,9 @@ export function rowToPerson(row, degree = 1, via, viaId, opts) {
     color: colorFor(row.id),
     initials: initials(name),
     photo: row.photo || '',
-    // Contact fields only attached for degree 1 — stripped for FoF in applyPrivacy.
-    contactChannel: degree === 1 ? row.channel || undefined : undefined,
-    contactHandle: degree === 1 ? row.credential || '' : '',
+    // Reach-out is Circle Notes only — never surface WhatsApp / iMessage / email prefs.
+    contactChannel: degree === 1 ? 'mycircle' : undefined,
+    contactHandle: '',
     username: degree === 1 ? row.username : undefined,
     layer: 'circle',
   };

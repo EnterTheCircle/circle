@@ -1012,8 +1012,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (v === undefined) continue;
       body[k] = v;
     }
-    if (patch.contactChannel !== undefined) body.contactChannel = patch.contactChannel;
-    if (patch.contactHandle !== undefined) body.contactHandle = patch.contactHandle;
+    // Circle Notes only — never persist off-app preferred channels from the client.
+    if (patch.contactChannel !== undefined || patch.contactHandle !== undefined) {
+      body.contactChannel = 'mycircle';
+      body.contactHandle = '';
+    }
     if (!Object.keys(body).length) return true;
     try {
       const token = await getApiToken();

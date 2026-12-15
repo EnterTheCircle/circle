@@ -2,14 +2,14 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Avatar, PrimaryButton } from '@/components/ui';
-import { activeCircle, channelLabel, openPreferredChannel } from '@/constants/mockData';
+import { activeCircle } from '@/constants/mockData';
 import { Colors, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { pickTodaysPerson } from '@/lib/todaysPerson';
 
 export function TodaysPersonCard() {
   const router = useRouter();
-  const { connectionRecords, markReachedOut, confirmCatchUp, showToast, profile } = useApp();
+  const { connectionRecords, markReachedOut, confirmCatchUp, showToast } = useApp();
   const [caughtUp, setCaughtUp] = useState(false);
 
   const pick = useMemo(
@@ -37,13 +37,7 @@ export function TodaysPersonCard() {
       </Pressable>
       <View style={styles.actions}>
         <PrimaryButton
-          title={
-            person.layer === 'known'
-              ? 'Add to Circle'
-              : person.contactChannel
-                ? channelLabel(person.contactChannel)
-                : 'Message'
-          }
+          title={person.layer === 'known' ? 'Add to Circle' : 'Message'}
           onPress={async () => {
             if (person.layer === 'known') {
               router.push({
@@ -53,24 +47,10 @@ export function TodaysPersonCard() {
               return;
             }
             markReachedOut(person.id);
-            const from = profile.name.split(' ')[0] || 'Hey';
-            if (!person.contactChannel || person.contactChannel === 'mycircle') {
-              router.push({
-                pathname: '/note/[id]',
-                params: { id: 'new', peerId: person.id },
-              });
-              return;
-            }
-            const result = await openPreferredChannel(
-              person,
-              `Hi ${person.firstName}, it's ${from} — thinking of you.`,
-              { subject: `Hello from ${from}` }
-            );
-            if (result === 'opened') {
-              showToast(`Opening ${channelLabel(person.contactChannel)}`);
-            } else {
-              showToast('Couldn’t open that channel');
-            }
+            router.push({
+              pathname: '/note/[id]',
+              params: { id: 'new', peerId: person.id },
+            });
           }}
           style={{ flex: 1 }}
         />

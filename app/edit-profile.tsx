@@ -7,7 +7,7 @@ import { Avatar, Chip, Input, PrimaryButton } from '@/components/ui';
 import { ContactPreference } from '@/components/ContactPreference';
 import { Colors, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
-import { initialsFromName, type ContactChannel } from '@/constants/mockData';
+import { initialsFromName } from '@/constants/mockData';
 import { formatOpenTo, OPEN_TO_OPTIONS, parseOpenTo } from '@/lib/openTo';
 import { pickProfilePhoto } from '@/lib/pickProfilePhoto';
 import { toShareablePhoto } from '@/lib/avatars';
@@ -37,10 +37,6 @@ export default function EditProfile() {
   const [interests, setInterests] = useState(profile.interests.join(', '));
   const [photo, setPhoto] = useState(profile.photo);
   const [openChips, setOpenChips] = useState<string[]>(() => parseOpenTo(profile.openTo));
-  const [contactChannel, setContactChannel] = useState<ContactChannel>(
-    account.contactChannel || 'mycircle'
-  );
-  const [contactHandle, setContactHandle] = useState(account.contactHandle || '');
   const [orbitInitials, setOrbitInitials] = useState(
     profile.orbitInitials || derivedInitials(seeded.first, seeded.last)
   );
@@ -163,15 +159,7 @@ export default function EditProfile() {
         })}
       </View>
 
-      <ContactPreference
-        channel={contactChannel}
-        handle={contactHandle}
-        onChannel={(ch) => {
-          setContactChannel(ch);
-          if (ch === 'mycircle') setContactHandle('');
-        }}
-        onHandle={setContactHandle}
-      />
+      <ContactPreference />
 
       <PrimaryButton
         title={busy ? 'Saving…' : 'Save'}
@@ -182,11 +170,10 @@ export default function EditProfile() {
             setBusy(true);
             try {
               const openTo = formatOpenTo(openChips);
-              const handle = contactChannel === 'mycircle' ? '' : contactHandle.trim();
               const sharePhoto = (await toShareablePhoto(photo)) || photo;
               updateAccount({
-                contactChannel,
-                contactHandle: handle,
+                contactChannel: 'mycircle',
+                contactHandle: '',
               });
               const ok = await updateProfile({
                 name: name || profile.name,
@@ -203,8 +190,8 @@ export default function EditProfile() {
                 orbitInitials: nameNeedsInitials(firstName)
                   ? (orbitInitials || derivedInitials(firstName, lastName)).slice(0, LIMITS.initials)
                   : '',
-                contactChannel,
-                contactHandle: handle,
+                contactChannel: 'mycircle',
+                contactHandle: '',
               });
               if (!ok) return;
               showToast('Saved');

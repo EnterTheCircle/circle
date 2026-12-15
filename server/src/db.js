@@ -20,7 +20,7 @@ export async function migrate() {
       name TEXT NOT NULL,
       first_name TEXT NOT NULL DEFAULT '',
       last_name TEXT NOT NULL DEFAULT '',
-      channel TEXT NOT NULL DEFAULT 'email',
+      channel TEXT NOT NULL DEFAULT 'mycircle',
       credential TEXT NOT NULL DEFAULT '',
       password_hash TEXT NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

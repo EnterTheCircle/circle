@@ -3,7 +3,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { useRouter } from 'expo-router';
 import { Glyph, GlyphName } from '@/components/Glyph';
 import { Avatar } from '@/components/ui';
-import { NETWORK_STATS, channelLabel, initialsFromName } from '@/constants/mockData';
+import { NETWORK_STATS, initialsFromName } from '@/constants/mockData';
 import { Colors, Radii } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { pickProfilePhoto } from '@/lib/pickProfilePhoto';
@@ -55,12 +55,6 @@ export default function ProfileWeb() {
           ) : null}
           {profileWorkLine(profile) ? (
             <Text style={styles.meta}>{profileWorkLine(profile)}</Text>
-          ) : null}
-          {account.contactChannel && account.contactChannel !== 'mycircle' ? (
-            <Text style={styles.meta}>
-              {channelLabel(account.contactChannel)}
-              {account.contactHandle ? ` · ${account.contactHandle}` : ''}
-            </Text>
           ) : null}
           <View style={styles.interestRow}>
             {profile.interests.map((i) => (

@@ -1,77 +1,30 @@
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Chip, Input } from '@/components/ui';
 import { CircleMark } from '@/components/Logo';
-import { ContactChannel, channelLabel } from '@/constants/mockData';
 import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
-import { LIMITS } from '@/lib/inputLimits';
-
-const OTHER: ContactChannel[] = ['whatsapp', 'imessage', 'linkedin', 'email', 'discord'];
 
 const NOTE_RULES: { ok: boolean; text: string }[] = [
   { ok: true, text: 'No more than two from the same side' },
   { ok: true, text: 'Always within topics you select' },
+  { ok: true, text: 'You can share email or LinkedIn in the note' },
   { ok: false, text: 'No cold messaging' },
 ];
 
-function handlePlaceholder(channel: ContactChannel) {
-  switch (channel) {
-    case 'linkedin':
-      return 'linkedin.com/in/you';
-    case 'email':
-      return 'you@email.com';
-    default:
-      return '+1 555 123 4567';
-  }
-}
-
-function handleLabel(channel: ContactChannel) {
-  switch (channel) {
-    case 'linkedin':
-      return 'LinkedIn';
-    case 'whatsapp':
-      return 'WhatsApp number';
-    case 'imessage':
-      return 'iMessage number';
-    case 'email':
-      return 'Email';
-    default:
-      return 'Handle';
-  }
-}
-
-export function ContactPreference({
-  channel,
-  handle,
-  onChannel,
-  onHandle,
-}: {
-  channel: ContactChannel;
-  handle: string;
-  onChannel: (ch: ContactChannel) => void;
-  onHandle: (v: string) => void;
-}) {
-  const circleOn = channel === 'mycircle';
-  const [ownOpen, setOwnOpen] = useState(!circleOn);
-
+/**
+ * Reach-out is Circle Notes only — no WhatsApp / iMessage / email picker.
+ */
+export function ContactPreference() {
   return (
     <View style={styles.wrap}>
       <Text style={styles.label}>How people reach you</Text>
-
-      <Pressable
-        onPress={() => {
-          onChannel('mycircle');
-          setOwnOpen(false);
-        }}
-        style={[styles.circleCard, circleOn && styles.circleCardOn]}
-      >
+      <View style={[styles.circleCard, styles.circleCardOn]}>
         <View style={styles.mark} pointerEvents="none">
           <CircleMark size={34} />
         </View>
         <View style={styles.circleHead}>
           <Text style={styles.circleTitle}>Circle Notes</Text>
-          {circleOn ? <Text style={styles.defaultTag}>Default</Text> : null}
+          <Text style={styles.defaultTag}>Only</Text>
         </View>
         {NOTE_RULES.map((r, i) => (
           <View key={r.text} style={[styles.rule, i === NOTE_RULES.length - 1 && styles.ruleLast]}>
@@ -85,59 +38,7 @@ export function ContactPreference({
             <Text style={[styles.ruleTxt, !r.ok && styles.ruleTxtNo]}>{r.text}</Text>
           </View>
         ))}
-      </Pressable>
-
-      <Pressable
-        onPress={() => setOwnOpen((v) => !v)}
-        style={styles.ownHit}
-        accessibilityRole="button"
-        accessibilityState={{ expanded: ownOpen }}
-      >
-        <Text style={styles.also}>Use something else</Text>
-        <Ionicons
-          name={ownOpen ? 'chevron-up' : 'chevron-down'}
-          size={16}
-          color={Colors.textMuted}
-        />
-      </Pressable>
-      {ownOpen ? (
-        <View style={styles.ownBody}>
-          <View style={styles.row}>
-            {OTHER.map((ch) => (
-              <Chip
-                key={ch}
-                label={channelLabel(ch)}
-                active={channel === ch}
-                onPress={() => onChannel(ch)}
-              />
-            ))}
-          </View>
-          {!circleOn ? (
-            <View style={{ marginTop: 10 }}>
-              <Text style={styles.label}>{handleLabel(channel)}</Text>
-              <Input
-                value={handle}
-                onChangeText={onHandle}
-                placeholder={handlePlaceholder(channel)}
-                maxLength={LIMITS.handle}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType={channel === 'email' ? 'email-address' : 'default'}
-                autoComplete={
-                  channel === 'email' ? 'email' : channel === 'linkedin' ? 'username' : 'tel'
-                }
-                textContentType={
-                  channel === 'email'
-                    ? 'emailAddress'
-                    : channel === 'linkedin'
-                      ? 'username'
-                      : 'telephoneNumber'
-                }
-              />
-            </View>
-          ) : null}
-        </View>
-      ) : null}
+      </View>
     </View>
   );
 }
@@ -161,7 +62,7 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
     paddingLeft: Spacing.md,
     paddingRight: Spacing.md,
-    marginBottom: 14,
+    marginBottom: 4,
   },
   circleCardOn: {
     borderColor: 'rgba(214,180,119,0.55)',
@@ -200,44 +101,21 @@ const styles = StyleSheet.create({
   },
   ruleLast: { marginBottom: 0 },
   ruleIcon: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 1,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
+    marginTop: 1,
   },
-  ruleOk: {
-    borderColor: 'rgba(214,180,119,0.55)',
-    backgroundColor: 'rgba(214,180,119,0.12)',
-  },
-  ruleNo: {
-    borderColor: 'rgba(248,113,113,0.4)',
-    backgroundColor: 'rgba(248,113,113,0.1)',
-  },
+  ruleOk: { backgroundColor: 'rgba(214,180,119,0.2)' },
+  ruleNo: { backgroundColor: 'rgba(248,113,113,0.18)' },
   ruleTxt: {
+    flex: 1,
     color: Colors.textSecondary,
     fontSize: 13,
     lineHeight: 18,
     fontFamily: Fonts.sans,
-    flex: 1,
   },
-  ruleTxtNo: {
-    color: Colors.textMuted,
-  },
-  ownHit: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 10,
-  },
-  also: {
-    color: Colors.textMuted,
-    fontSize: 11,
-    letterSpacing: 1.2,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-  },
-  ownBody: { marginTop: 2, marginBottom: 4 },
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  ruleTxtNo: { color: Colors.textMuted },
 });

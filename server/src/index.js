@@ -279,11 +279,9 @@ app.post('/auth/signup', async (req, res) => {
       .toLowerCase()
       .replace(/^@/, '');
     const password = String(req.body.password || '');
-    // Default messaging is Circle Notes; off-app channels are opt-in only.
-    const rawChannel = String(req.body.channel || 'mycircle').trim().toLowerCase();
-    const channel = rawChannel || 'mycircle';
-    const credential =
-      channel === 'mycircle' ? '' : String(req.body.credential || '').trim();
+    // Reach-out is Circle Notes only — ignore any off-app channel from clients.
+    const channel = 'mycircle';
+    const credential = '';
     const location = String(req.body.location || '').trim();
     const optionalEmail = String(req.body.email || '').trim().toLowerCase();
     const phoneE164 = toE164(req.body.phone || '');
@@ -382,9 +380,7 @@ app.post('/auth/signup', async (req, res) => {
     }
 
     const id = newId('u');
-    const email =
-      optionalEmail ||
-      (channel === 'email' ? credential.toLowerCase() : `${username}@circle.local`);
+    const email = optionalEmail || `${username}@circle.local`;
     const passwordHash = hashPassword(password, id);
 
     await query(
@@ -1163,11 +1159,8 @@ app.put('/me/profile', async (req, res) => {
     ]
   );
 
-  const contactChannel = String(b.contactChannel || b.channel || '').trim();
-  const contactHandle = has('contactHandle') || has('credential')
-    ? String(b.contactHandle ?? b.credential ?? '')
-    : null;
-  if (name || contactChannel || contactHandle != null) {
+  // Circle Notes only — clear any legacy WhatsApp / iMessage / email preference.
+  if (name || has('contactChannel') || has('channel') || has('contactHandle') || has('credential')) {
     const first = name ? name.split(/\s+/)[0] || '' : null;
     const last = name ? name.split(/\s+/).slice(1).join(' ') : null;
     await query(
@@ -1175,10 +1168,10 @@ app.put('/me/profile', async (req, res) => {
        SET name = COALESCE($2, name),
            first_name = COALESCE($3, first_name),
            last_name = COALESCE($4, last_name),
-           channel = COALESCE(NULLIF($5, ''), channel),
-           credential = COALESCE($6, credential)
+           channel = 'mycircle',
+           credential = ''
        WHERE id = $1`,
-      [user.id, name, first, last, contactChannel, contactHandle]
+      [user.id, name, first, last]
     );
   }
 

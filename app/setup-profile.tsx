@@ -8,7 +8,7 @@ import { LocationPicker } from '@/components/LocationPicker';
 import { Avatar, Chip, PrimaryButton } from '@/components/ui';
 import { ContactPreference } from '@/components/ContactPreference';
 import { Logo } from '@/components/Logo';
-import { defaultAvatar, initialsFromName, type ContactChannel } from '@/constants/mockData';
+import { defaultAvatar, initialsFromName } from '@/constants/mockData';
 import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { hasRealPhoto, toShareablePhoto } from '@/lib/avatars';
@@ -54,10 +54,6 @@ export default function SetupProfileScreen() {
   const [pronouns, setPronouns] = useState(profile.pronouns || '');
   const [busy, setBusy] = useState(false);
   const [openChips, setOpenChips] = useState<string[]>(() => parseOpenTo(profile.openTo));
-  const [contactChannel, setContactChannel] = useState<ContactChannel>(
-    account.contactChannel || 'mycircle'
-  );
-  const [contactHandle, setContactHandle] = useState(account.contactHandle || '');
   const [orbitInitials, setOrbitInitials] = useState(
     profile.orbitInitials || derivedInitials(seeded.firstName, seeded.lastName)
   );
@@ -81,8 +77,8 @@ export default function SetupProfileScreen() {
         const nextAccount = {
           ...account,
           phone: phone.trim(),
-          contactChannel,
-          contactHandle: contactChannel === 'mycircle' ? '' : contactHandle.trim(),
+          contactChannel: 'mycircle' as const,
+          contactHandle: '',
         };
         updateAccount(nextAccount);
         const shareable = (await toShareablePhoto(photo)) || photo;
@@ -99,8 +95,8 @@ export default function SetupProfileScreen() {
           orbitInitials: nameNeedsInitials(firstName)
             ? (orbitInitials || derivedInitials(firstName, lastName)).slice(0, LIMITS.initials)
             : '',
-          contactChannel,
-          contactHandle: nextAccount.contactHandle,
+          contactChannel: 'mycircle',
+          contactHandle: '',
         });
         if (!ok) {
           showToast('Could not save profile — try again');
@@ -278,15 +274,7 @@ export default function SetupProfileScreen() {
         })}
       </View>
 
-      <ContactPreference
-        channel={contactChannel}
-        handle={contactHandle}
-        onChannel={(ch) => {
-          setContactChannel(ch);
-          if (ch === 'mycircle') setContactHandle('');
-        }}
-        onHandle={setContactHandle}
-      />
+      <ContactPreference />
 
       <PrimaryButton
         title={busy ? 'Saving…' : 'Continue'}

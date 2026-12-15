@@ -4,7 +4,6 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Logo } from '@/components/Logo';
 import { PrimaryButton } from '@/components/ui';
-import { ContactChannel } from '@/constants/mockData';
 import { ContactPreference } from '@/components/ContactPreference';
 import { Colors, Radii } from '@/constants/theme';
 import { AccountState, ContactsPermissionState, useApp } from '@/context/AppContext';
@@ -14,15 +13,9 @@ export default function SignupWeb() {
   const [phone, setPhone] = useState('');
   const [contactsPermission, setContactsPermission] =
     useState<ContactsPermissionState>('undetermined');
-  const [contactChannel, setContactChannel] = useState<ContactChannel>('mycircle');
-  const [contactHandle, setContactHandle] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const canContinue = useMemo(() => {
-    const phoneOk = phone.replace(/\D/g, '').length >= 10;
-    if (contactChannel === 'mycircle') return phoneOk;
-    return phoneOk && contactHandle.trim().length >= 3;
-  }, [phone, contactChannel, contactHandle]);
+  const canContinue = useMemo(() => phone.replace(/\D/g, '').length >= 10, [phone]);
 
   const requestContacts = () => {
     setContactsPermission('granted');
@@ -35,8 +28,8 @@ export default function SignupWeb() {
     const account: AccountState = {
       phone: phone.trim(),
       contactsPermission,
-      contactChannel,
-      contactHandle: contactHandle.trim(),
+      contactChannel: 'mycircle',
+      contactHandle: '',
     };
     try {
       await completeSignup(account);
@@ -74,7 +67,7 @@ export default function SignupWeb() {
 
       <ScrollView style={styles.formCol} contentContainerStyle={styles.formInner}>
         <Text style={styles.formTitle}>Create your circle</Text>
-        <Text style={styles.formSub}>Phone · contacts · how people should reach you after an intro.</Text>
+        <Text style={styles.formSub}>Phone · contacts · Circle Notes after an intro.</Text>
 
         <Text style={styles.label}>Phone number</Text>
         <TextInput
@@ -103,15 +96,7 @@ export default function SignupWeb() {
           </View>
         </Pressable>
 
-        <ContactPreference
-          channel={contactChannel}
-          handle={contactHandle}
-          onChannel={(ch) => {
-            setContactChannel(ch);
-            if (ch === 'mycircle') setContactHandle('');
-          }}
-          onHandle={setContactHandle}
-        />
+        <ContactPreference />
 
         <PrimaryButton
           title={busy ? 'Saving…' : 'Continue'}

@@ -5,10 +5,8 @@ import { Avatar, PrimaryButton } from '@/components/ui';
 import { ShareContactConfirm } from '@/components/ShareContactConfirm';
 import {
   IntroRequest,
-  channelLabel,
   getPerson,
   isActionableReceivedIntro,
-  openPreferredChannel,
 } from '@/constants/mockData';
 import { Colors, Fonts, Radii } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
@@ -167,20 +165,15 @@ export default function IntroductionsWeb() {
   };
 
   const messageRevealed = async (item: IntroRequest) => {
-    const target = getPerson(item.toId);
-    if (!target?.contactHandle && !item.channelRevealed) {
-      showToast('Contact not shared yet');
+    const peerId = item.viewerRole === 'target' ? item.fromId : item.toId;
+    if (!peerId || !item.channelRevealed) {
+      showToast('Notes open after they share');
       return;
     }
-    const from = profile.name.split(' ')[0] || 'Hi';
-    if (!target) return;
-    const result = await openPreferredChannel(
-      target,
-      `Hi ${target.firstName}, ${from} here via Circle.`,
-      { subject: `Hello from ${from}` }
-    );
-    if (result === 'opened') showToast(channelLabel(target.contactChannel || 'mycircle'));
-    else showToast('Preferred channel not available');
+    router.push({
+      pathname: '/note/[id]',
+      params: { id: 'new', peerId, introId: item.id },
+    });
   };
 
   const onTapShareOrApprove = (item: IntroRequest) => {

@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Avatar } from '@/components/ui';
-import { NETWORK_STATS, channelLabel, initialsFromName } from '@/constants/mockData';
+import { NETWORK_STATS, initialsFromName } from '@/constants/mockData';
 import { Colors, Fonts, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { pickProfilePhoto } from '@/lib/pickProfilePhoto';
@@ -73,12 +73,6 @@ function ProfileNative() {
         ) : null}
         {profileWorkLine(profile) ? (
           <Text style={styles.meta}>{profileWorkLine(profile)}</Text>
-        ) : null}
-        {account.contactChannel && account.contactChannel !== 'mycircle' ? (
-          <Text style={styles.meta}>
-            {channelLabel(account.contactChannel)}
-            {account.contactHandle ? ` · ${account.contactHandle}` : ''}
-          </Text>
         ) : null}
         <View style={styles.interestRow}>
           {profile.interests.map((i) => (
