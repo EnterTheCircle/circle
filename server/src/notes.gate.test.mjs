@@ -1,6 +1,6 @@
 /**
  * Run: node server/src/notes.gate.test.mjs
- * Every note must pass the same gate — no continued-chat bypass.
+ * Keyword/heuristic gate — same rules for every message.
  */
 import { gateNoteBody } from './notes.js';
 
@@ -8,18 +8,18 @@ const open = 'Catch-up, Opportunities, Work';
 const events = 'Catch-up, Opportunities, Work, Events';
 
 const cases = [
-  ['Hey let’s party', open, null, false],
-  ['Hi let’s party', open, null, false],
-  ['Hey let’s party', events, null, true],
-  ['H how are you', open, null, true],
-  ['Hi how are you', open, null, true],
   ['Hey', open, null, true],
+  ['Hi how are you', open, null, true],
   ['Want to catch up next week?', open, null, true],
-  ['Open role on my team', open, null, true],
+  ['Saw an open role that might be a fit', open, null, true],
+  ['Hey let’s party', open, null, false],
+  ['Hey let’s party', events, null, true],
   ['Drinks tonight?', open, null, false],
   ['Random gibberish xyz', open, null, false],
   ['Random gibberish xyz', open, { ok: true, code: 'ok', reason: '' }, false],
-  ['Want to catch up?', open, { ok: false, code: 'spam', reason: 'Looks like spam.' }, false],
+  ['Hey', open, { ok: false, code: 'off_topic', reason: 'No topic.' }, true],
+  ['Saw an open role', open, { ok: false, code: 'pitch', reason: 'Cold pitch.' }, true],
+  ['Buy crypto now', open, { ok: false, code: 'spam', reason: 'Spam.' }, false],
   ['Here is my email you@x.com — catching up', open, null, true],
 ];
 

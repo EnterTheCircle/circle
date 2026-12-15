@@ -158,8 +158,9 @@ export function allowedByOpenTo(body, openTo) {
 
 /**
  * Same gate for every message — no first-message / continued-chat bypass.
- * Order: hard heuristic → Open to keywords → AI can only further block (never widen).
- * When AI is unavailable, keywords decide.
+ * Order: hard heuristic → must fit Open to → AI can further block (never widen).
+ * When keywords clearly match Open to, ignore soft AI "off_topic" (model overreach);
+ * still honor AI pitch/spam rejects. When AI is unavailable, keywords decide.
  */
 export function gateNoteBody(body, openTo, ai = null) {
   const open =
@@ -169,18 +170,34 @@ export function gateNoteBody(body, openTo, ai = null) {
     return { ok: false, code: heur.code, error: heur.reason };
   }
   const topicOk = allowedByOpenTo(body, open);
-  if (ai && !ai.ok) {
-    return {
-      ok: false,
-      code: ai.code || 'off_topic',
-      error: `${ai.reason || 'That doesn’t fit this conversation.'} They’re open to ${open}. Not sent.`,
-    };
-  }
   if (!topicOk) {
     return {
       ok: false,
-      code: 'off_topic',
-      error: `Stay on what they’re open to: ${open}. Not sent.`,
+      code: (ai && !ai.ok && ai.code) || 'off_topic',
+      error:
+        ai && !ai.ok && ai.reason
+          ? `${ai.reason} They’re open to ${open}. Not sent.`
+          : `Stay on what they’re open to: ${open}. Not sent.`,
+    };
+  }
+  // Keywords already matched a selected topic — only hard AI rejects (pitch/spam) can veto.
+  // Soft AI "off_topic" is ignored here (model often over-blocks greetings / role shares).
+  if (ai && !ai.ok && (ai.code === 'pitch' || ai.code === 'spam')) {
+    const allow = open.toLowerCase();
+    const oppOpen = /opportunit|intro/.test(allow);
+    const looksLikeRoleShare =
+      oppOpen &&
+      /\b(role|hiring|job|position|opening|opportunit|might be a fit|a fit|intro)\b/i.test(
+        String(body || '')
+      );
+    // Opportunities topic exists to share roles — don't treat that as a cold pitch.
+    if (ai.code === 'pitch' && looksLikeRoleShare) {
+      return { ok: true, code: 'ok', error: '' };
+    }
+    return {
+      ok: false,
+      code: ai.code,
+      error: `${ai.reason || 'That looks like spam.'} They’re open to ${open}. Not sent.`,
     };
   }
   return { ok: true, code: 'ok', error: '' };
@@ -191,12 +208,24 @@ export async function aiCheck({ body, topic, recent, peerName }) {
   if (!apiKey) return null;
   const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
   const system = `You gate short notes on Circle before the other person ever sees them.
-Allowed topics are everything listed in Open to. A note may use ANY one of them. Do not limit it to the first topic.
-Open to may include: Catch up, Professional opportunities, Work-related discussions, Event invitations, Advice and mentorship (and legacy Intros).
-Sharing email, phone, LinkedIn, or other personal contact details inside Circle Notes is ALLOWED — do not block for that.
-Catch up means checking in / reconnecting — NOT party invites, nightlife, dating, or hookups. Those require Event invitations (or are blocked).
-A greeting like "hey" plus an off-topic invite (party, drinks, date) is OFF TOPIC unless Events is selected.
-Block: topics they did not select, party/social invites without Events, cold pitches, recruiting spam, fundraising spam, dating, or clearly off-topic notes.
+Allowed topics are everything listed in Open to. A note may use ANY one of them.
+Open to may include: Catch up, Professional opportunities, Work-related discussions, Event invitations, Advice and mentorship.
+
+ALLOW when it fits a selected topic:
+- Catch up: short greetings ("Hey", "Hi", "Hello"), "how are you", checking in, reconnecting.
+- Professional opportunities: sharing a role, open job, intro, or “might be a fit” — this is ALLOWED when Opportunities is selected (not a cold pitch).
+- Work: project / meeting / collab / deadline questions.
+- Events: meetup / dinner / invite / party / drinks ONLY if Event invitations is selected.
+- Advice: mentorship / guidance questions.
+Sharing email, phone, LinkedIn, or personal links inside the note is ALLOWED.
+
+BLOCK:
+- Party / nightlife / dating / hookups when Events is NOT selected (even if the note starts with Hey/Hi).
+- Fundraising, selling a product, crypto/spam links, or recruiting spam that is clearly mass pitch.
+- Notes that fit NONE of the selected Open to topics.
+
+Do NOT block a short greeting when Catch up is selected.
+Do NOT block a job/role share when Professional opportunities is selected.
 Return ONLY JSON: {"ok":true|false,"code":"ok"|"off_topic"|"pitch"|"spam","reason":"max 90 chars, kind, second person"}`;
   const user = `Open to (any one of these is enough): ${topic || 'Catch-up, Opportunities, Work'}
 Peer: ${peerName || 'them'}
