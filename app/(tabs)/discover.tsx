@@ -159,7 +159,7 @@ function DiscoverNative() {
 
   const openNote = (p: Person) => {
     router.push({
-      pathname: '/note/[id]',
+      pathname: '/pulse/[id]',
       params: { id: 'new', peerId: p.id },
     });
   };
@@ -278,7 +278,7 @@ function DiscoverNative() {
                             openNote(person);
                           }}
                         >
-                          <Text style={styles.primaryTxt}>Message</Text>
+                          <Text style={styles.primaryTxt}>Pulse</Text>
                         </Pressable>
                       ) : null}
                       <Pressable
@@ -303,8 +303,8 @@ function DiscoverNative() {
                         >
                           <Text style={styles.primaryTxt}>
                             {hasActiveMessageLink(person.id, notes)
-                              ? 'Open chat'
-                              : 'Message'}
+                              ? 'Open Pulse'
+                              : 'Pulse'}
                           </Text>
                         </Pressable>
                       ) : null}

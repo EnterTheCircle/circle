@@ -72,7 +72,7 @@ export default function DiscoverWeb() {
 
   const openNote = (person: Person) => {
     router.push({
-      pathname: '/note/[id]',
+      pathname: '/pulse/[id]',
       params: { id: 'new', peerId: person.id },
     });
   };
@@ -248,7 +248,7 @@ function PersonPane({
         {isDirect ? (
           <>
             {canMessage ? (
-              <PrimaryButton title="Message" onPress={() => onMessage(person)} />
+              <PrimaryButton title="Pulse" onPress={() => onMessage(person)} />
             ) : null}
             <PrimaryButton
               title="Ask to introduce"
@@ -259,7 +259,7 @@ function PersonPane({
         ) : (
           <>
             {canMessage && !ghost ? (
-              <PrimaryButton title="Message" onPress={() => onMessage(person)} />
+              <PrimaryButton title="Pulse" onPress={() => onMessage(person)} />
             ) : null}
             {canAskIntro && !ghost ? (
               <IntroByPicker

@@ -42,7 +42,7 @@ export function ProfilePreview({
   onClose: () => void;
   saved: boolean;
   canMessage?: boolean;
-  /** False when an open Notes chat already exists with this person. */
+  /** False when an open Pulse chat already exists with this person. */
   canAskIntro?: boolean;
   preferBridgeId?: string;
   bottomInset?: number;
@@ -153,7 +153,7 @@ export function ProfilePreview({
 
         <View style={styles.actions}>
           {!hidden && canMessage && onMessage ? (
-            <PrimaryButton title="Message" onPress={onMessage} style={{ flex: 1 }} />
+            <PrimaryButton title="Pulse" onPress={onMessage} style={{ flex: 1 }} />
           ) : null}
           {!hidden ? (
             <PrimaryButton

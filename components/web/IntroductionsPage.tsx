@@ -61,19 +61,19 @@ function subtitle(item: IntroRequest, tab: 'received' | 'sent', tone: StatusTone
   const from = firstName(item.fromName);
   if (tab === 'sent') {
     if (tone === 'pending') return `You asked ${bridge} to introduce you to ${target}`;
-    if (tone === 'approved') return `${bridge} approved · waiting on ${target} to open Notes`;
+    if (tone === 'approved') return `${bridge} approved · waiting on ${target} to open Pulse`;
     if (tone === 'connected') return `${bridge} introduced you to ${target}`;
     if (tone === 'rejected') return `${bridge} declined the intro to ${target}`;
     return '';
   }
   if (item.viewerRole === 'target') {
     if (tone === 'approved') return `${from} wants to meet you · via ${bridge}`;
-    if (tone === 'connected') return `Notes open with ${from}`;
+    if (tone === 'connected') return `Pulse open with ${from}`;
     if (tone === 'rejected') return `You declined ${from}`;
     return `${from} via ${bridge}`;
   }
   if (tone === 'pending') return `${from} asked you to introduce them to ${target}`;
-  if (tone === 'approved') return `You approved · waiting on ${target} to open Notes`;
+  if (tone === 'approved') return `You approved · waiting on ${target} to open Pulse`;
   if (tone === 'connected') return `You linked ${from} and ${target}`;
   if (tone === 'rejected') return `You declined ${from} → ${target}`;
   return `${from} → ${target}`;
@@ -116,7 +116,7 @@ export default function IntroductionsWeb() {
   const router = useRouter();
   const { intros, respondIntro, showToast, profile, account, refreshIntros, notes, refreshNotes } =
     useApp();
-  const [tab, setTab] = useState<'received' | 'sent' | 'notes'>('received');
+  const [tab, setTab] = useState<'received' | 'sent' | 'pulse'>('received');
   const [shareIntro, setShareIntro] = useState<IntroRequest | null>(null);
   const [shareBusy, setShareBusy] = useState(false);
 
@@ -126,7 +126,7 @@ export default function IntroductionsWeb() {
   }, [refreshIntros, refreshNotes]);
 
   const list = useMemo(() => {
-    if (tab === 'notes') return [];
+    if (tab === 'pulse') return [];
     const filtered = dedupeIntros(intros.filter((i) => i.type === tab));
     return filtered.sort((a, b) => {
       const ra = sortRank(statusTone(a));
@@ -158,7 +158,7 @@ export default function IntroductionsWeb() {
   const noteLine = (n: NoteThreadDto) => {
     if (n.status === 'closed') return 'Chat closed';
     if (n.status === 'expired') return 'Ended · 5 days inactive';
-    if (n.relationshipEnded) return 'Notes aren’t available anymore';
+    if (n.relationshipEnded) return 'Pulse isn’t available anymore';
     if (n.waitingOnThem) return 'Waiting for their reply';
     if (n.preview) return n.preview;
     if (n.openTo) return `Open to ${n.openTo}`;
@@ -168,11 +168,11 @@ export default function IntroductionsWeb() {
   const messageRevealed = async (item: IntroRequest) => {
     const peerId = item.viewerRole === 'target' ? item.fromId : item.toId;
     if (!peerId || !item.channelRevealed) {
-      showToast('Notes open after they open a note');
+      showToast('Pulse opens after they open one');
       return;
     }
     router.push({
-      pathname: '/note/[id]',
+      pathname: '/pulse/[id]',
       params: { id: 'new', peerId, introId: item.id },
     });
   };
@@ -196,7 +196,7 @@ export default function IntroductionsWeb() {
       setShareIntro(null);
       if (peerId) {
         router.push({
-          pathname: '/note/[id]',
+          pathname: '/pulse/[id]',
           params: { id: 'new', peerId, introId },
         });
       }
@@ -221,21 +221,21 @@ export default function IntroductionsWeb() {
       <Text style={[styles.title, narrow && styles.titleNarrow]}>Intros</Text>
 
       <View style={styles.tabs}>
-        {(['received', 'sent', 'notes'] as const).map((t) => (
+        {(['received', 'sent', 'pulse'] as const).map((t) => (
           <Pressable key={t} onPress={() => setTab(t)} style={[styles.tab, tab === t && styles.tabActive]}>
             <Text style={[styles.tabText, tab === t && styles.tabTextActive]} numberOfLines={1}>
-              {t === 'received' ? 'Received' : t === 'sent' ? 'Sent' : 'Notes'}
+              {t === 'received' ? 'Received' : t === 'sent' ? 'Sent' : 'Pulse'}
             </Text>
           </Pressable>
         ))}
       </View>
 
       <ScrollView contentContainerStyle={styles.grid}>
-        {tab === 'notes'
+        {tab === 'pulse'
           ? noteThreads.map((n) => (
               <Pressable
                 key={n.id}
-                onPress={() => router.push(`/note/${n.id}`)}
+                onPress={() => router.push(`/pulse/${n.id}`)}
                 style={styles.card}
               >
                 <View style={styles.cardTop}>
@@ -299,7 +299,7 @@ export default function IntroductionsWeb() {
               {canAct ? (
                 <View style={styles.actionsCol}>
                   <PrimaryButton
-                    title={item.status === 'awaiting_target' ? 'Open note' : 'Approve'}
+                    title={item.status === 'awaiting_target' ? 'Open Pulse' : 'Approve'}
                     onPress={() => onTapShareOrApprove(item)}
                   />
                   <Pressable
@@ -314,12 +314,12 @@ export default function IntroductionsWeb() {
                 <View style={styles.actions}>
                   {['approved', 'connected'].includes(tone) && item.viewerRole !== 'bridge' ? (
                     <PrimaryButton
-                      title="Note"
+                      title="Pulse"
                       onPress={() => {
                         const peerId = item.viewerRole === 'target' ? item.fromId : item.toId;
                         if (!peerId) return;
                         router.push({
-                          pathname: '/note/[id]',
+                          pathname: '/pulse/[id]',
                           params: { id: 'new', peerId, introId: item.id },
                         });
                       }}
@@ -341,10 +341,10 @@ export default function IntroductionsWeb() {
             </View>
           );
         })}
-        {tab === 'notes' && noteThreads.length === 0 ? (
-          <Text style={styles.empty}>No notes yet. Open someone in Circle and tap Note.</Text>
+        {tab === 'pulse' && noteThreads.length === 0 ? (
+          <Text style={styles.empty}>No Pulse yet. Open someone in Circle and tap Pulse.</Text>
         ) : null}
-        {tab !== 'notes' && list.length === 0 ? (
+        {tab !== 'pulse' && list.length === 0 ? (
           <Text style={styles.empty}>
             {tab === 'received' ? 'Nothing waiting.' : 'Nothing sent yet.'}
           </Text>

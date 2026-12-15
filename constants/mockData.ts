@@ -1284,7 +1284,7 @@ export function channelLabel(ch: ContactChannel): string {
   }
 }
 
-/** Warm note the bridge sends to the target after approving (stays in Circle Notes). */
+/** Warm note the bridge sends to the target after approving (stays in Circle Pulse). */
 export function buildBridgeIntroMessage(
   bridgeName: string,
   requesterName: string,
@@ -1313,8 +1313,8 @@ export function buildIntroMessage(from: string, mutual: string, target: Person, 
 }
 
 /**
- * Reach-out is Circle Notes only — never hand off to WhatsApp / LinkedIn / email / iMessage.
- * Callers should route to `/note/[id]`; this stays as a safe no-op for legacy imports.
+ * Reach-out is Circle Pulse only — never hand off to WhatsApp / LinkedIn / email / iMessage.
+ * Callers should route to `/pulse/[id]`; this stays as a safe no-op for legacy imports.
  */
 export async function openPreferredChannel(
   _person: Person,

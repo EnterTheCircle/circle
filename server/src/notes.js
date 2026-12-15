@@ -75,11 +75,11 @@ const SOCIAL_OFFTOPIC =
 
 export function heuristicCheck(body, openTo) {
   const text = String(body || '').trim();
-  if (!text) return { ok: false, code: 'empty', reason: 'Write a short note first.' };
+  if (!text) return { ok: false, code: 'empty', reason: 'Write a short Pulse first.' };
   if (text.length > NOTE_MAX) {
     return { ok: false, code: 'too_long', reason: `Keep it under ${NOTE_MAX} characters.` };
   }
-  // Email, phone, LinkedIn, and personal links are allowed in Circle Notes.
+  // Email, phone, LinkedIn, and personal links are allowed in Circle Pulse.
   // Hard-block party/dating when Events isn’t in Open to (Catch-up is not a loophole).
   const allow = String(openTo || '').toLowerCase();
   const eventsOpen = /\bevent/.test(allow);
@@ -207,7 +207,7 @@ export async function aiCheck({ body, topic, recent, peerName }) {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) return null;
   const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
-  const system = `You gate short notes on Circle before the other person ever sees them.
+  const system = `You gate short Pulse messages on Circle before the other person ever sees them.
 Allowed topics are everything listed in Open to. A note may use ANY one of them.
 Open to may include: Catch up, Professional opportunities, Work-related discussions, Event invitations, Advice and mentorship.
 
@@ -299,7 +299,7 @@ async function findIntroBetween(a, b, introId) {
 
 export async function assertCanNote(userId, peerId, introId) {
   if (!peerId || peerId === userId) {
-    return { ok: false, error: 'Pick someone to note.' };
+    return { ok: false, error: 'Pick someone to Pulse.' };
   }
   const circle = (await areCircle(userId, peerId)) && (await areCircle(peerId, userId));
   const intro = await findIntroBetween(userId, peerId, introId);
@@ -554,7 +554,7 @@ export async function sendMessage(userId, threadId, body) {
           }
         })();
   if (privacy.allowWrites === false) {
-    return { ok: false, code: 'closed', error: `${peer.firstName} isn’t taking notes on Circle.` };
+    return { ok: false, code: 'closed', error: `${peer.firstName} isn’t taking Pulse on Circle.` };
   }
   const openTo =
     String(prefs.open_to || '').trim() ||
@@ -596,7 +596,7 @@ export async function sendMessage(userId, threadId, body) {
     [
       newId('n'),
       peerId,
-      `Note from ${fromName}`,
+      `Pulse from ${fromName}`,
       text.slice(0, 80),
       userId,
       thread.id,
@@ -656,8 +656,8 @@ export async function agentReviewGateReport(reportId) {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (apiKey) {
     const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
-    const system = `You review Circle Notes that were blocked, then flagged by the sender as a mistake.
-Circle Notes are short, on-topic, reciprocal. Open to topics may include Catch up, Professional opportunities, Work-related discussions, Event invitations, Advice and mentorship.
+    const system = `You review Circle Pulse messages that were blocked, then flagged by the sender as a mistake.
+Circle Pulse is short, on-topic, reciprocal. Open to topics may include Catch up, Professional opportunities, Work-related discussions, Event invitations, Advice and mentorship.
 Recommend "allow" only if the draft clearly fits at least one selected Open to topic and is not a pitch, recruit spam, fundraising, dating, or a party/nightlife invite when Events is not selected.
 Catch up is checking in — not "hey let's party". Sharing email, phone, LinkedIn, or personal links is ALLOWED.
 Recommend "block" if it clearly violates those rules.
@@ -835,8 +835,8 @@ export async function closeThread(userId, threadId) {
     [
       newId('n'),
       peerId,
-      `${fromName} closed the chat`,
-      'You can still open a new note later if you’re both open to it.',
+      `${fromName} closed the Pulse`,
+      'You can still open a new Pulse later if you’re both open to it.',
       userId,
       raw.id,
     ]

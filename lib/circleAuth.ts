@@ -224,7 +224,7 @@ export async function signUp(input: {
   const phoneRaw = input.phone.trim();
   const phoneDigits = normalizePhoneDigits(phoneRaw);
   const password = input.password;
-  // Product: Circle Notes only — ignore any off-app channel from the client.
+  // Product: Circle Pulse only — ignore any off-app channel from the client.
   const channel: CircleChannel = 'mycircle';
   const credential = '';
   const location = (input.location || '').trim();

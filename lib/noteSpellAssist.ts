@@ -1,5 +1,5 @@
 /**
- * Light spelling assist for Circle Notes — spelling only, not grammar.
+ * Light spelling assist for Circle Pulse — spelling only, not grammar.
  * Suggests only when something clearly looks mistyped or truncated.
  * No suggestion → send proceeds with no extra step.
  */

@@ -37,7 +37,7 @@ export function TodaysPersonCard() {
       </Pressable>
       <View style={styles.actions}>
         <PrimaryButton
-          title={person.layer === 'known' ? 'Add to Circle' : 'Message'}
+          title={person.layer === 'known' ? 'Add to Circle' : 'Pulse'}
           onPress={async () => {
             if (person.layer === 'known') {
               router.push({
@@ -48,7 +48,7 @@ export function TodaysPersonCard() {
             }
             markReachedOut(person.id);
             router.push({
-              pathname: '/note/[id]',
+              pathname: '/pulse/[id]',
               params: { id: 'new', peerId: person.id },
             });
           }}

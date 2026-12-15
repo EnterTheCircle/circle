@@ -192,7 +192,7 @@ function TabsExplain() {
       <TabRow
         icon="git-network-outline"
         title="Intros"
-        body="Ask for introductions. Notes is private messaging in Circle."
+        body="Ask for introductions. Pulse is warm reach-out in Circle — no cold email."
       />
       <TabRow
         icon="person-outline"

@@ -26,7 +26,7 @@ const STEPS = [
     kicker: 'Intros',
     title: 'Ask the mutual',
     body: 'Need a warm path? Ask someone you already trust.',
-    points: ['No cold DMs', 'Message in Circle Notes', 'Paths, not posts'],
+    points: ['No cold DMs', 'Message in Circle Pulse', 'Paths, not posts'],
   },
 ];
 

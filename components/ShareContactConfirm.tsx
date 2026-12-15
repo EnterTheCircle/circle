@@ -18,7 +18,7 @@ type Props = {
 
 /**
  * Confirm before opening an intro channel.
- * Always Circle Notes — never hand off phone / iMessage here.
+ * Always Circle Pulse — never hand off phone / iMessage here.
  */
 export function ShareContactConfirm({
   visible,
@@ -42,10 +42,11 @@ export function ShareContactConfirm({
               <Ionicons name="chatbubble-ellipses-outline" size={22} color={Colors.accent} />
             </View>
 
-            <Text style={styles.eyebrow}>Circle Notes</Text>
-            <Text style={styles.title}>Open a note with {who}?</Text>
+            <Text style={styles.eyebrow}>Circle Pulse</Text>
+            <Text style={styles.title}>Open a Pulse with {who}?</Text>
             <Text style={styles.body}>
-              {who} can message you here — only about topics you’re open to. Nothing leaves Circle.
+              Warm intro — no cold email, no cold pitches. {who} can reach you here only on topics
+              you’re open to.
             </Text>
 
             {topics.length ? (
@@ -79,7 +80,7 @@ export function ShareContactConfirm({
                 ]}
                 accessibilityRole="button"
               >
-                <Text style={styles.shareTxt}>{busy ? 'Opening…' : 'Open note'}</Text>
+                <Text style={styles.shareTxt}>{busy ? 'Opening…' : 'Open Pulse'}</Text>
               </Pressable>
             </View>
           </View>

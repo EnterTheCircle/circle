@@ -5,15 +5,15 @@ import { Colors, Fonts, Spacing } from '@/constants/theme';
 const SECTIONS: { title: string; body: string }[] = [
   {
     title: 'The product',
-    body: 'Circle helps you see real-world connections and ask for warm introductions. Reach-out happens in Circle Notes, not off-app messaging handoffs.',
+    body: 'Circle helps you see real-world connections and ask for warm introductions. Reach-out happens in Circle Pulse — warm intros, no cold email or cold pitches.',
   },
   {
     title: 'Your account',
-    body: 'You must use a phone number you control. Keep your login secure. You are responsible for content you send in Notes and intro requests.',
+    body: 'You must use a phone number you control. Keep your login secure. You are responsible for content you send in Pulse and intro requests.',
   },
   {
     title: 'Acceptable use',
-    body: 'No spam, harassment, scraping, impersonation, or attempts to bypass privacy or Notes gating. We may suspend accounts that break these rules.',
+    body: 'No spam, harassment, scraping, impersonation, or attempts to bypass privacy or Pulse gating. We may suspend accounts that break these rules.',
   },
   {
     title: 'Availability',

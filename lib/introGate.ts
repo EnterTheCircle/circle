@@ -8,7 +8,7 @@ type Messageable = {
   layer?: string | null;
 };
 
-/** Open Notes thread — can send or waiting on their reply. */
+/** Open Pulse thread — can send or waiting on their reply. */
 export function hasActiveMessageLink(
   peerId: string | undefined,
   notes: NoteLike[] | undefined
@@ -32,9 +32,9 @@ export function hasPendingIntroTo(
 }
 
 /**
- * Who can open Notes: mutual Circle Direct, or an intro that already opened
+ * Who can open Pulse: mutual Circle Direct, or an intro that already opened
  * a channel (`channel_open` / `accepted`). Not mid-approval (`awaiting_target`).
- * Known soft-adds never unlock Notes without an intro channel.
+ * Known soft-adds never unlock Pulse without an intro channel.
  */
 export function canMessagePerson(
   person: Messageable | undefined | null,

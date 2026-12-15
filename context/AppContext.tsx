@@ -1039,7 +1039,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (v === undefined) continue;
       body[k] = v;
     }
-    // Circle Notes only — never persist off-app preferred channels from the client.
+    // Circle Pulse only — never persist off-app preferred channels from the client.
     if (patch.contactChannel !== undefined || patch.contactHandle !== undefined) {
       body.contactChannel = 'mycircle';
       body.contactHandle = '';
@@ -1190,9 +1190,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         continue;
       }
       const url = isNote
-        ? `/note/${n.askId}`
+        ? `/pulse/${n.askId}`
         : opensNote && 'peerId' in opensNote
-          ? `/note/new?peerId=${encodeURIComponent(opensNote.peerId)}${
+          ? `/pulse/new?peerId=${encodeURIComponent(opensNote.peerId)}${
               opensNote.introId ? `&introId=${encodeURIComponent(opensNote.introId)}` : ''
             }`
           : n.action === 'connect' || n.action === 'invite_confirm'
@@ -1271,17 +1271,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             return false;
           }
           await refreshIntros();
-          // Reveal ghost identity once Notes are open.
+          // Reveal ghost identity once Pulse is open.
           if (action === 'accept') void refreshNetwork();
           if (action === 'decline') {
             hapticWarning();
             showToast('Declined');
           } else if (res.status === 'awaiting_target') {
             hapticSuccess();
-            showToast('Approved · waiting on them to open Notes');
+            showToast('Approved · waiting on them to open Pulse');
           } else if (res.status === 'channel_open') {
             hapticSuccess();
-            showToast('Notes open');
+            showToast('Pulse open');
           } else {
             hapticSuccess();
             showToast('Done');
@@ -1363,7 +1363,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast('Add to my Circle first — then ask for an intro');
         return false;
       }
-      // Live Notes chat (or waiting on reply) — don't ask for another intro.
+      // Live Pulse chat (or waiting on reply) — don't ask for another intro.
       if (hasActiveMessageLink(personId, notes)) {
         showToast('You already have an open chat — message them there');
         return false;

@@ -47,7 +47,7 @@ function ProfileNative() {
   const confirmDelete = () => {
     Alert.alert(
       'Delete account?',
-      'This permanently removes your profile, Circle links, and Notes. This can’t be undone.',
+      'This permanently removes your profile, Circle links, and Pulse. This can’t be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
         {

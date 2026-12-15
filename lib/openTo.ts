@@ -1,4 +1,4 @@
-/** What Circle notes are allowed to be about. Shared by profile, signup, and chat. */
+/** What Circle Pulse is allowed to be about. Shared by profile, signup, and chat. */
 
 export const OPEN_TO_OPTIONS = [
   { id: 'Catch-up', label: 'Catch up', short: 'Catch-up', icon: 'chatbubble-ellipses-outline', chip: 'Plan catch up' },
@@ -63,7 +63,7 @@ export function formatOpenTo(chips: string[]): string {
 export function promptForChip(chip: string): string {
   switch (chip) {
     case 'Opportunities':
-      return 'Saw something that might be a fit — open to a quick note?';
+      return 'Saw something that might be a fit — open to a quick Pulse?';
     case 'Work':
       return 'Wanted to ask you something work-related.';
     case 'Events':

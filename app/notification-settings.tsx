@@ -24,7 +24,7 @@ export default function NotificationSettings() {
           onToggle={() => toggleNotificationSetting('intros')}
         />
         <ToggleRow
-          label="Circle Notes"
+          label="Circle Pulse"
           value={notificationSettings.notes}
           onToggle={() => toggleNotificationSetting('notes')}
         />

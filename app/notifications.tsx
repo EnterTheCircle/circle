@@ -162,12 +162,12 @@ export default function NotificationsScreen() {
     }
     const note = noteOpenForNotification(n, intros);
     if (note && 'threadId' in note) {
-      router.push(`/note/${note.threadId}`);
+      router.push(`/pulse/${note.threadId}`);
       return;
     }
     if (note && 'peerId' in note) {
       router.push({
-        pathname: '/note/[id]',
+        pathname: '/pulse/[id]',
         params: { id: 'new', peerId: note.peerId, introId: note.introId || '' },
       });
       return;

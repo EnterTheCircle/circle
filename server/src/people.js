@@ -146,7 +146,7 @@ export function rowToPerson(row, degree = 1, via, viaId, opts) {
     color: colorFor(row.id),
     initials: initials(name),
     photo: row.photo || '',
-    // Reach-out is Circle Notes only — never surface WhatsApp / iMessage / email prefs.
+    // Reach-out is Circle Pulse only — never surface WhatsApp / iMessage / email prefs.
     contactChannel: degree === 1 ? 'mycircle' : undefined,
     contactHandle: '',
     username: degree === 1 ? row.username : undefined,

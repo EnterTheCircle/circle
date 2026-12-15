@@ -5,14 +5,15 @@ import { CircleMark } from '@/components/Logo';
 import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
 
 const NOTE_RULES: { ok: boolean; text: string }[] = [
-  { ok: true, text: 'No more than two from the same side' },
-  { ok: true, text: 'Always within topics you select' },
-  { ok: true, text: 'You can share email or LinkedIn in the note' },
+  { ok: true, text: 'Warm intros — no cold email' },
+  { ok: true, text: 'No cold sales pitches' },
+  { ok: true, text: 'Only on topics you’re open to' },
+  { ok: true, text: 'You can share email or LinkedIn in Pulse' },
   { ok: false, text: 'No cold messaging' },
 ];
 
 /**
- * Reach-out is Circle Notes only — no WhatsApp / iMessage / email picker.
+ * Reach-out is Circle Pulse only — no WhatsApp / iMessage / email picker.
  */
 export function ContactPreference() {
   return (
@@ -23,9 +24,10 @@ export function ContactPreference() {
           <CircleMark size={34} />
         </View>
         <View style={styles.circleHead}>
-          <Text style={styles.circleTitle}>Circle Notes</Text>
+          <Text style={styles.circleTitle}>Circle Pulse</Text>
           <Text style={styles.defaultTag}>Only</Text>
         </View>
+        <Text style={styles.tagline}>Warm introductions. No cold email. No cold pitches.</Text>
         {NOTE_RULES.map((r, i) => (
           <View key={r.text} style={[styles.rule, i === NOTE_RULES.length - 1 && styles.ruleLast]}>
             <View style={[styles.ruleIcon, r.ok ? styles.ruleOk : styles.ruleNo]}>
@@ -78,7 +80,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginBottom: 12,
+    marginBottom: 6,
     paddingRight: 40,
   },
   circleTitle: {
@@ -92,6 +94,14 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontFamily: Fonts.sansSemi,
     letterSpacing: 0.6,
+  },
+  tagline: {
+    color: Colors.textSecondary,
+    fontSize: 13,
+    lineHeight: 18,
+    fontFamily: Fonts.sans,
+    marginBottom: 12,
+    paddingRight: 40,
   },
   rule: {
     flexDirection: 'row',

@@ -67,7 +67,7 @@ export default function SignupWeb() {
 
       <ScrollView style={styles.formCol} contentContainerStyle={styles.formInner}>
         <Text style={styles.formTitle}>Create your circle</Text>
-        <Text style={styles.formSub}>Phone · contacts · Circle Notes after an intro.</Text>
+        <Text style={styles.formSub}>Phone · contacts · Circle Pulse after an intro.</Text>
 
         <Text style={styles.label}>Phone number</Text>
         <TextInput

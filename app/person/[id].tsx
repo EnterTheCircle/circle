@@ -178,7 +178,7 @@ export default function PersonDetail() {
   const allowAskIntro = second && canRequestIntroTo(person.id, notes, intros);
 
   const openNote = () =>
-    router.push({ pathname: '/note/[id]', params: { id: 'new', peerId: person.id } });
+    router.push({ pathname: '/pulse/[id]', params: { id: 'new', peerId: person.id } });
 
   const run = async (fn: () => Promise<void>, opts?: { skipNav?: boolean }) => {
     if (busy) return;
@@ -321,7 +321,7 @@ export default function PersonDetail() {
         ) : null}
 
         <View style={styles.actions}>
-          {canNote ? <PrimaryButton title="Message" onPress={openNote} /> : null}
+          {canNote ? <PrimaryButton title="Pulse" onPress={openNote} /> : null}
 
           {first && !hidden && !known && myCircle.length > 0 ? (
             <PrimaryButton

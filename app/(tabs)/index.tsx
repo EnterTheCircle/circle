@@ -320,7 +320,7 @@ function CircleNative() {
             }}
             onMessage={() => {
               router.push({
-                pathname: '/note/[id]',
+                pathname: '/pulse/[id]',
                 params: { id: 'new', peerId: preview.id },
               });
               setPreview(null);

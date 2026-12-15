@@ -279,7 +279,7 @@ app.post('/auth/signup', async (req, res) => {
       .toLowerCase()
       .replace(/^@/, '');
     const password = String(req.body.password || '');
-    // Reach-out is Circle Notes only — ignore any off-app channel from clients.
+    // Reach-out is Circle Pulse only — ignore any off-app channel from clients.
     const channel = 'mycircle';
     const credential = '';
     const location = String(req.body.location || '').trim();
@@ -1159,7 +1159,7 @@ app.put('/me/profile', async (req, res) => {
     ]
   );
 
-  // Circle Notes only — clear any legacy WhatsApp / iMessage / email preference.
+  // Circle Pulse only — clear any legacy WhatsApp / iMessage / email preference.
   if (name || has('contactChannel') || has('channel') || has('contactHandle') || has('credential')) {
     const first = name ? name.split(/\s+/)[0] || '' : null;
     const last = name ? name.split(/\s+/).slice(1).join(' ') : null;
@@ -1901,7 +1901,7 @@ app.get('/notes', async (req, res) => {
     res.json({ ok: true, threads });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ ok: false, error: 'Notes failed.' });
+    res.status(500).json({ ok: false, error: 'Pulse failed.' });
   }
 });
 

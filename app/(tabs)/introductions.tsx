@@ -77,20 +77,20 @@ function subtitle(item: IntroRequest, tab: 'received' | 'sent', tone: StatusTone
 
   if (tab === 'sent') {
     if (tone === 'pending') return `You asked ${bridge} to introduce you to ${target}`;
-    if (tone === 'approved') return `${bridge} approved · waiting on ${target} to open Notes`;
+    if (tone === 'approved') return `${bridge} approved · waiting on ${target} to open Pulse`;
     if (tone === 'connected') return `${bridge} introduced you to ${target}`;
     if (tone === 'rejected') return `${bridge} declined the intro to ${target}`;
     return '';
   }
   if (item.viewerRole === 'target') {
     if (tone === 'approved') return `${from} wants to meet you · via ${bridge}`;
-    if (tone === 'connected') return `Notes open with ${from}`;
+    if (tone === 'connected') return `Pulse open with ${from}`;
     if (tone === 'rejected') return `You declined ${from}`;
     return `${from} via ${bridge}`;
   }
   // bridge
   if (tone === 'pending') return `${from} asked you to introduce them to ${target}`;
-  if (tone === 'approved') return `You approved · waiting on ${target} to open Notes`;
+  if (tone === 'approved') return `You approved · waiting on ${target} to open Pulse`;
   if (tone === 'connected') return `You linked ${from} and ${target}`;
   if (tone === 'rejected') return `You declined ${from} → ${target}`;
   return `${from} → ${target}`;
@@ -144,7 +144,7 @@ function IntroductionsNative() {
     profile,
     account,
   } = useApp();
-  const [tab, setTab] = useState<'received' | 'sent' | 'notes'>('received');
+  const [tab, setTab] = useState<'received' | 'sent' | 'pulse'>('received');
   const [shareIntro, setShareIntro] = useState<IntroRequest | null>(null);
   const [shareBusy, setShareBusy] = useState(false);
 
@@ -167,7 +167,7 @@ function IntroductionsNative() {
   };
 
   const list = useMemo(() => {
-    if (tab === 'notes') return [];
+    if (tab === 'pulse') return [];
     const filtered = dedupeIntros(intros.filter((i) => i.type === tab));
     return filtered.sort((a, b) => {
       const ra = sortRank(statusTone(a));
@@ -231,7 +231,7 @@ function IntroductionsNative() {
   const noteLine = (n: NoteThreadDto) => {
     if (n.status === 'closed') return 'Chat closed';
     if (n.status === 'expired') return 'Ended · 5 days inactive';
-    if (n.relationshipEnded) return 'Notes aren’t available anymore';
+    if (n.relationshipEnded) return 'Pulse isn’t available anymore';
     if (n.waitingOnThem) return 'Waiting for their reply';
     if (n.preview) return n.preview;
     if (n.openTo) return `Open to ${n.openTo}`;
@@ -265,7 +265,7 @@ function IntroductionsNative() {
       setShareIntro(null);
       if (peerId) {
         router.push({
-          pathname: '/note/[id]',
+          pathname: '/pulse/[id]',
           params: { id: 'new', peerId, introId },
         });
       }
@@ -291,7 +291,7 @@ function IntroductionsNative() {
       <Text style={styles.title}>Intros</Text>
 
       <View style={styles.tabs}>
-        {(['received', 'sent', 'notes'] as const).map((t) => (
+        {(['received', 'sent', 'pulse'] as const).map((t) => (
           <Pressable
             key={t}
             onPress={() => {
@@ -301,14 +301,14 @@ function IntroductionsNative() {
             style={[styles.tab, tab === t && styles.tabActive]}
           >
             <Text style={[styles.tabText, tab === t && styles.tabTextActive]} numberOfLines={1}>
-              {t === 'received' ? 'Received' : t === 'sent' ? 'Sent' : 'Notes'}
+              {t === 'received' ? 'Received' : t === 'sent' ? 'Sent' : 'Pulse'}
             </Text>
           </Pressable>
         ))}
       </View>
 
       <ScrollView contentContainerStyle={{ paddingBottom: 120 }} showsVerticalScrollIndicator={false}>
-        {tab === 'notes'
+        {tab === 'pulse'
           ? messageable.map((p) => {
               const thread = notes.find((n) => n.peer.id === p.id);
               return (
@@ -316,10 +316,10 @@ function IntroductionsNative() {
                   key={p.id}
                   onPress={() => {
                     hapticLight();
-                    if (thread?.id) router.push(`/note/${thread.id}`);
+                    if (thread?.id) router.push(`/pulse/${thread.id}`);
                     else
                       router.push({
-                        pathname: '/note/[id]',
+                        pathname: '/pulse/[id]',
                         params: { id: 'new', peerId: p.id },
                       });
                   }}
@@ -339,7 +339,7 @@ function IntroductionsNative() {
                         style={[styles.meta, thread?.waitingOnThem && { color: Colors.accent }]}
                         numberOfLines={2}
                       >
-                        {thread ? noteLine(thread) : 'Message'}
+                        {thread ? noteLine(thread) : 'Pulse'}
                       </Text>
                     </View>
                     {thread?.unread ? <View style={styles.noteUnread} /> : null}
@@ -400,7 +400,7 @@ function IntroductionsNative() {
               {canAct ? (
                 <View style={styles.actionsCol}>
                   <PrimaryButton
-                    title={item.status === 'awaiting_target' ? 'Open note' : 'Approve'}
+                    title={item.status === 'awaiting_target' ? 'Open Pulse' : 'Approve'}
                     onPress={() => onTapShareOrApprove(item)}
                   />
                   <Pressable
@@ -416,14 +416,14 @@ function IntroductionsNative() {
                   {['approved', 'connected'].includes(tone) &&
                   item.viewerRole !== 'bridge' ? (
                     <PrimaryButton
-                      title="Note"
+                      title="Pulse"
                       onPress={() => {
                         hapticLight();
                         const peerId =
                           item.viewerRole === 'target' ? item.fromId : item.toId;
                         if (!peerId) return;
                         router.push({
-                          pathname: '/note/[id]',
+                          pathname: '/pulse/[id]',
                           params: { id: 'new', peerId, introId: item.id },
                         });
                       }}
@@ -446,10 +446,10 @@ function IntroductionsNative() {
           );
         })}
 
-        {tab === 'notes' && messageable.length === 0 ? (
-          <Text style={styles.empty}>People you can message show up here.</Text>
+        {tab === 'pulse' && messageable.length === 0 ? (
+          <Text style={styles.empty}>People you can Pulse show up here.</Text>
         ) : null}
-        {tab !== 'notes' && list.length === 0 ? (
+        {tab !== 'pulse' && list.length === 0 ? (
           <Text style={styles.empty}>
             {tab === 'received' ? 'Nothing waiting.' : 'Nothing sent yet.'}
           </Text>

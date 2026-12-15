@@ -5,19 +5,19 @@ import { Colors, Fonts, Spacing } from '@/constants/theme';
 const SECTIONS: { title: string; body: string }[] = [
   {
     title: 'What we collect',
-    body: 'Phone number (account key), optional email, name, profile photo, city, profession, interests, Open to topics, device contacts you choose to share for matching, and usage events needed to run Circle Notes and intros.',
+    body: 'Phone number (account key), optional email, name, profile photo, city, profession, interests, Open to topics, device contacts you choose to share for matching, and usage events needed to run Circle Pulse and intros.',
   },
   {
     title: 'How we use it',
-    body: 'To create your account, show people you know, power warm introductions, deliver Circle Notes, and keep the product secure. We do not sell your personal data.',
+    body: 'To create your account, show people you know, power warm introductions, deliver Circle Pulse, and keep the product secure. We do not sell your personal data.',
   },
   {
     title: 'Who can see what',
-    body: 'Direct Circle connections see more of your profile. Friends-of-friends follow your privacy toggles (including Ghost mode). Notes stay between participants. Contact details you type in a Note are shared only with that person.',
+    body: 'Direct Circle connections see more of your profile. Friends-of-friends follow your privacy toggles (including Ghost mode). Pulse stays between participants. Contact details you type in a Pulse are shared only with that person.',
   },
   {
     title: 'Retention & deletion',
-    body: 'You can delete your account anytime in Profile → Delete account. That removes your profile, sessions, Circle links, Known links, intros, and Notes from our systems.',
+    body: 'You can delete your account anytime in Profile → Delete account. That removes your profile, sessions, Circle links, Known links, intros, and Pulse from our systems.',
   },
   {
     title: 'Contact',

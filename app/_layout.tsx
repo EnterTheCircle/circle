@@ -53,8 +53,8 @@ function SplashController({ fontsReady }: { fontsReady: boolean }) {
   }, [onboardingReady, fontsReady]);
   useEffect(() => {
     return subscribeIntroNotificationTaps((url) => {
-      // Banner deep-links may be /note/new?peerId=… — push as route + params.
-      if (url.startsWith('/note/')) {
+      // Banner deep-links may be /pulse/… or legacy /note/…
+      if (url.startsWith('/pulse/') || url.startsWith('/note/')) {
         try {
           const parsed = new URL(url, 'https://circle.local');
           const parts = parsed.pathname.split('/').filter(Boolean);
@@ -62,7 +62,7 @@ function SplashController({ fontsReady }: { fontsReady: boolean }) {
           const peerId = parsed.searchParams.get('peerId') || undefined;
           const introId = parsed.searchParams.get('introId') || undefined;
           router.push({
-            pathname: '/note/[id]',
+            pathname: '/pulse/[id]',
             params: {
               id: noteId,
               ...(peerId ? { peerId } : {}),
@@ -130,7 +130,8 @@ const AppStack = memo(function AppStack({
         options={{ title: 'Saved' }}
       />
       <Stack.Screen name="person/[id]" options={{ title: 'Profile' }} />
-      <Stack.Screen name="note/[id]" options={{ title: '' }} />
+      <Stack.Screen name="pulse/[id]" options={{ title: '' }} />
+      <Stack.Screen name="note/[id]" options={{ headerShown: false }} />
       <Stack.Screen
         name="connect-link"
         options={{ presentation: 'modal', headerShown: false }}

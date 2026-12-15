@@ -47,7 +47,7 @@ export default function PrivacySettings() {
           onToggle={() => togglePrivacy('allowIntroRequests')}
         />
         <ToggleRow
-          label="Allow Circle Notes"
+          label="Allow Circle Pulse"
           value={privacy.allowWrites}
           onToggle={() => togglePrivacy('allowWrites')}
         />
