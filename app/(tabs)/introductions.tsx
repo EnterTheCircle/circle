@@ -416,7 +416,7 @@ function IntroductionsNative() {
                   {['approved', 'connected'].includes(tone) &&
                   item.viewerRole !== 'bridge' ? (
                     <PrimaryButton
-                      title="Message on Pulse"
+                      title="Message"
                       onPress={() => {
                         hapticLight();
                         const peerId =

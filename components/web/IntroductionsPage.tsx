@@ -314,7 +314,7 @@ export default function IntroductionsWeb() {
                 <View style={styles.actions}>
                   {['approved', 'connected'].includes(tone) && item.viewerRole !== 'bridge' ? (
                     <PrimaryButton
-                      title="Message on Pulse"
+                      title="Message"
                       onPress={() => {
                         const peerId = item.viewerRole === 'target' ? item.fromId : item.toId;
                         if (!peerId) return;

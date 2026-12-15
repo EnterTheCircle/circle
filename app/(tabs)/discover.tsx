@@ -278,7 +278,7 @@ function DiscoverNative() {
                             openNote(person);
                           }}
                         >
-                          <Text style={styles.primaryTxt}>Message on Pulse</Text>
+                          <Text style={styles.primaryTxt}>Message</Text>
                         </Pressable>
                       ) : null}
                       <Pressable
@@ -301,11 +301,7 @@ function DiscoverNative() {
                             openNote(person);
                           }}
                         >
-                          <Text style={styles.primaryTxt}>
-                            {hasActiveMessageLink(person.id, notes)
-                              ? 'Open Pulse'
-                              : 'Message on Pulse'}
-                          </Text>
+                          <Text style={styles.primaryTxt}>Message</Text>
                         </Pressable>
                       ) : null}
                       {canRequestIntroTo(person.id, notes, intros) && !hidden ? (

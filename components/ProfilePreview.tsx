@@ -153,7 +153,7 @@ export function ProfilePreview({
 
         <View style={styles.actions}>
           {!hidden && canMessage && onMessage ? (
-            <PrimaryButton title="Message on Pulse" onPress={onMessage} style={{ flex: 1 }} />
+            <PrimaryButton title="Message" onPress={onMessage} style={{ flex: 1 }} />
           ) : null}
           {!hidden ? (
             <PrimaryButton
