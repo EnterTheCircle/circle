@@ -137,10 +137,37 @@ export function heuristicCheck(body, openTo) {
 
 /** Short clarifying questions that keep a Warm Pulse conversation moving. */
 const NATURAL_FOLLOW_UP =
-  /^(what|how|why|where|when|who|which|do you|did you|are you|have you|can you|could you|would you|tell me|curious|interested)\b[\s\S]{0,160}$/i;
+  /(?:^|[.!?]\s*)(what|how|why|where|when|who|which|do you|did you|are you|have you|can you|could you|would you|tell me|curious|interested)\b[\s\S]{0,160}$/i;
 
 const BACKGROUND_OR_FIT =
   /\b(background|experience|resume|cv|career|path|journey|qualify|qualified|good fit|a fit|tell me about (you|yourself|your)|what('?s| is) your|how did you|walk me through)\b/i;
+
+/** Soft keep-alive replies in a live thread (not a topic claim on their own). */
+const CONVERSATIONAL_ACK =
+  /^(thanks?(?:\s+so\s+much|\s+a\s+lot)?(?:\s+[A-Z][a-z]+)?|thank you(?:\s+so\s+much)?(?:\s+[A-Z][a-z]+)?|appreciate(?:\s+it)?|sounds?\s+(good|great|fun|perfect)|happy to(?:\s+\w+){0,6}|would love(?:\s+(?:that|to|it))?|looking forward(?:\s+to(?:\s+it)?)?|of course|absolutely|sure(?:\s+thing)?|perfect|got it|makes sense|works for me|count me in|interesting|glad(?:ly)?|wonderful|awesome|great|ok(?:ay)?|cool|noted|will do)[.!]*$/i;
+
+/** Common first lines after someone opens a Pulse. */
+const WARM_OPENER =
+  /\b(thanks?(?:\s+you)?\s+for\s+(opening|taking|the\s+intro|connecting|reaching)|looking forward to connect|happy to connect|glad (we|to) connect|thanks for the intro)\b/i;
+
+/** Contact / profile shares are allowed in Circle Pulse. */
+const CONTACT_SHARE =
+  /\b(linkedin|email|phone|my number|reach me|here'?s my|send (it|my resume|over)|resume|cv)\b/i;
+
+const OPPORTUNITY_TALK =
+  /\b(opportunit|role|hiring|open role|recruit|job|position|opening|looking for|might be a fit|a fit|intro|team|fxsales|sales|desk|interview|hiring manager)\b/i;
+
+const WORK_TALK =
+  /\b(work|project|collab|meeting|work-related|deadline|ship|client|build|team|working on|product|sync|founders?)\b/i;
+
+const ADVICE_TALK =
+  /\b(advice|mentor|mentorship|guidance|quick question|could use|thoughts on|open to a quick|thoughts|what('?s| is) on your mind)\b/i;
+
+const EVENT_TALK =
+  /\b(event|coming up|invite|dinner|meetup|conference|hang|gather|rsvp|party|parties|drinks|count me in)\b/i;
+
+const CATCH_TALK =
+  /\b(catch(?:ing)?[\s-]*up|how are you|how'?s it going|been a while|long time|checking in|just catching|reconnect|touch base|been meaning to|would love that)\b/i;
 
 /** True when the note fits any selected Open to topic. */
 export function allowedByOpenTo(body, openTo) {
@@ -155,60 +182,61 @@ export function allowedByOpenTo(body, openTo) {
   // Opportunities (+ legacy Intros)
   if (
     has('opportunit', 'intro') &&
-    (/\b(opportunit|role|hiring|open role|recruit|job|position|opening|looking for|might be a fit|a fit|intro|team|fxsales|sales)\b/.test(
-      text
-    ) ||
-      BACKGROUND_OR_FIT.test(text) ||
-      NATURAL_FOLLOW_UP.test(text))
+    (OPPORTUNITY_TALK.test(text) || BACKGROUND_OR_FIT.test(text) || NATURAL_FOLLOW_UP.test(text))
   ) {
     return true;
   }
   // Work
   if (
     has('work') &&
-    (/\b(work|project|collab|meeting|work-related|deadline|ship|client|build|team)\b/.test(text) ||
-      BACKGROUND_OR_FIT.test(text) ||
-      NATURAL_FOLLOW_UP.test(text))
+    (WORK_TALK.test(text) || BACKGROUND_OR_FIT.test(text) || NATURAL_FOLLOW_UP.test(text))
   ) {
     return true;
   }
   // Events — hangouts / invites (party allowed only here)
-  if (
-    has('event') &&
-    /\b(event|coming up|invite|dinner|meetup|conference|hang|gather|rsvp|party|parties|drinks)\b/.test(
-      text
-    )
-  ) {
+  if (has('event') && EVENT_TALK.test(text)) {
     return true;
   }
   // Advice / mentorship
   if (
     has('advice', 'mentor') &&
-    (/\b(advice|mentor|mentorship|guidance|quick question|could use|thoughts on|open to a quick)\b/.test(
-      text
-    ) ||
-      BACKGROUND_OR_FIT.test(text) ||
-      NATURAL_FOLLOW_UP.test(text))
+    (ADVICE_TALK.test(text) || BACKGROUND_OR_FIT.test(text) || NATURAL_FOLLOW_UP.test(text))
   ) {
     return true;
   }
-  // Catch-up — real catch-up language, or a short greeting (not "hey + off-topic invite")
+  // Catch-up — real catch-up language, greeting, or warm ack
   if (has('catch')) {
-    const catchUpPhrase =
-      /\b(catch(?:ing)?[\s-]*up|how are you|how'?s it going|been a while|long time|checking in|just catching|reconnect|touch base|been meaning to)\b/.test(
-        text
-      );
     const shortGreeting = /^(hey|hi|hello|howdy|yo)([,.!]|\s+(there|friend))?[!.?\s]*$/i.test(
       text
     );
-    // "Hi how are you" / "H how are you" style — greeting + check-in only
     const greetingCheckIn =
       /^(h+|hey|hi|hello|howdy)\b[\s,.!]*\b(how are you|how'?s it going|how have you been)\b[.?!]*$/i.test(
         text
       );
-    if (catchUpPhrase || shortGreeting || greetingCheckIn) return true;
+    if (
+      CATCH_TALK.test(text) ||
+      shortGreeting ||
+      greetingCheckIn ||
+      CONVERSATIONAL_ACK.test(text) ||
+      WARM_OPENER.test(text)
+    ) {
+      return true;
+    }
+  }
+  // Warm openers when any normal topic is open (typical after Open Pulse).
+  if (has('opportunit', 'intro', 'work', 'advice', 'mentor', 'catch', 'event') && WARM_OPENER.test(text)) {
+    return true;
+  }
+  // Resume / LinkedIn / contact share — professional topics only (not Catch-up-only recruiting).
+  if (has('opportunit', 'intro', 'work', 'advice', 'mentor') && CONTACT_SHARE.test(text)) {
+    return true;
   }
   return false;
+}
+
+function priorHad(recent, pattern) {
+  const prior = recent.map((m) => String(m?.body || '')).join(' ');
+  return pattern.test(prior);
 }
 
 /**
@@ -221,19 +249,42 @@ export function allowedAsThreadFollowUp(body, openTo, recent) {
   if (!text || text.length > 180) return false;
   const allow = String(openTo || '').toLowerCase();
   if (SOCIAL_OFFTOPIC.test(text) && !/\bevent/.test(allow)) return false;
-  // Need at least one professional / social topic open.
   if (!/\b(opportunit|intro|work|advice|mentor|catch|event)/.test(allow)) return false;
-  if (BACKGROUND_OR_FIT.test(text) || NATURAL_FOLLOW_UP.test(text)) return true;
-  // Prior message already framed a role / work topic — keep the thread moving.
-  const prior = recent
-    .map((m) => String(m?.body || ''))
-    .join(' ')
-    .toLowerCase();
-  const priorTopic =
-    /\b(role|job|hiring|opportunit|team|work|project|fit|background|experience|advice)\b/.test(
-      prior
-    );
-  if (priorTopic && text.length <= 160 && !SOCIAL_OFFTOPIC.test(text)) return true;
+
+  const has = (...needles) => needles.some((n) => allow.includes(n));
+  const proOpen = has('opportunit', 'intro', 'work', 'advice', 'mentor');
+  const catchOpen = has('catch');
+  const eventOpen = has('event');
+
+  // Soft acks always OK once a thread is live (keeps Pulse feeling human).
+  if (CONVERSATIONAL_ACK.test(text)) return true;
+
+  // Catch-up-only: warm keep-alives, not opportunity/work pitches.
+  if (catchOpen && !proOpen && !eventOpen) {
+    return CATCH_TALK.test(text) || NATURAL_FOLLOW_UP.test(text);
+  }
+
+  // Professional topics open — clarifying Qs + background, or continue prior topic.
+  if (proOpen) {
+    if (BACKGROUND_OR_FIT.test(text) || NATURAL_FOLLOW_UP.test(text)) return true;
+    if (
+      priorHad(
+        recent,
+        /\b(role|job|hiring|opportunit|team|work|project|fit|background|experience|advice|desk|interview|product)\b/i
+      ) &&
+      text.length <= 160
+    ) {
+      // Don't let a role pitch sneak into a catch-heavy thread unless Opportunities/Work open
+      // (already gated by proOpen).
+      return true;
+    }
+  }
+
+  // Events thread keep-alive
+  if (eventOpen && (EVENT_TALK.test(text) || priorHad(recent, EVENT_TALK))) {
+    return true;
+  }
+
   return false;
 }
 
@@ -313,6 +364,8 @@ ALLOW when it fits a selected topic:
 - Events: meetup / dinner / invite / party / drinks ONLY if Event invitations is selected.
 - Advice: mentorship / guidance questions and short clarifying follow-ups.
 - If recent messages already discuss a role/job/work topic, ALLOW natural conversational follow-ups that continue that thread.
+- Short acknowledgments ("thanks", "sounds good", "happy to", "makes sense") are ALLOWED in an active thread.
+- Warm openers after someone opens Pulse ("thanks for opening", "looking forward to connecting") are ALLOWED.
 Sharing email, phone, LinkedIn, or personal links inside the note is ALLOWED.
 
 BLOCK:
