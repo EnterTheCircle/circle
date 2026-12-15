@@ -7,13 +7,13 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/ui';
 import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
@@ -37,6 +37,52 @@ import {
 } from '@/lib/openTo';
 
 const MAX = 240;
+const localOpenToKey = (threadId: string) => `circle.pulse.myOpenTo.${threadId}`;
+
+/** Compact sliding toggle with ✓ / ✕ on the track. */
+function TopicSwitch({
+  value,
+  disabled,
+  onValueChange,
+  label,
+}: {
+  value: boolean;
+  disabled?: boolean;
+  onValueChange: (next: boolean) => void;
+  label: string;
+}) {
+  return (
+    <Pressable
+      onPress={() => {
+        if (!disabled) onValueChange(!value);
+      }}
+      disabled={disabled}
+      hitSlop={6}
+      accessibilityRole="switch"
+      accessibilityState={{ checked: value, disabled: !!disabled }}
+      accessibilityLabel={label}
+      style={[
+        styles.topicSwitch,
+        value ? styles.topicSwitchOn : styles.topicSwitchOff,
+        disabled && styles.topicSwitchDisabled,
+      ]}
+    >
+      <Ionicons
+        name="checkmark"
+        size={11}
+        color={value ? Colors.bg : 'transparent'}
+        style={styles.topicSwitchCheck}
+      />
+      <Ionicons
+        name="close"
+        size={11}
+        color={!value ? Colors.textMuted : 'transparent'}
+        style={styles.topicSwitchCross}
+      />
+      <View style={[styles.topicSwitchThumb, value && styles.topicSwitchThumbOn]} />
+    </Pressable>
+  );
+}
 
 export default function NoteScreen() {
   const { id, peerId, introId } = useLocalSearchParams<{
@@ -89,7 +135,14 @@ export default function NoteScreen() {
       const res = await api.note(token, id);
       if (res.ok) {
         if (!(opts?.quiet && prefsBusyRef.current)) {
-          setThread(res.thread);
+          let next = res.thread;
+          try {
+            const local = await AsyncStorage.getItem(localOpenToKey(res.thread.id));
+            if (local?.trim()) next = { ...res.thread, myOpenTo: local };
+          } catch {
+            /* keep server thread */
+          }
+          setThread(next);
           setOpenError('');
         }
       } else if (!opts?.quiet) {
@@ -119,7 +172,14 @@ export default function NoteScreen() {
       setLoading(false);
       return;
     }
-    setThread(res.thread);
+    let next = res.thread;
+    try {
+      const local = await AsyncStorage.getItem(localOpenToKey(res.thread.id));
+      if (local?.trim()) next = { ...res.thread, myOpenTo: local };
+    } catch {
+      /* keep server thread */
+    }
+    setThread(next);
     setOpenError('');
     setLoading(false);
     router.replace({ pathname: '/pulse/[id]', params: { id: res.thread.id } });
@@ -331,6 +391,8 @@ export default function NoteScreen() {
     const openTo = formatOpenTo(next);
     const prev = thread;
     setThread({ ...thread, myOpenTo: openTo });
+    // Keep a local copy so the UI stays correct even if the API route isn’t live yet.
+    void AsyncStorage.setItem(localOpenToKey(thread.id), openTo).catch(() => {});
     prefsBusyRef.current = true;
     setPrefsBusy(true);
     try {
@@ -342,11 +404,19 @@ export default function NoteScreen() {
       }
       const res = await api.updateNoteOpenTo(token, thread.id, openTo);
       if (!res.ok) {
+        const routeMissing =
+          res.code === 'not_found' || /cannot (put|post|reach)|404/i.test(res.error || '');
+        if (routeMissing) {
+          // Local toggle already applied — wait for API deploy to sync.
+          return;
+        }
         setThread(prev);
+        void AsyncStorage.setItem(localOpenToKey(thread.id), prev.myOpenTo || '').catch(() => {});
         showToast(res.error || 'Couldn’t update topics');
         return;
       }
       setThread(res.thread);
+      void AsyncStorage.removeItem(localOpenToKey(thread.id)).catch(() => {});
       void refreshNotes();
     } finally {
       prefsBusyRef.current = false;
@@ -488,18 +558,11 @@ export default function NoteScreen() {
                         >
                           {o.short}
                         </Text>
-                        <Switch
+                        <TopicSwitch
                           value={on}
-                          onValueChange={(v) => void setMyTopic(o.id, v)}
                           disabled={disabled}
-                          style={styles.switchScale}
-                          trackColor={{
-                            false: 'rgba(255,255,255,0.14)',
-                            true: 'rgba(214,180,119,0.7)',
-                          }}
-                          thumbColor={on ? Colors.accent : '#f4f3f4'}
-                          ios_backgroundColor="rgba(255,255,255,0.14)"
-                          accessibilityLabel={`${o.short}`}
+                          label={o.short}
+                          onValueChange={(v) => void setMyTopic(o.id, v)}
                         />
                       </View>
                     );
@@ -859,8 +922,43 @@ const styles = StyleSheet.create({
   compactLabelOff: {
     color: Colors.textMuted,
   },
-  switchScale: {
-    transform: [{ scaleX: 0.78 }, { scaleY: 0.78 }],
+  topicSwitch: {
+    width: 44,
+    height: 26,
+    borderRadius: 13,
+    justifyContent: 'center',
+  },
+  topicSwitchOn: {
+    backgroundColor: Colors.accent,
+  },
+  topicSwitchOff: {
+    backgroundColor: Colors.bgElevated,
+    borderWidth: 1,
+    borderColor: Colors.borderStrong,
+  },
+  topicSwitchDisabled: { opacity: 0.5 },
+  topicSwitchCheck: {
+    position: 'absolute',
+    left: 6,
+    top: 7,
+  },
+  topicSwitchCross: {
+    position: 'absolute',
+    right: 6,
+    top: 7,
+  },
+  topicSwitchThumb: {
+    position: 'absolute',
+    left: 2,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#f4f3f4',
+  },
+  topicSwitchThumbOn: {
+    left: undefined,
+    right: 2,
+    backgroundColor: Colors.bg,
   },
   theirChips: {
     flexDirection: 'row',
