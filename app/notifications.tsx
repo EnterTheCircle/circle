@@ -108,9 +108,18 @@ export default function NotificationsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void refreshNotifications();
-      void refreshIntros();
-      markNotificationsRead();
+      let cancelled = false;
+      void (async () => {
+        // Load first, then mark read on the server so the next refresh
+        // doesn’t revive old unread badges.
+        await refreshNotifications();
+        await refreshIntros();
+        if (cancelled) return;
+        await markNotificationsRead();
+      })();
+      return () => {
+        cancelled = true;
+      };
     }, [markNotificationsRead, refreshIntros, refreshNotifications])
   );
 

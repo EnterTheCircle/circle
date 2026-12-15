@@ -252,7 +252,7 @@ type AppContextValue = {
   refreshNotes: () => Promise<void>;
   fetchPersonCircle: (personId: string) => Promise<Person[]>;
   notifications: AppNotification[];
-  markNotificationsRead: () => void;
+  markNotificationsRead: () => void | Promise<void>;
   clearNotifications: () => Promise<void>;
   clearNotification: (id: string) => Promise<void>;
   unreadCount: number;
@@ -1552,17 +1552,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [profile.name, pushIntro, showToast]
   );
 
-  const markNotificationsRead = useCallback(() => {
+  const markNotificationsRead = useCallback(async () => {
     setNotifications((prev) => {
       if (!prev.some((n) => n.unread)) return prev;
       return prev.map((n) => (n.unread ? { ...n, unread: false } : n));
     });
-    if (apiEnabled && !demoModeRef.current) {
-      void (async () => {
-        const token = await getApiToken();
-        if (!token) return;
-        await api.markNotificationsRead(token);
-      })();
+    if (!apiEnabled || demoModeRef.current) return;
+    try {
+      const token = await getApiToken();
+      if (!token) return;
+      await api.markNotificationsRead(token);
+    } catch {
+      /* local clear still applied */
     }
   }, []);
 
@@ -2039,19 +2040,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [notifications, intros]
   );
 
-  /** Bell: unread updates + intros needing action (avoid double-counting intro notifs). */
+  /**
+   * Bell: only unopened updates + intros that still need a tap.
+   * Don’t double-count a Pulse thread that already has an unread notification.
+   */
   const attentionCount = useMemo(() => {
     const actionableAskIds = new Set(
       intros.filter(isActionableReceivedIntro).map((i) => i.id)
     );
-    const unreadOther = notifications.filter(
+    const unreadNotifs = notifications.filter(
       (n) =>
         n.unread &&
         !isBridgeContactNotice(n, intros) &&
         !(n.askId && actionableAskIds.has(n.askId))
+    );
+    const notifThreadIds = new Set(
+      unreadNotifs.map((n) => n.askId).filter((id): id is string => !!id && id.startsWith('note_'))
+    );
+    const pendingNotes = notes.filter(
+      (t) => t.unread && t.status === 'open' && !notifThreadIds.has(t.id)
     ).length;
-    const pendingNotes = notes.filter((t) => t.unread && t.status === 'open').length;
-    return unreadOther + pendingIntroCount + pendingNotes;
+    return unreadNotifs.length + pendingIntroCount + pendingNotes;
   }, [intros, notifications, pendingIntroCount, notes]);
 
   useEffect(() => {
