@@ -1,11 +1,11 @@
 /** What Circle notes are allowed to be about. Shared by profile, signup, and chat. */
 
 export const OPEN_TO_OPTIONS = [
-  { id: 'Catch-up', label: 'Catch up' },
-  { id: 'Opportunities', label: 'Professional opportunities' },
-  { id: 'Work', label: 'Work-related discussions' },
-  { id: 'Events', label: 'Event invitations' },
-  { id: 'Advice', label: 'Advice and mentorship' },
+  { id: 'Catch-up', label: 'Catch up', short: 'Catch-up', icon: 'chatbubble-ellipses-outline', chip: 'Plan catch up' },
+  { id: 'Opportunities', label: 'Professional opportunities', short: 'Opportunities', icon: 'briefcase-outline', chip: 'Share opportunity' },
+  { id: 'Work', label: 'Work-related discussions', short: 'Work', icon: 'construct-outline', chip: 'Work question' },
+  { id: 'Events', label: 'Event invitations', short: 'Events', icon: 'calendar-outline', chip: 'Event invite' },
+  { id: 'Advice', label: 'Advice and mentorship', short: 'Advice', icon: 'bulb-outline', chip: 'Ask for advice' },
 ] as const;
 
 export type OpenToChip = (typeof OPEN_TO_OPTIONS)[number]['id'];

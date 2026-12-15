@@ -4,7 +4,6 @@ import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePathname, useRouter } from 'expo-router';
-import { TOUR_STEPS } from '@/components/web/CircleGuide';
 import { Colors, Radii } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 
@@ -44,9 +43,8 @@ export function FloatingTabBar(_props?: unknown) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const pathname = usePathname();
-  const { pendingIntroCount, tourMode, tourStep } = useApp();
-  const tourStepDef = tourMode === 'tour' ? TOUR_STEPS[tourStep] : null;
-  const tourTab = tourStepDef?.tab ?? null;
+  const { pendingIntroCount } = useApp();
+  const tourTab = null;
   const tourHighlightPlus = false;
 
   const left = TABS.slice(0, 2);
@@ -66,6 +64,7 @@ export function FloatingTabBar(_props?: unknown) {
     const focused = isActive(tab);
     const tourHit = tourTab === tabKey(tab);
     const showBadge = tab.name === 'introductions' && pendingIntroCount > 0;
+    const lit = focused || tourHit;
     return (
       <Pressable
         key={tab.name}
@@ -75,11 +74,11 @@ export function FloatingTabBar(_props?: unknown) {
         }}
         style={[styles.item, tourHit && styles.itemTour]}
       >
-        <View>
+        <View style={[styles.iconWrap, lit && styles.iconWrapLit]}>
           <Ionicons
-            name={focused || tourHit ? tab.iconActive : tab.icon}
+            name={lit ? tab.iconActive : tab.icon}
             size={22}
-            color={focused || tourHit ? Colors.accent : Colors.textMuted}
+            color={lit ? Colors.accent : Colors.textMuted}
           />
           {showBadge ? (
             <View style={styles.badge}>
@@ -89,15 +88,14 @@ export function FloatingTabBar(_props?: unknown) {
             </View>
           ) : null}
         </View>
-        <Text style={[styles.label, (focused || tourHit) && { color: Colors.accent }]}>
-          {tab.label}
-        </Text>
+        <Text style={[styles.label, lit && { color: Colors.accent }]}>{tab.label}</Text>
       </Pressable>
     );
   };
 
   return (
     <View style={[styles.wrap, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+      <View style={styles.plusGlow} pointerEvents="none" />
       <Pressable
         style={[styles.plus, tourHighlightPlus && styles.plusTour]}
         onPress={() => router.push('/connect')}
@@ -106,7 +104,7 @@ export function FloatingTabBar(_props?: unknown) {
         <Ionicons name="person-add" size={22} color={Colors.bg} />
       </Pressable>
       <View style={styles.bar}>
-        <BlurView intensity={28} tint="dark" style={[StyleSheet.absoluteFill, styles.barBlur]} />
+        <BlurView intensity={36} tint="dark" style={[StyleSheet.absoluteFill, styles.barBlur]} />
         {left.map(renderItem)}
         <View style={styles.spacer} />
         {right.map(renderItem)}
@@ -130,15 +128,15 @@ const styles = StyleSheet.create({
     width: '100%',
     borderRadius: Radii.xl,
     borderWidth: 1,
-    borderColor: 'rgba(196,165,116,0.38)',
-    backgroundColor: Colors.bgElevated,
+    borderColor: 'rgba(214,180,119,0.22)',
+    backgroundColor: 'rgba(11,11,11,0.92)',
     overflow: 'hidden',
     paddingVertical: 10,
     paddingHorizontal: 6,
     zIndex: 20,
   },
   barBlur: {
-    backgroundColor: 'rgba(28,25,22,0.72)',
+    backgroundColor: 'rgba(11,11,11,0.55)',
   },
   item: {
     flex: 1,
@@ -147,7 +145,19 @@ const styles = StyleSheet.create({
   },
   itemTour: {
     borderRadius: 12,
-    backgroundColor: 'rgba(196,165,116,0.14)',
+    backgroundColor: Colors.accentSoft,
+  },
+  iconWrap: {
+    width: 36,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconWrapLit: {
+    shadowColor: Colors.accent,
+    shadowOpacity: 0.55,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 0 },
   },
   spacer: { width: 64 },
   label: {
@@ -159,38 +169,48 @@ const styles = StyleSheet.create({
   badge: {
     position: 'absolute',
     top: -8,
-    right: -14,
-    minWidth: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: Colors.danger,
+    right: -10,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: Colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 5,
+    paddingHorizontal: 4,
     borderWidth: 2,
-    borderColor: Colors.bgElevated,
+    borderColor: Colors.bg,
   },
-  badgeText: { color: Colors.text, fontSize: 12, fontWeight: '800', lineHeight: 14 },
+  badgeText: { color: Colors.bg, fontSize: 10, fontWeight: '800', lineHeight: 12 },
+  plusGlow: {
+    position: 'absolute',
+    top: -6,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: Colors.accent,
+    opacity: 0.28,
+    zIndex: 25,
+  },
   plus: {
     width: 56,
     height: 56,
     borderRadius: 28,
     marginBottom: -30,
     zIndex: 30,
-    backgroundColor: Colors.accentStrong,
+    backgroundColor: Colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 3,
     borderColor: Colors.bg,
     shadowColor: Colors.accent,
-    shadowOpacity: 0.55,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 10,
+    shadowOpacity: 0.75,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 12,
   },
   plusTour: {
     borderColor: Colors.accent,
-    shadowOpacity: 0.85,
+    shadowOpacity: 0.9,
     transform: [{ scale: 1.06 }],
   },
 });

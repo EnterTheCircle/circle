@@ -1,43 +1,41 @@
 /**
- * Circle visual language — dark theme with warm neutrals.
- * Type: soft Inter for titles + UI; light wordmark (no heavy display serif).
+ * Circle visual language — premium black + champagne gold (mockup).
+ * Functional orbit ring tints (Circle green / Known gray) stay in orbitVisual.
  */
 export const Colors = {
-  bg: '#141210',
-  bgElevated: '#1C1916',
-  bgCard: '#24201C',
-  bgGlass: 'rgba(36, 32, 28, 0.78)',
-  border: 'rgba(245, 236, 220, 0.1)',
-  borderStrong: 'rgba(245, 236, 220, 0.16)',
-  text: '#F5ECDC',
-  textSecondary: '#C9BBA8',
-  textMuted: '#8F8578',
-  /** Muted gold — UI chrome; does not replace orbit ring tints */
-  accent: '#C4A574',
-  accentStrong: '#B8956A',
-  accentSoft: 'rgba(196, 165, 116, 0.18)',
+  bg: '#0B0B0B',
+  bgElevated: '#1A1816',
+  bgCard: '#161412',
+  bgSecondary: '#12100E',
+  bgGlass: 'rgba(22, 20, 18, 0.88)',
+  border: 'rgba(244, 240, 232, 0.07)',
+  borderStrong: 'rgba(214, 180, 119, 0.18)',
+  text: '#F4F0E8',
+  textSecondary: '#A39E96',
+  textMuted: '#6F6A64',
+  /** Champagne gold — primary chrome */
+  accent: '#D6B477',
+  accentStrong: '#C4A05F',
+  accentSoft: 'rgba(214, 180, 119, 0.14)',
   cyan: '#7EB8C9',
-  cyanSoft: 'rgba(126, 184, 201, 0.15)',
-  success: '#8FBC8F',
-  danger: '#D98989',
-  warning: '#D4B483',
-  glow: 'rgba(196, 165, 116, 0.28)',
-  /** Orbit node hints (kept distinct from UI gold) */
-  node1: '#D4A574',
+  cyanSoft: 'rgba(126, 184, 201, 0.12)',
+  success: '#34D399',
+  danger: '#C97B7B',
+  warning: '#C4A574',
+  glow: 'rgba(214, 180, 119, 0.35)',
+  /** Orbit node hints */
+  node1: '#D6B477',
   node2: '#7EB8C9',
   node3: '#5C5650',
-  center: '#F5ECDC',
+  center: '#F4F0E8',
 };
 
 export const Fonts = {
-  /** Soft titles — Inter medium/semibold (Playfair retired for softer feel) */
   serif: 'Inter_500Medium',
   serifBold: 'Inter_600SemiBold',
   serifRegular: 'Inter_400Regular',
-  /** Brand wordmark under logo — light Inter, not Cormorant */
   wordmark: 'Inter_500Medium',
   wordmarkSemi: 'Inter_500Medium',
-  /** Inter — body / UI */
   sans: 'Inter_400Regular',
   sansMedium: 'Inter_500Medium',
   sansSemi: 'Inter_600SemiBold',
@@ -55,17 +53,13 @@ export const Spacing = {
 };
 
 export const Radii = {
-  sm: 10,
-  md: 14,
-  lg: 20,
+  sm: 12,
+  md: 16,
+  lg: 22,
   xl: 28,
   full: 999,
 };
 
-/**
- * Mobile-first type ramp.
- * Prefer these over ad-hoc fontSize/fontWeight so hierarchy stays consistent.
- */
 export const Typography = {
   wordmark: {
     fontFamily: Fonts.wordmark,
@@ -83,9 +77,9 @@ export const Typography = {
   },
   title: {
     fontFamily: Fonts.serifBold,
-    fontSize: 24,
-    lineHeight: 30,
-    letterSpacing: -0.3,
+    fontSize: 28,
+    lineHeight: 34,
+    letterSpacing: -0.35,
     color: Colors.text,
   },
   titleSm: {

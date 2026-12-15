@@ -1,5 +1,6 @@
 import { Linking } from 'react-native';
 import { defaultAvatar, hasRealPhoto, isGeneratedPhoto } from '@/lib/avatars';
+import { locationStateAbbr as usStateAbbr } from '@/lib/usLocations';
 
 export { defaultAvatar, hasRealPhoto, isGeneratedPhoto };
 
@@ -51,6 +52,8 @@ export type Person = {
   howWeMet?: string;
   metAt?: number;
   source?: 'contacts' | 'search' | 'manual' | 'invite' | 'ble' | 'qr' | 'phrase' | 'link';
+  /** Digits for soft-Known pending (not on Circle yet). Cleared when they join. */
+  pendingPhone?: string;
 };
 
 /** Interests that read as personal/social — keep dimmer than role/skills. */
@@ -147,9 +150,49 @@ export type AppNotification = {
   time: string;
   personId?: string;
   unread: boolean;
-  action?: 'connect' | 'intro';
+  action?: 'connect' | 'intro' | 'note' | 'invite_confirm';
   askId?: string;
 };
+
+/** Old “not in your 1st circle” copy. The bridge gets a link notice instead. */
+export function isBridgeContactNotice(n: AppNotification, intros: IntroRequest[]): boolean {
+  if (!n.askId || n.askId.startsWith('note_')) return false;
+  const intro = intros.find((i) => i.id === n.askId);
+  if (!intro || intro.viewerRole !== 'bridge') return false;
+  return /preferred contact|1st circle|write them/i.test(n.body) || n.title === 'Contact shared';
+}
+
+/** Show the requester “Surya accepted your intro.” instead of the old circle line. */
+export function polishNotification(n: AppNotification, intros: IntroRequest[]): AppNotification {
+  if (!/1st circle|preferred contact/i.test(n.body || '')) return n;
+  const intro = n.askId ? intros.find((i) => i.id === n.askId) : undefined;
+  if (!intro || intro.viewerRole === 'bridge') return n;
+  const who = (intro.toName || '').trim().split(/\s+/)[0] || 'They';
+  return {
+    ...n,
+    title: 'Introduction',
+    body: `${who} accepted your intro.`,
+    action: 'note',
+    personId: n.personId || intro.toId,
+  };
+}
+
+/** Where a notification tap should open a Circle Note, if it should. */
+export function noteOpenForNotification(
+  n: AppNotification,
+  intros: IntroRequest[]
+): { threadId: string } | { peerId: string; introId?: string } | null {
+  if (n.askId?.startsWith('note_')) return { threadId: n.askId };
+  const intro = n.askId ? intros.find((i) => i.id === n.askId) : undefined;
+  const accepted =
+    n.action === 'note' ||
+    n.title === 'Contact shared' ||
+    n.title === 'Introduction accepted';
+  if (!accepted) return null;
+  const peerId = n.personId || (intro?.viewerRole === 'requester' ? intro.toId : undefined);
+  if (!peerId) return null;
+  return { peerId, introId: intro?.id };
+}
 
 /** Actionable received intros for the current viewer (badge + Approve / Share). */
 export function isActionableReceivedIntro(i: IntroRequest): boolean {
@@ -765,30 +808,6 @@ export function reachThroughCircle(): Person[] {
     }
     merged.set(p.id, mergePersonBridges(prev, next));
   }
-  // FoF through Known stay masked (?) until that bridge is in Circle.
-  const knownViaIds = new Set(
-    (knownNetwork.length ? knownNetwork : []).map((k) => k.id)
-  );
-  const throughKnown = KNOWN_SECOND.filter((p) => p.viaId && knownViaIds.has(p.viaId));
-  for (const p of throughKnown) {
-    const next: Person = {
-      ...p,
-      degree: 2 as Degree,
-      layer: 'known',
-      confidential: true,
-      ghostToSecond: true,
-      name: p.profession || 'Confidential',
-      firstName: 'Confidential',
-      photo: '',
-      initials: '?',
-      bio: '',
-      contactHandle: '',
-      contactChannel: undefined,
-    };
-    const prev = merged.get(p.id);
-    if (!prev) merged.set(p.id, next);
-    else merged.set(p.id, mergePersonBridges(prev, next));
-  }
   return [...merged.values()];
 }
 
@@ -1149,6 +1168,16 @@ function mergePersonBridges(a: Person, b: Person): Person {
 }
 
 export function enrichPerson(p: Person): Person {
+  // Live API people: never invent handles or pull demo PROFILE_EXTRAS.
+  if (p.id && !isMockPersonId(p.id) && p.id !== 'me' && p.id !== 'founder') {
+    return {
+      ...p,
+      contactChannel: p.contactChannel || (p.degree === 1 ? 'mycircle' : undefined),
+      discoverable: p.discoverable || 'extended',
+      showProfession: p.showProfession ?? true,
+      showLocation: p.showLocation ?? true,
+    };
+  }
   const extra = PROFILE_EXTRAS[p.id] || {};
   return {
     ...p,
@@ -1182,53 +1211,13 @@ export function isIdentityHidden(p: Person | null | undefined): boolean {
   return false;
 }
 
-/** Map city / place strings to a short region code (US state or UK). */
-const PLACE_TO_ABBR: Record<string, string> = {
-  ny: 'NY',
-  nyc: 'NY',
-  'new york': 'NY',
-  brooklyn: 'NY',
-  queens: 'NY',
-  manhattan: 'NY',
-  bronx: 'NY',
-  'staten island': 'NY',
-  'san francisco': 'CA',
-  sf: 'CA',
-  'los angeles': 'CA',
-  la: 'CA',
-  seattle: 'WA',
-  austin: 'TX',
-  miami: 'FL',
-  'washington dc': 'DC',
-  'washington d.c.': 'DC',
-  'washington, dc': 'DC',
-  london: 'UK',
-  boston: 'MA',
-  chicago: 'IL',
-  philadelphia: 'PA',
-  denver: 'CO',
-  atlanta: 'GA',
-};
-
-/** Two-letter (or short) place abbr from a freeform location string. */
+/** Two-letter place abbr from a freeform location ("California" → CA). */
 export function locationStateAbbr(location?: string | null): string | null {
+  const us = usStateAbbr(location);
+  if (us) return us;
   if (!location?.trim()) return null;
   const raw = location.trim();
-  // Already a code: "NY", "CA", "UK"
-  if (/^[A-Z]{2}$/i.test(raw)) return raw.toUpperCase();
-  // "Brooklyn, NYC" / "Austin, TX" — prefer last token if it's a known code
-  const parts = raw.split(/[,,/|]+/).map((s) => s.trim()).filter(Boolean);
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const token = parts[i];
-    if (/^[A-Z]{2}$/i.test(token)) return token.toUpperCase();
-    const hit = PLACE_TO_ABBR[token.toLowerCase()];
-    if (hit) return hit;
-  }
-  const full = PLACE_TO_ABBR[raw.toLowerCase()];
-  if (full) return full;
-  // "Something NY" trailing code
-  const trail = raw.match(/\b([A-Z]{2})\s*$/i);
-  if (trail) return trail[1].toUpperCase();
+  if (/^uk$/i.test(raw) || /^london$/i.test(raw)) return 'UK';
   return null;
 }
 
@@ -1350,13 +1339,15 @@ export async function openPreferredChannel(
   };
 
   if (channel === 'whatsapp') {
-    const phone = handle.replace(/[^\d]/g, '') || '15551230000';
+    const phone = handle.replace(/[^\d]/g, '');
+    if (!phone) return 'unavailable';
     const ok = await tryOpen(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`);
     return ok ? 'opened' : 'unavailable';
   }
 
   if (channel === 'linkedin') {
-    const slug = handle.replace(/^@/, '') || person.firstName.toLowerCase();
+    const slug = handle.replace(/^@/, '').trim();
+    if (!slug) return 'unavailable';
     const ok = await tryOpen(`https://www.linkedin.com/in/${slug}`);
     return ok ? 'opened' : 'unavailable';
   }
@@ -1415,17 +1406,20 @@ export function getNeighbors(personId: string): Person[] {
   // Connected to you if they're a direct friend
   if (person.degree === 1) add(ME);
 
-  // Hard-add full 2nd-degree nodes through Known soft-adds
-  KNOWN_SECOND.filter((p) => p.viaId === personId).forEach(add);
-
-  // Real mode: only use live via edges — no dummy PEOPLE graph.
+  // Real mode: only use live via edges — no dummy PEOPLE / KNOWN_SECOND graph.
   if (circleMode !== 'demo') {
     livePeopleFlat()
-      .filter((p) => p.viaId === personId)
+      .filter(
+        (p) =>
+          p.viaId === personId || (p.bridges || []).some((b) => b.id === personId)
+      )
       .forEach(add);
     if (person.viaId) add(getPerson(person.viaId));
     return neighbors.map(enrichPerson);
   }
+
+  // Hard-add full 2nd-degree nodes through Known soft-adds (demo only)
+  KNOWN_SECOND.filter((p) => p.viaId === personId).forEach(add);
 
   // People who list this person as the mutual / via (demo only)
   PEOPLE.filter((p) => p.viaId === personId).forEach(add);
@@ -1465,14 +1459,7 @@ export function getMutualsWithPeer(peerKey: string): {
   hiddenCount: number;
 } {
   const key = String(peerKey || '').trim();
-  const peer =
-    getPerson(key) ||
-    PEOPLE.find(
-      (p) =>
-        p.name === key ||
-        p.firstName === key ||
-        p.name.toLowerCase() === key.toLowerCase()
-    );
+  const peer = getPerson(key);
 
   if (peer) {
     const mine = new Set(
@@ -1483,22 +1470,12 @@ export function getMutualsWithPeer(peerKey: string): {
     const shared = getNeighbors(peer.id).filter(
       (p) => p.id !== 'me' && p.id !== peer.id && mine.has(p.id)
     );
-    if (shared.length > 0) {
-      const visible = shared.filter((p) => !p.confidential);
-      const hiddenCount = shared.length - visible.length;
-      return { total: shared.length, visible, hiddenCount };
-    }
+    const visible = shared.filter((p) => !p.confidential);
+    const hiddenCount = shared.length - visible.length;
+    return { total: shared.length, visible, hiddenCount };
   }
 
-  // Sandbox / thin-graph peers: stable true count with a private subset unnamed.
-  let h = 2166136261;
-  for (let i = 0; i < key.length; i++) {
-    h ^= key.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  const total = 3 + (h % 6); // 3–8
-  const hiddenCount = Math.min(total, 1 + ((h >>> 5) % 3));
-  return { total, visible: [], hiddenCount };
+  return { total: 0, visible: [], hiddenCount: 0 };
 }
 
 /** Ego network around a focus person. */

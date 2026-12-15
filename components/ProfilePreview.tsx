@@ -28,6 +28,7 @@ export function ProfilePreview({
   onClose,
   saved,
   canMessage,
+  canAskIntro = true,
   preferBridgeId,
   bottomInset = 0,
 }: {
@@ -41,6 +42,8 @@ export function ProfilePreview({
   onClose: () => void;
   saved: boolean;
   canMessage?: boolean;
+  /** False when an open Notes chat already exists with this person. */
+  canAskIntro?: boolean;
   preferBridgeId?: string;
   bottomInset?: number;
 }) {
@@ -83,15 +86,20 @@ export function ProfilePreview({
           <View style={{ flex: 1, marginLeft: 12 }}>
             {hidden ? (
               <>
-                <Text style={styles.role} numberOfLines={2}>
-                  {person.showProfession === false ? 'Private role' : person.profession}
-                </Text>
                 <Text style={[styles.name, styles.nameGhost]} numberOfLines={1}>
-                  Identity hidden
+                  Confidential
+                </Text>
+                <Text style={styles.role} numberOfLines={2}>
+                  {publicLine && publicLine !== 'Private'
+                    ? publicLine
+                    : person.showProfession === false
+                      ? 'Details private'
+                      : realProfession(person.profession) || 'In reach'}
                 </Text>
                 <Text style={styles.meta} numberOfLines={1}>
-                  {[region, person.via ? `via ${person.via}` : null].filter(Boolean).join(' · ') ||
-                    publicLine}
+                  {[region && publicLine?.includes(region) ? null : region, person.via ? `via ${person.via}` : null]
+                    .filter(Boolean)
+                    .join(' · ') || degreeLabel(person.degree)}
                 </Text>
               </>
             ) : (
@@ -164,7 +172,7 @@ export function ProfilePreview({
             style={{ marginTop: 8 }}
           />
         ) : null}
-        {person.degree > 1 && person.id !== 'me' && !known ? (
+        {person.degree > 1 && person.id !== 'me' && !known && canAskIntro ? (
           <View style={{ marginTop: 8 }}>
             <IntroByPicker
               person={person}
@@ -220,7 +228,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(28,25,22,0.96)',
     borderRadius: Radii.xl,
     borderWidth: 1,
-    borderColor: 'rgba(196,165,116,0.35)',
+    borderColor: 'rgba(214,180,119,0.35)',
     paddingHorizontal: Spacing.lg,
     paddingTop: 10,
     paddingBottom: Spacing.lg,
@@ -254,9 +262,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: Radii.full,
-    backgroundColor: 'rgba(196,165,116,0.14)',
+    backgroundColor: 'rgba(214,180,119,0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(196,165,116,0.35)',
+    borderColor: 'rgba(214,180,119,0.35)',
   },
   skillText: { color: Colors.accent, fontSize: 11, fontWeight: '600' },
   socialRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8, opacity: 0.55 },

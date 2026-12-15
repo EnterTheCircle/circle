@@ -11,7 +11,7 @@ const SESSION_KEY = 'circle.auth.session.v1';
 const TOKEN_KEY = 'circle.auth.token.v1';
 const RESETS_KEY = 'circle.auth.resets.v1';
 
-export type CircleChannel = 'whatsapp' | 'email' | 'imessage' | 'discord';
+export type CircleChannel = 'mycircle' | 'whatsapp' | 'email' | 'imessage' | 'discord' | 'linkedin';
 
 export type CircleUser = {
   id: string;
@@ -179,6 +179,7 @@ export function suggestUsername(firstName: string, lastName: string, phone: stri
 }
 
 function checkCredential(channel: CircleChannel, raw: string): string | null {
+  if (channel === 'mycircle') return null;
   const value = raw.trim();
   if (channel === 'whatsapp' || channel === 'imessage') {
     if (normalizePhoneDigits(value).length < 10) return 'Enter a phone number.';
@@ -225,9 +226,11 @@ export async function signUp(input: {
   const password = input.password;
   const channel = input.channel;
   const credential =
-    channel === 'whatsapp' || channel === 'imessage'
-      ? phoneRaw || input.credential.trim()
-      : input.credential.trim();
+    channel === 'mycircle'
+      ? ''
+      : channel === 'whatsapp' || channel === 'imessage'
+        ? phoneRaw || input.credential.trim()
+        : input.credential.trim();
   const location = (input.location || '').trim();
   const optionalEmail = (input.email || '').trim().toLowerCase();
   const name = `${firstName} ${lastName}`.trim();

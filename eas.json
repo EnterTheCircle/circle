@@ -1,0 +1,47 @@
+{
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "channel": "development",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://circle-api-uk0t.onrender.com"
+      }
+    },
+    "preview": {
+      "distribution": "internal",
+      "channel": "preview",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://circle-api-uk0t.onrender.com"
+      },
+      "ios": {
+        "simulator": false
+      }
+    },
+    "production": {
+      "autoIncrement": true,
+      "channel": "production",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://circle-api-uk0t.onrender.com"
+      },
+      "ios": {
+        "credentialsSource": "local"
+      }
+    }
+  },
+  "submit": {
+    "production": {
+      "ios": {
+        "ascApiKeyPath": "./credentials/AuthKey_66BGXM4BJK.p8",
+        "ascApiKeyIssuerId": "d83e5ff7-7389-4e22-a17e-31e35daa8003",
+        "ascApiKeyId": "66BGXM4BJK",
+        "appleTeamId": "W5GV5J2S7L",
+        "ascAppId": "6843691614"
+      }
+    }
+  }
+}

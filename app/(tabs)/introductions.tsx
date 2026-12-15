@@ -3,6 +3,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar, PrimaryButton } from '@/components/ui';
+import { ShareContactConfirm } from '@/components/ShareContactConfirm';
 import {
   getPerson,
   isActionableReceivedIntro,
@@ -15,6 +16,7 @@ import { hasRealPhoto } from '@/lib/avatars';
 import IntroductionsWeb from '@/components/web/IntroductionsPage';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
 import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from '@/lib/feedback';
+import { PremiumBackdrop } from '@/components/PremiumBackdrop';
 
 export default function IntroductionsScreen() {
   const narrowWeb = useIsNarrowWeb();
@@ -56,29 +58,49 @@ function statusColor(tone: StatusTone): string {
   return Colors.accent;
 }
 
-/** One quiet line under the title. */
+/** Clear title — what this intro is about for you. */
+function cardTitle(item: IntroRequest, tab: 'received' | 'sent'): string {
+  const bridge = firstName(item.bridgeName || item.mutual || 'them');
+  const target = firstName(item.toName);
+  const from = firstName(item.fromName);
+  if (tab === 'sent') return `${from} → ${target}`;
+  if (item.viewerRole === 'target') return from;
+  if (item.viewerRole === 'bridge') return `${from} → ${target}`;
+  return `${from} → ${target}`;
+}
+
+/** Plain-language status of what happened / what’s next. */
 function subtitle(item: IntroRequest, tab: 'received' | 'sent', tone: StatusTone): string {
-  const bridge = firstName(item.bridgeName || item.mutual || 'bridge');
+  const bridge = firstName(item.bridgeName || item.mutual || 'them');
   const target = firstName(item.toName);
   const from = firstName(item.fromName);
 
   if (tab === 'sent') {
-    if (tone === 'pending') return `Waiting on ${bridge}`;
-    if (tone === 'approved') return `${bridge} approved · ${target} next`;
-    if (tone === 'connected') return `via ${bridge}`;
-    if (tone === 'rejected') return `via ${bridge}`;
+    if (tone === 'pending') return `You asked ${bridge} to introduce you to ${target}`;
+    if (tone === 'approved') return `${bridge} approved · waiting on ${target} to share`;
+    if (tone === 'connected') return `${bridge} introduced you to ${target}`;
+    if (tone === 'rejected') return `${bridge} declined the intro to ${target}`;
     return '';
   }
   if (item.viewerRole === 'target') {
-    if (tone === 'approved') return `${from} via ${bridge}`;
-    if (tone === 'connected') return `Shared with ${from}`;
-    return `via ${bridge}`;
+    if (tone === 'approved') return `${from} wants to meet you · via ${bridge}`;
+    if (tone === 'connected') return `You shared with ${from}`;
+    if (tone === 'rejected') return `You declined ${from}`;
+    return `${from} via ${bridge}`;
   }
   // bridge
-  if (tone === 'pending') return `${from} → ${target}`;
-  if (tone === 'approved') return `Waiting on ${target}`;
-  if (tone === 'connected') return `${from} ↔ ${target}`;
+  if (tone === 'pending') return `${from} asked you to introduce them to ${target}`;
+  if (tone === 'approved') return `You approved · waiting on ${target} to share`;
+  if (tone === 'connected') return `You linked ${from} and ${target}`;
+  if (tone === 'rejected') return `You declined ${from} → ${target}`;
   return `${from} → ${target}`;
+}
+
+/** Profile should open the other person — never yourself as the intro target. */
+function profilePersonId(item: IntroRequest): string | undefined {
+  if (item.viewerRole === 'target') return item.fromId;
+  if (item.viewerRole === 'bridge') return item.toId || item.fromId;
+  return item.toId || item.fromId;
 }
 
 function sortRank(tone: StatusTone): number {
@@ -112,8 +134,19 @@ function dedupeIntros(list: IntroRequest[]): IntroRequest[] {
 function IntroductionsNative() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { intros, respondIntro, refreshIntros, notes, refreshNotes, networkFirst } = useApp();
+  const {
+    intros,
+    respondIntro,
+    refreshIntros,
+    notes,
+    refreshNotes,
+    networkFirst,
+    profile,
+    account,
+  } = useApp();
   const [tab, setTab] = useState<'received' | 'sent' | 'notes'>('received');
+  const [shareIntro, setShareIntro] = useState<IntroRequest | null>(null);
+  const [shareBusy, setShareBusy] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -197,7 +230,7 @@ function IntroductionsNative() {
 
   const noteLine = (n: NoteThreadDto) => {
     if (n.status === 'closed') return 'Chat closed';
-    if (n.status === 'expired') return 'Conversation ended';
+    if (n.status === 'expired') return 'Ended · 5 days inactive';
     if (n.waitingOnThem) return 'Waiting for their reply';
     if (n.preview) return n.preview;
     if (n.openTo) return `Open to ${n.openTo}`;
@@ -211,8 +244,42 @@ function IntroductionsNative() {
     if (action === 'accept') hapticSuccess();
   };
 
+  const onTapShareOrApprove = (item: IntroRequest) => {
+    hapticLight();
+    if (item.status === 'awaiting_target') {
+      setShareIntro(item);
+      return;
+    }
+    void onRespond(item.id, 'accept');
+  };
+
+  const confirmShare = async () => {
+    if (!shareIntro) return;
+    setShareBusy(true);
+    try {
+      await onRespond(shareIntro.id, 'accept');
+      setShareIntro(null);
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
+      <PremiumBackdrop />
+      <ShareContactConfirm
+        visible={!!shareIntro}
+        personName={shareIntro?.fromName || 'Them'}
+        openTo={profile.openTo}
+        contactChannel={account.contactChannel}
+        contactHandle={account.contactHandle}
+        busy={shareBusy}
+        onBack={() => {
+          if (shareBusy) return;
+          setShareIntro(null);
+        }}
+        onConfirm={() => void confirmShare()}
+      />
       <Text style={styles.title}>Intros</Text>
 
       <View style={styles.tabs}>
@@ -273,32 +340,37 @@ function IntroductionsNative() {
               );
             })
           : list.map((item) => {
-          const person = getPerson(item.toId) || getPerson(item.fromId || '');
           const canAct = tab === 'received' && isActionableReceivedIntro(item);
           const tone = statusTone(item);
           const pill = statusLabel(tone);
           const color = statusColor(tone);
-          const title =
-            tab === 'received'
-              ? `${firstName(item.fromName)} → ${firstName(item.toName)}`
-              : firstName(item.toName);
+          const title = cardTitle(item, tab);
           const line = subtitle(item, tab, tone);
           const dim = tone === 'rejected' || (tone === 'connected' && !canAct);
+          const profileId = profilePersonId(item);
+          const avatarPerson =
+            (profileId ? getPerson(profileId) : undefined) ||
+            getPerson(item.toId) ||
+            getPerson(item.fromId || '');
 
           return (
             <View key={item.id} style={[styles.card, dim && styles.cardDim]}>
               <View style={styles.row}>
-                {person ? (
+                {avatarPerson ? (
                   <Avatar
-                    initials={person.initials}
-                    color={person.color}
-                    photo={person.photo}
+                    initials={avatarPerson.initials}
+                    color={avatarPerson.color}
+                    photo={avatarPerson.photo}
                     size={44}
                   />
                 ) : (
                   <View style={styles.avatarFallback}>
                     <Text style={styles.avatarFallbackTxt}>
-                      {(firstName(item.toName)[0] || '?').toUpperCase()}
+                      {(
+                        (item.viewerRole === 'target'
+                          ? firstName(item.fromName)
+                          : firstName(item.toName))[0] || '?'
+                      ).toUpperCase()}
                     </Text>
                   </View>
                 )}
@@ -321,7 +393,7 @@ function IntroductionsNative() {
                 <View style={styles.actionsCol}>
                   <PrimaryButton
                     title={item.status === 'awaiting_target' ? 'Share' : 'Approve'}
-                    onPress={() => void onRespond(item.id, 'accept')}
+                    onPress={() => onTapShareOrApprove(item)}
                   />
                   <Pressable
                     onPress={() => void onRespond(item.id, 'decline')}
@@ -355,7 +427,8 @@ function IntroductionsNative() {
                     variant="ghost"
                     onPress={() => {
                       hapticLight();
-                      router.push(`/person/${item.toId}`);
+                      if (!profileId) return;
+                      router.push(`/person/${profileId}`);
                     }}
                     style={{ flex: 1 }}
                   />
@@ -388,24 +461,24 @@ const styles = StyleSheet.create({
   },
   tabs: {
     flexDirection: 'row',
-    backgroundColor: Colors.bgElevated,
+    backgroundColor: 'rgba(22,20,18,0.9)',
     borderRadius: Radii.full,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Colors.borderStrong,
     padding: 3,
     marginBottom: 16,
   },
   tab: { flex: 1, paddingVertical: 9, borderRadius: Radii.full, alignItems: 'center', minWidth: 0 },
-  tabActive: { backgroundColor: Colors.accentSoft },
+  tabActive: { backgroundColor: Colors.accent },
   tabText: { color: Colors.textMuted, fontWeight: '700', fontSize: 12 },
-  tabTextActive: { color: Colors.accent },
+  tabTextActive: { color: Colors.bg },
   card: {
     borderRadius: Radii.xl,
     borderWidth: 1,
     borderColor: Colors.borderStrong,
     padding: 14,
     marginBottom: 10,
-    backgroundColor: Colors.bgCard,
+    backgroundColor: 'rgba(22,20,18,0.92)',
   },
   cardDim: { opacity: 0.72 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },

@@ -1,11 +1,9 @@
 /**
  * Deliberate Circle connection methods.
  *
- * Product rule: phrase + QR are the ways to add someone to Circle.
- * Known is contacts-only (soft). Intros never auto-add.
- *
- * - Phrase: activate → peer confirms within 2h (one-use)
- * - QR: scanner adds; token burns and regenerates
+ * Known is contacts soft-add (phone identity). Intros never auto-add.
+ * Mutual Known → one-sided phrase / QR / link finishes Circle.
+ * Otherwise → two-sided (phrase confirm window; invite owner confirm).
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -128,7 +126,13 @@ export async function peekInvite(token: string): Promise<
 export async function consumeInvite(
   token: string
 ): Promise<
-  { ok: true; peer?: { id: string; name: string } } | { ok: false; error: string }
+  | {
+      ok: true;
+      peer?: { id: string; name: string };
+      status: 'connected' | 'pending_confirm';
+      pendingId?: string;
+    }
+  | { ok: false; error: string }
 > {
   if (apiEnabled) {
     const auth = await getApiToken();
@@ -139,7 +143,12 @@ export async function consumeInvite(
     if (local && local.token.toLowerCase() === token.trim().toLowerCase()) {
       await saveInvite({ ...local, used: true, burnedAt: Date.now() });
     }
-    return { ok: true, peer: res.peer };
+    return {
+      ok: true,
+      peer: res.peer,
+      status: res.status === 'pending_confirm' ? 'pending_confirm' : 'connected',
+      pendingId: res.pendingId,
+    };
   }
   const peeked = await peekInvite(token);
   if (!peeked.ok) return peeked;
@@ -147,7 +156,21 @@ export async function consumeInvite(
   if (invite && invite.token.toLowerCase() === token.trim().toLowerCase()) {
     await saveInvite({ ...invite, used: true, burnedAt: Date.now() });
   }
-  return { ok: true };
+  return { ok: true, status: 'connected' };
+}
+
+/** Owner confirms a QR/link redeem when you were not both Known. */
+export async function confirmInvite(
+  pendingId: string
+): Promise<
+  { ok: true; peer?: { id: string; name: string } } | { ok: false; error: string }
+> {
+  if (!apiEnabled) return { ok: false, error: 'Sign in to confirm.' };
+  const auth = await getApiToken();
+  if (!auth) return { ok: false, error: 'Sign in to confirm.' };
+  const res = await api.inviteConfirm({ pendingId }, auth);
+  if (!res.ok) return { ok: false, error: res.error || 'Could not confirm.' };
+  return { ok: true, peer: res.peer };
 }
 
 export function inviteJoinPath(token: string) {

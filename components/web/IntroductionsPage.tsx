@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Avatar, PrimaryButton } from '@/components/ui';
+import { ShareContactConfirm } from '@/components/ShareContactConfirm';
 import {
   IntroRequest,
   channelLabel,
@@ -48,24 +49,42 @@ function statusColor(tone: StatusTone): string {
   return Colors.accent;
 }
 
+function cardTitle(item: IntroRequest, tab: 'received' | 'sent'): string {
+  const target = firstName(item.toName);
+  const from = firstName(item.fromName);
+  if (tab === 'sent') return `${from} → ${target}`;
+  if (item.viewerRole === 'target') return from;
+  return `${from} → ${target}`;
+}
+
 function subtitle(item: IntroRequest, tab: 'received' | 'sent', tone: StatusTone): string {
-  const bridge = firstName(item.bridgeName || item.mutual || 'bridge');
+  const bridge = firstName(item.bridgeName || item.mutual || 'them');
   const target = firstName(item.toName);
   const from = firstName(item.fromName);
   if (tab === 'sent') {
-    if (tone === 'pending') return `Waiting on ${bridge}`;
-    if (tone === 'approved') return `${bridge} approved · ${target} next`;
-    if (tone === 'connected') return `via ${bridge}`;
-    if (tone === 'rejected') return `via ${bridge}`;
+    if (tone === 'pending') return `You asked ${bridge} to introduce you to ${target}`;
+    if (tone === 'approved') return `${bridge} approved · waiting on ${target} to share`;
+    if (tone === 'connected') return `${bridge} introduced you to ${target}`;
+    if (tone === 'rejected') return `${bridge} declined the intro to ${target}`;
     return '';
   }
   if (item.viewerRole === 'target') {
-    if (tone === 'connected') return `Shared with ${from}`;
-    return `via ${bridge}`;
+    if (tone === 'approved') return `${from} wants to meet you · via ${bridge}`;
+    if (tone === 'connected') return `You shared with ${from}`;
+    if (tone === 'rejected') return `You declined ${from}`;
+    return `${from} via ${bridge}`;
   }
-  if (tone === 'approved') return `Waiting on ${target}`;
-  if (tone === 'connected') return `${from} ↔ ${target}`;
+  if (tone === 'pending') return `${from} asked you to introduce them to ${target}`;
+  if (tone === 'approved') return `You approved · waiting on ${target} to share`;
+  if (tone === 'connected') return `You linked ${from} and ${target}`;
+  if (tone === 'rejected') return `You declined ${from} → ${target}`;
   return `${from} → ${target}`;
+}
+
+function profilePersonId(item: IntroRequest): string | undefined {
+  if (item.viewerRole === 'target') return item.fromId;
+  if (item.viewerRole === 'bridge') return item.toId || item.fromId;
+  return item.toId || item.fromId;
 }
 
 function sortRank(tone: StatusTone): number {
@@ -97,8 +116,11 @@ function dedupeIntros(list: IntroRequest[]): IntroRequest[] {
 export default function IntroductionsWeb() {
   const narrow = useIsNarrowWeb();
   const router = useRouter();
-  const { intros, respondIntro, showToast, profile, refreshIntros, notes, refreshNotes } = useApp();
+  const { intros, respondIntro, showToast, profile, account, refreshIntros, notes, refreshNotes } =
+    useApp();
   const [tab, setTab] = useState<'received' | 'sent' | 'notes'>('received');
+  const [shareIntro, setShareIntro] = useState<IntroRequest | null>(null);
+  const [shareBusy, setShareBusy] = useState(false);
 
   useEffect(() => {
     void refreshIntros();
@@ -137,7 +159,7 @@ export default function IntroductionsWeb() {
 
   const noteLine = (n: NoteThreadDto) => {
     if (n.status === 'closed') return 'Chat closed';
-    if (n.status === 'expired') return 'Conversation ended';
+    if (n.status === 'expired') return 'Ended · 5 days inactive';
     if (n.waitingOnThem) return 'Waiting for their reply';
     if (n.preview) return n.preview;
     if (n.openTo) return `Open to ${n.openTo}`;
@@ -161,8 +183,40 @@ export default function IntroductionsWeb() {
     else showToast('Preferred channel not available');
   };
 
+  const onTapShareOrApprove = (item: IntroRequest) => {
+    if (item.status === 'awaiting_target') {
+      setShareIntro(item);
+      return;
+    }
+    void respondIntro(item.id, 'accept');
+  };
+
+  const confirmShare = async () => {
+    if (!shareIntro) return;
+    setShareBusy(true);
+    try {
+      await respondIntro(shareIntro.id, 'accept');
+      setShareIntro(null);
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
   return (
     <View style={[styles.page, narrow && styles.pageNarrow]}>
+      <ShareContactConfirm
+        visible={!!shareIntro}
+        personName={shareIntro?.fromName || 'Them'}
+        openTo={profile.openTo}
+        contactChannel={account.contactChannel}
+        contactHandle={account.contactHandle}
+        busy={shareBusy}
+        onBack={() => {
+          if (shareBusy) return;
+          setShareIntro(null);
+        }}
+        onConfirm={() => void confirmShare()}
+      />
       <Text style={[styles.title, narrow && styles.titleNarrow]}>Intros</Text>
 
       <View style={styles.tabs}>
@@ -228,9 +282,7 @@ export default function IntroductionsWeb() {
                 )}
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={styles.cardTitle} numberOfLines={1}>
-                    {tab === 'sent'
-                      ? firstName(item.toName)
-                      : `${firstName(item.fromName)} → ${firstName(item.toName)}`}
+                    {cardTitle(item, tab)}
                   </Text>
                   {line ? (
                     <Text style={styles.meta} numberOfLines={1}>
@@ -247,7 +299,7 @@ export default function IntroductionsWeb() {
                 <View style={styles.actionsCol}>
                   <PrimaryButton
                     title={item.status === 'awaiting_target' ? 'Share' : 'Approve'}
-                    onPress={() => void respondIntro(item.id, 'accept')}
+                    onPress={() => onTapShareOrApprove(item)}
                   />
                   <Pressable
                     onPress={() => void respondIntro(item.id, 'decline')}
@@ -276,7 +328,11 @@ export default function IntroductionsWeb() {
                   <PrimaryButton
                     title="Profile"
                     variant="ghost"
-                    onPress={() => router.push(`/person/${item.toId}`)}
+                    onPress={() => {
+                      const pid = profilePersonId(item);
+                      if (!pid) return;
+                      router.push(`/person/${pid}`);
+                    }}
                     style={{ flex: 1 }}
                   />
                 </View>

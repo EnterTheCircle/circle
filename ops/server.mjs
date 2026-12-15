@@ -304,7 +304,25 @@ const server = http.createServer(async (req, res) => {
           topPaths: [],
           recentSignups: [],
           recentConnects: [],
+          activity: [],
           warning: 'Founder stats route not on live API yet — Manual Deploy circle-api.',
+        });
+      }
+      return sendJson(res, status, data);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/activity') {
+      const limit = url.searchParams.get('limit') || '80';
+      const { status, data } = await apiFetch(
+        `/founder/activity?limit=${encodeURIComponent(limit)}`,
+        { token: session.token }
+      );
+      if (status === 404 || data.undeployed) {
+        return sendJson(res, 200, {
+          ok: true,
+          activity: [],
+          undeployed: true,
+          warning: 'Activity API not deployed yet. Manual Deploy circle-api, then refresh.',
         });
       }
       return sendJson(res, status, data);

@@ -11,11 +11,11 @@ export default function Root({ children }: { children: React.ReactNode }) {
         <meta charSet="utf-8" />
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
         <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
-        <meta name="theme-color" content="#020617" />
+        <meta name="theme-color" content="#0B0B0B" />
         <title>Circle</title>
         <meta
           name="description"
-          content="Ask someone you trust. Meet someone you need. Warm intros through your real circle."
+          content="The world is more connected than you know. Discover your Circle."
         />
         <link rel="icon" href={FAVICON_SVG} type="image/svg+xml" />
         <link rel="alternate icon" href="/favicon.ico?v=circle3" />
@@ -24,14 +24,14 @@ export default function Root({ children }: { children: React.ReactNode }) {
         <style
           dangerouslySetInnerHTML={{
             __html: `
-              html, body, #root { height: 100%; margin: 0; background: #020617; }
+              html, body, #root { height: 100%; margin: 0; background: #0B0B0B; }
               body {
                 font-family: "Avenir Next", "Segoe UI", ui-sans-serif, system-ui, -apple-system, sans-serif;
                 -webkit-font-smoothing: antialiased;
               }
               * { box-sizing: border-box; }
               ::-webkit-scrollbar { width: 8px; height: 8px; }
-              ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 8px; }
+              ::-webkit-scrollbar-thumb { background: #201E1B; border-radius: 8px; }
             `,
           }}
         />

@@ -45,7 +45,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(2,2,8,0.78)',
+    backgroundColor: 'rgba(20,18,16,0.82)',
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 50,
@@ -54,7 +54,7 @@ const styles = StyleSheet.create({
   card: {
     width: 420,
     maxWidth: '100%',
-    backgroundColor: '#0C0C16',
+    backgroundColor: Colors.bgElevated,
     borderRadius: 28,
     borderWidth: 1,
     borderColor: 'rgba(246,211,122,0.45)',

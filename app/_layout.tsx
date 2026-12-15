@@ -27,10 +27,12 @@ import { AppProvider, useApp } from '@/context/AppContext';
 import { Toast } from '@/components/ui';
 import { WebSidebar } from '@/components/web/WebSidebar';
 import { TourHost } from '@/components/web/TourHost';
-import { TOUR_STEPS } from '@/components/web/CircleGuide';
 import { Colors } from '@/constants/theme';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
-import { subscribeIntroNotificationTaps } from '@/lib/introNotifications';
+import {
+  requestInboxPermission,
+  subscribeIntroNotificationTaps,
+} from '@/lib/introNotifications';
 
 export { ErrorBoundary } from 'expo-router';
 
@@ -53,7 +55,29 @@ function SplashController({ fontsReady }: { fontsReady: boolean }) {
     if (onboardingReady && fontsReady) SplashScreen.hideAsync();
   }, [onboardingReady, fontsReady]);
   useEffect(() => {
+    void requestInboxPermission();
     return subscribeIntroNotificationTaps((url) => {
+      // Banner deep-links may be /note/new?peerId=… — push as route + params.
+      if (url.startsWith('/note/')) {
+        try {
+          const parsed = new URL(url, 'https://circle.local');
+          const parts = parsed.pathname.split('/').filter(Boolean);
+          const noteId = parts[1] || 'new';
+          const peerId = parsed.searchParams.get('peerId') || undefined;
+          const introId = parsed.searchParams.get('introId') || undefined;
+          router.push({
+            pathname: '/note/[id]',
+            params: {
+              id: noteId,
+              ...(peerId ? { peerId } : {}),
+              ...(introId ? { introId } : {}),
+            },
+          } as never);
+          return;
+        } catch {
+          /* fall through */
+        }
+      }
       router.push(url as never);
     });
   }, [router]);
@@ -199,8 +223,6 @@ function RootNavigator() {
     hasSignedUp,
     hasCompletedHowTo,
     hasCompletedProfileSetup,
-    tourMode,
-    tourStep,
   } = useApp();
   const narrowWeb = useIsNarrowWeb();
 
@@ -214,11 +236,9 @@ function RootNavigator() {
   const showSidebar = Platform.OS === 'web' && !narrowWeb && inApp;
 
   if (showSidebar) {
-    const step = tourMode === 'tour' ? TOUR_STEPS[tourStep] : undefined;
-    const target = step?.tab;
     return (
       <View style={{ flex: 1, flexDirection: 'row', backgroundColor: Colors.bg }}>
-        <WebSidebar tourTarget={target} />
+        <WebSidebar />
         <View style={{ flex: 1, minWidth: 0 }}>
           <AppStack hasSignedUp={hasSignedUp} hasCompletedHowTo={hasCompletedHowTo} />
         </View>

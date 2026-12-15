@@ -26,7 +26,11 @@ Or double-click `ops/open.command` in Finder.
 - Optional: `OPS_LOCAL_PASS` or `OPS_FOUNDER_TOKEN` in `.env.local`.
 - Nothing in the Expo app links here.
 
-## If Reports look empty
+## Activity
+
+**Activity** is a live log of Circle bonds, Known links, intros, and chats (`/founder/stats` → `activity`, or `/founder/activity`).
+
+## If Reports / Activity look empty
 
 Growth KPIs use `/founder/stats` (already on live API).  
-Gate reports need a **Manual Deploy** of circle-api so `/founder/gate-reports` exists. Until then Ops still loads; Reports shows a deploy notice.
+Gate reports and the activity log need a **Manual Deploy** of circle-api. Until then Ops still loads; those tabs show a deploy notice.

@@ -70,7 +70,7 @@ const styles = StyleSheet.create({
     padding: 14,
     borderRadius: Radii.lg,
     borderWidth: 1,
-    borderColor: 'rgba(196,165,116,0.45)',
+    borderColor: 'rgba(214,180,119,0.45)',
     backgroundColor: 'rgba(28,25,22,0.96)',
   },
   x: { position: 'absolute', right: 10, top: 8, zIndex: 2 },

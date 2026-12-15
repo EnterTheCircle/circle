@@ -1,5 +1,14 @@
 import { newId } from './auth.js';
 import { query } from './db.js';
+import { phoneDigits, toE164 } from './sms.js';
+
+/** US-friendly phone key for Known pending match (last 10 digits). */
+export function knownPhoneKey(raw) {
+  let d = phoneDigits(raw);
+  if (d.length === 11 && d.startsWith('1')) d = d.slice(1);
+  if (d.length > 10) d = d.slice(-10);
+  return d;
+}
 
 const COLORS = ['#A78BFA', '#67E8F9', '#34D399', '#F9A8D4', '#FDBA74', '#93C5FD', '#C4B5FD', '#FDE68A'];
 
@@ -231,6 +240,156 @@ export async function addKnownLink(viewerId, personId) {
      ON CONFLICT (user_id, person_id) DO NOTHING`,
     [newId('k'), viewerId, personId]
   );
+}
+
+/** Stable personal invite code — joiner soft-adds the inviter (Known). */
+export async function getOrCreateReferralCode(userId) {
+  if (!userId) return null;
+  const existing = await query(`SELECT referral_code FROM users WHERE id = $1`, [userId]);
+  if (existing.rows[0]?.referral_code) return existing.rows[0].referral_code;
+  for (let i = 0; i < 8; i++) {
+    const code = `ref-${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      const { rows } = await query(
+        `UPDATE users SET referral_code = $2
+         WHERE id = $1 AND (referral_code IS NULL OR referral_code = '')
+         RETURNING referral_code`,
+        [userId, code]
+      );
+      if (rows[0]?.referral_code) return rows[0].referral_code;
+      const again = await query(`SELECT referral_code FROM users WHERE id = $1`, [userId]);
+      if (again.rows[0]?.referral_code) return again.rows[0].referral_code;
+    } catch {
+      /* unique collision — retry */
+    }
+  }
+  return null;
+}
+
+/**
+ * Invitee used inviter's app link → add inviter onto invitee's Known (one-way soft).
+ * Does not create Circle. Complements phone pending (inviter → invitee).
+ */
+export async function applyReferral({ joinerId, code }) {
+  const raw = String(code || '').trim().toLowerCase();
+  if (!joinerId || !raw) return { ok: false, status: 400, error: 'Missing invite.' };
+  const normalized = raw.startsWith('ref-') ? raw : `ref-${raw}`;
+  const { rows } = await query(
+    `SELECT id, name, first_name FROM users WHERE LOWER(referral_code) = $1 LIMIT 1`,
+    [normalized]
+  );
+  const inviter = rows[0];
+  if (!inviter) return { ok: false, status: 404, error: 'That invite isn’t valid.' };
+  if (inviter.id === joinerId) {
+    return { ok: false, status: 400, error: 'That’s your own invite.' };
+  }
+  if (await areConnected(joinerId, inviter.id)) {
+    return {
+      ok: true,
+      alreadyConnected: true,
+      inviter: { id: inviter.id, name: inviter.name || 'Member' },
+    };
+  }
+  await addKnownLink(joinerId, inviter.id);
+  const joiner = await query(`SELECT name, first_name FROM users WHERE id = $1`, [joinerId]);
+  const joinerName = joiner.rows[0]?.name || 'Someone';
+  const first = (joiner.rows[0]?.first_name || joinerName.split(/\s+/)[0] || 'Someone').trim();
+  await insertNotification({
+    userId: inviter.id,
+    title: `${first} joined via your invite`,
+    body: `${first} soft-added you as Known — finish Circle when you’re ready.`,
+    personId: joinerId,
+    action: 'connect',
+  });
+  return {
+    ok: true,
+    inviter: { id: inviter.id, name: inviter.name || 'Member' },
+  };
+}
+
+/**
+ * Mutual Known = both soft-added each other (phone-matched user ids).
+ * When true, Circle proof can complete one-sided (phrase / QR / link).
+ */
+export async function areMutualKnown(a, b) {
+  if (!a || !b || a === b) return false;
+  const { rows } = await query(
+    `SELECT COUNT(*)::int AS n FROM known_links
+     WHERE (user_id = $1 AND person_id = $2) OR (user_id = $2 AND person_id = $1)`,
+    [a, b]
+  );
+  return (rows[0]?.n || 0) >= 2;
+}
+
+/** Already have a Circle edge (either direction is enough; edges are written both ways). */
+export async function areConnected(a, b) {
+  if (!a || !b || a === b) return false;
+  const { rows } = await query(
+    `SELECT 1 FROM connections WHERE user_id = $1 AND person_id = $2 LIMIT 1`,
+    [a, b]
+  );
+  return !!rows[0];
+}
+
+/** Soft-add someone not on Circle yet — notify inviter when that phone signs up. */
+export async function addKnownPending(viewerId, phoneRaw, name = '') {
+  const key = knownPhoneKey(phoneRaw);
+  if (!viewerId || key.length < 10) return null;
+  const phone = toE164(phoneRaw) || key;
+  const id = newId('kp');
+  await query(
+    `INSERT INTO known_pending (id, user_id, phone, phone_key, name)
+     VALUES ($1,$2,$3,$4,$5)
+     ON CONFLICT (user_id, phone_key) DO UPDATE SET
+       name = CASE WHEN EXCLUDED.name <> '' THEN EXCLUDED.name ELSE known_pending.name END,
+       phone = EXCLUDED.phone`,
+    [id, viewerId, phone, key, String(name || '').trim()]
+  );
+  return { phone, phoneKey: key };
+}
+
+export async function listKnownPending(userId) {
+  const { rows } = await query(
+    `SELECT phone, phone_key AS "phoneKey", name, created_at AS "createdAt"
+     FROM known_pending WHERE user_id = $1 ORDER BY created_at DESC`,
+    [userId]
+  );
+  return rows;
+}
+
+/**
+ * When a phone joins Circle: promote pending → known_links + inbox notify.
+ * Returns how many inviters were notified.
+ */
+export async function resolveKnownPendingOnSignup(newUserId, phoneRaw, joinerName = '') {
+  const key = knownPhoneKey(phoneRaw);
+  if (!newUserId || key.length < 10) return 0;
+  const { rows } = await query(
+    `SELECT id, user_id, name FROM known_pending WHERE phone_key = $1`,
+    [key]
+  );
+  if (!rows.length) return 0;
+  const display = String(joinerName || '').trim() || 'Someone';
+  const first = display.split(/\s+/)[0] || display;
+  let n = 0;
+  for (const row of rows) {
+    if (!row.user_id || row.user_id === newUserId) continue;
+    await addKnownLink(row.user_id, newUserId);
+    await query(`DELETE FROM known_pending WHERE id = $1`, [row.id]);
+    await query(
+      `INSERT INTO notifications (id, user_id, title, body, time_label, person_id, unread, action)
+       VALUES ($1,$2,$3,$4,'Just now',$5,TRUE,'connect')`,
+      [
+        newId('n'),
+        row.user_id,
+        `${first} joined Circle`,
+        `${first} is on Circle now — add them to your Circle when you’re ready.`,
+        newUserId,
+      ]
+    );
+    n += 1;
+  }
+  return n;
 }
 
 export async function knownForUser(userId) {

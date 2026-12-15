@@ -3,11 +3,16 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { Avatar, Badge, Card } from '@/components/ui';
-import { NETWORK_STATS, channelLabel } from '@/constants/mockData';
-import { Colors, Radii, Spacing } from '@/constants/theme';
+import { Avatar } from '@/components/ui';
+import { NETWORK_STATS, channelLabel, initialsFromName } from '@/constants/mockData';
+import { Colors, Fonts, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
+import { pickProfilePhoto } from '@/lib/pickProfilePhoto';
+import { FoundersBadge } from '@/components/FoundersBadge';
+import { isFounderUser } from '@/lib/founder';
+import { profileWorkLine } from '@/lib/profileDisplay';
 import ProfileWeb from '@/components/web/ProfilePage';
+import { PremiumBackdrop } from '@/components/PremiumBackdrop';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
 
 export default function ProfileScreen() {
@@ -19,38 +24,62 @@ export default function ProfileScreen() {
 function ProfileNative() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { profile, saved, account } = useApp();
+  const { profile, saved, account, demoMode, signOut, startTour, updateProfile, showToast } =
+    useApp();
 
-  const initials = profile.name
-    .split(' ')
-    .map((n) => n[0])
-    .join('')
-    .slice(0, 2);
+  const initials = initialsFromName(profile.name);
+
+  const leaveToLanding = async () => {
+    await signOut();
+    router.replace('/signup');
+  };
+
+  const changePhoto = async () => {
+    const uri = await pickProfilePhoto();
+    if (!uri) return;
+    updateProfile({ photo: uri });
+    showToast('Photo updated');
+  };
 
   return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: 130, paddingHorizontal: Spacing.lg }}
+    <View style={styles.screen}>
+      <PremiumBackdrop />
+      <ScrollView
+      style={{ flex: 1, backgroundColor: 'transparent' }}
+      contentContainerStyle={{
+        paddingTop: insets.top + 8,
+        paddingBottom: 130,
+        paddingHorizontal: Spacing.lg,
+      }}
       showsVerticalScrollIndicator={false}
     >
       <View style={styles.hero}>
-        <Avatar initials={initials} color={Colors.accent} size={84} glow photo={profile.photo} />
+        <Pressable onPress={() => void changePhoto()} style={styles.avatarHit}>
+          <View style={styles.avatarRing}>
+            <Avatar initials={initials} color={Colors.accent} size={84} glow photo={profile.photo} />
+          </View>
+          <View style={styles.cameraBadge}>
+            <Ionicons name="camera" size={14} color={Colors.bg} />
+          </View>
+        </Pressable>
         <Text style={styles.name}>{profile.name.toUpperCase()}</Text>
-        {profile.first10k ? (
-          <View style={styles.first10k}>
-            <Text style={styles.first10kText}>First 10k</Text>
+        {profile.pronouns?.trim() ? (
+          <Text style={styles.meta}>{profile.pronouns.trim()}</Text>
+        ) : null}
+        {isFounderUser({ name: profile.name, phone: account.phone }) ? (
+          <View style={{ marginTop: 8 }}>
+            <FoundersBadge />
           </View>
         ) : null}
-        <Text style={styles.quote}>“Your circle is your world.”</Text>
-        <Text style={styles.meta}>
-          {profile.location} · {profile.profession}
-        </Text>
-        {account.contactHandle ? (
+        {profileWorkLine(profile) ? (
+          <Text style={styles.meta}>{profileWorkLine(profile)}</Text>
+        ) : null}
+        {account.contactChannel && account.contactChannel !== 'mycircle' ? (
           <Text style={styles.meta}>
-            Prefers {channelLabel(account.contactChannel)} · {account.contactHandle}
+            {channelLabel(account.contactChannel)}
+            {account.contactHandle ? ` · ${account.contactHandle}` : ''}
           </Text>
         ) : null}
-        <Text style={styles.bio}>{profile.bio}</Text>
         <View style={styles.interestRow}>
           {profile.interests.map((i) => (
             <View key={i} style={styles.interest}>
@@ -67,51 +96,33 @@ function ProfileNative() {
         </View>
       </View>
 
-      <MenuItem
-        icon="people-outline"
-        title="My Circle"
-        subtitle="Explore your relationship globe"
-        onPress={() => router.push('/')}
-      />
-      <MenuItem
-        icon="bookmark-outline"
-        title="My Saved People"
-        subtitle={`${saved.length} people remembered`}
-        onPress={() => router.push('/saved')}
-      />
-      <MenuItem
-        icon="sparkles-outline"
-        title="My Interests"
-        subtitle={profile.interests.join(', ')}
-        onPress={() => router.push('/edit-profile')}
-      />
+      <MenuItem icon="people-outline" title="Orbit" onPress={() => router.push('/')} />
+      <MenuItem icon="bookmark-outline" title="Saved" onPress={() => router.push('/saved')} />
       <MenuItem
         icon="briefcase-outline"
-        title="My Professional Information"
-        subtitle={profile.profession}
+        title="Edit profile"
         onPress={() => router.push('/edit-profile')}
       />
       <MenuItem
         icon="shield-outline"
-        title="Privacy & Discovery Settings"
-        subtitle="Control what your circle can see"
+        title="Privacy"
         onPress={() => router.push('/privacy-settings')}
       />
       <MenuItem
         icon="notifications-outline"
-        title="Notification Preferences"
-        subtitle="Useful updates only"
+        title="Notifications"
         onPress={() => router.push('/notification-settings')}
       />
+      <MenuItem icon="help-circle-outline" title="Tour" onPress={startTour} />
 
-      <Card style={{ marginTop: 18 }}>
-        <Badge label="COMING SOON" tone="accent" />
-        <Text style={styles.verifyTitle}>MYCIRCLE VERIFIED</Text>
-        <Text style={styles.verifyBody}>
-          Professional and business verification coming soon.
-        </Text>
-      </Card>
+      <Pressable
+        onPress={leaveToLanding}
+        style={({ pressed }) => [styles.leaveBtn, pressed && { opacity: 0.85 }]}
+      >
+        <Text style={styles.leaveBtnTxt}>{demoMode ? 'Leave demo' : 'Sign out'}</Text>
+      </Pressable>
     </ScrollView>
+    </View>
   );
 }
 
@@ -127,12 +138,10 @@ function Stat({ value, label }: { value: string; label: string }) {
 function MenuItem({
   icon,
   title,
-  subtitle,
   onPress,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
   title: string;
-  subtitle: string;
   onPress: () => void;
 }) {
   return (
@@ -142,7 +151,6 @@ function MenuItem({
       </View>
       <View style={{ flex: 1 }}>
         <Text style={styles.menuTitle}>{title}</Text>
-        <Text style={styles.menuSub}>{subtitle}</Text>
       </View>
       <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
     </Pressable>
@@ -152,39 +160,59 @@ function MenuItem({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   hero: { alignItems: 'center', marginBottom: 22 },
+  avatarHit: { position: 'relative' },
+  avatarRing: {
+    borderRadius: 48,
+    borderWidth: 2,
+    borderColor: 'rgba(214,180,119,0.55)',
+    padding: 3,
+    shadowColor: Colors.accent,
+    shadowOpacity: 0.55,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 0 },
+  },
+  cameraBadge: {
+    position: 'absolute',
+    right: 0,
+    bottom: 0,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: Colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: Colors.bg,
+  },
   name: {
-    color: Colors.text,
-    fontSize: 22,
-    fontWeight: '800',
-    letterSpacing: 1.5,
+    ...Typography.titleSm,
+    letterSpacing: 0.8,
+    marginTop: 14,
+    textAlign: 'center',
+  },
+  leaveBtn: {
+    marginTop: 22,
+    paddingVertical: 14,
+    borderRadius: Radii.full,
+    borderWidth: 1,
+    borderColor: 'rgba(248,250,252,0.2)',
+    backgroundColor: 'rgba(248,250,252,0.06)',
+    alignItems: 'center',
+  },
+  leaveBtnTxt: {
+    color: '#F8FAFC',
+    fontFamily: Fonts.sansBold,
+    fontSize: 14,
+    letterSpacing: 0.2,
+  },
+  meta: { ...Typography.meta, marginTop: 8, textAlign: 'center' },
+  interestRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
     marginTop: 14,
   },
-  first10k: {
-    marginTop: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: 'rgba(167,139,250,0.18)',
-    borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.5)',
-  },
-  first10kText: {
-    color: '#C4B5FD',
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.7,
-    textTransform: 'uppercase',
-  },
-  quote: { color: Colors.textSecondary, fontStyle: 'italic', marginTop: 6, fontSize: 14 },
-  meta: { color: Colors.textMuted, marginTop: 8, fontSize: 13 },
-  bio: {
-    color: Colors.textSecondary,
-    textAlign: 'center',
-    marginTop: 12,
-    lineHeight: 20,
-    paddingHorizontal: 12,
-  },
-  interestRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 14 },
   interest: {
     paddingHorizontal: 12,
     paddingVertical: 6,
@@ -193,7 +221,7 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
     backgroundColor: Colors.bgCard,
   },
-  interestText: { color: Colors.accent, fontSize: 12, fontWeight: '600' },
+  interestText: { color: Colors.accent, fontFamily: Fonts.sansSemi, fontSize: 12 },
   stats: {
     flexDirection: 'row',
     marginTop: 20,
@@ -204,8 +232,8 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
     paddingVertical: 16,
   },
-  statValue: { color: Colors.text, fontSize: 20, fontWeight: '700' },
-  statLabel: { color: Colors.textMuted, fontSize: 11, marginTop: 2 },
+  statValue: { color: Colors.text, fontFamily: Fonts.sansBold, fontSize: 20 },
+  statLabel: { ...Typography.caption, marginTop: 2 },
   statDivider: { width: 1, backgroundColor: Colors.border },
   menu: {
     flexDirection: 'row',
@@ -223,14 +251,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  menuTitle: { color: Colors.text, fontSize: 15, fontWeight: '600' },
-  menuSub: { color: Colors.textMuted, fontSize: 12, marginTop: 2 },
-  verifyTitle: {
-    color: Colors.text,
-    fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: 1,
-    marginTop: 10,
-  },
-  verifyBody: { color: Colors.textSecondary, marginTop: 6, lineHeight: 20 },
+  menuTitle: { color: Colors.text, fontFamily: Fonts.sansSemi, fontSize: 15 },
+  menuSub: { ...Typography.caption, marginTop: 2 },
 });

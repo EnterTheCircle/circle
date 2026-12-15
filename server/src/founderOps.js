@@ -1,9 +1,129 @@
 /**
- * Founder ops — product KPIs + gate-report queue helpers.
+ * Founder ops — product KPIs + activity log + gate-report helpers.
  */
 import { query } from './db.js';
 
 const EXCLUDE = `LOWER(username) NOT IN ('founder','suryakanna','suryakhanna')`;
+
+/**
+ * Unified recent activity: Circle bonds, Known adds, intros, and Notes chats.
+ * Each source is queried separately so one missing table cannot blank the feed.
+ */
+export async function activityLog({ limit = 60 } = {}) {
+  const lim = Math.min(120, Math.max(10, Number(limit) || 60));
+  const empty = { rows: [] };
+  const [circle, known, pending, chats, intros] = await Promise.all([
+    query(
+      `
+      SELECT
+        c.created_at AS at,
+        'circle'::text AS kind,
+        COALESCE(ua.name, 'Someone') AS actor,
+        COALESCE(ub.name, 'Someone') AS peer,
+        ''::text AS detail,
+        c.id AS ref
+      FROM connections c
+      JOIN users ua ON ua.id = c.user_id
+      JOIN users ub ON ub.id = c.person_id
+      WHERE c.user_id < c.person_id
+      ORDER BY c.created_at DESC
+      LIMIT $1
+      `,
+      [lim]
+    ).catch(() => empty),
+    query(
+      `
+      SELECT
+        k.created_at AS at,
+        'known'::text AS kind,
+        COALESCE(ua.name, 'Someone') AS actor,
+        COALESCE(ub.name, 'Someone') AS peer,
+        ''::text AS detail,
+        k.id AS ref
+      FROM known_links k
+      JOIN users ua ON ua.id = k.user_id
+      JOIN users ub ON ub.id = k.person_id
+      ORDER BY k.created_at DESC
+      LIMIT $1
+      `,
+      [lim]
+    ).catch(() => empty),
+    query(
+      `
+      SELECT
+        kp.created_at AS at,
+        'known_pending'::text AS kind,
+        COALESCE(ua.name, 'Someone') AS actor,
+        COALESCE(NULLIF(kp.name, ''), kp.phone, 'Invitee') AS peer,
+        'not on Circle yet'::text AS detail,
+        kp.id AS ref
+      FROM known_pending kp
+      JOIN users ua ON ua.id = kp.user_id
+      ORDER BY kp.created_at DESC
+      LIMIT $1
+      `,
+      [lim]
+    ).catch(() => empty),
+    query(
+      `
+      SELECT
+        m.created_at AS at,
+        'chat'::text AS kind,
+        COALESCE(ua.name, 'Someone') AS actor,
+        COALESCE(ub.name, 'Someone') AS peer,
+        LEFT(m.body, 120) AS detail,
+        m.id AS ref
+      FROM note_messages m
+      JOIN note_threads t ON t.id = m.thread_id
+      JOIN users ua ON ua.id = m.from_id
+      JOIN users ub ON ub.id = CASE WHEN t.a_id = m.from_id THEN t.b_id ELSE t.a_id END
+      ORDER BY m.created_at DESC
+      LIMIT $1
+      `,
+      [lim]
+    ).catch(() => empty),
+    query(
+      `
+      SELECT
+        i.created_at AS at,
+        CASE
+          WHEN i.status IN ('channel_open', 'accepted') THEN 'intro_open'
+          ELSE 'intro'
+        END AS kind,
+        COALESCE(NULLIF(i.from_name, ''), fa.name, 'Someone') AS actor,
+        COALESCE(NULLIF(i.to_name, ''), ta.name, 'Someone') AS peer,
+        COALESCE(NULLIF(i.bridge_name, ''), '') AS detail,
+        i.id AS ref
+      FROM intro_requests i
+      LEFT JOIN users fa ON fa.id = i.from_id
+      LEFT JOIN users ta ON ta.id = i.to_id
+      ORDER BY i.created_at DESC
+      LIMIT $1
+      `,
+      [lim]
+    ).catch(() => empty),
+  ]);
+
+  const merged = [
+    ...(circle.rows || []),
+    ...(known.rows || []),
+    ...(pending.rows || []),
+    ...(chats.rows || []),
+    ...(intros.rows || []),
+  ]
+    .map((r) => ({
+      at: r.at ? new Date(r.at).getTime() : 0,
+      kind: r.kind,
+      actor: r.actor,
+      peer: r.peer,
+      detail: r.detail || '',
+      ref: r.ref,
+    }))
+    .sort((a, b) => (b.at || 0) - (a.at || 0))
+    .slice(0, lim);
+
+  return merged;
+}
 
 export async function productKpis() {
   const [

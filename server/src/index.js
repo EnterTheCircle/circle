@@ -67,7 +67,7 @@ import {
   reportGateMistake,
   sendMessage,
 } from './notes.js';
-import { productKpis } from './founderOps.js';
+import { activityLog, productKpis } from './founderOps.js';
 
 /** App deep link only — no public website. */
 function publicJoinUrl(code) {
@@ -216,7 +216,10 @@ app.get('/founder/stats', async (req, res) => {
          (SELECT COUNT(*)::int FROM analytics_events WHERE type = 'connect' AND created_at::date = CURRENT_DATE) AS connects`
     );
 
-    const product = await productKpis().catch(() => null);
+    const [product, activity] = await Promise.all([
+      productKpis().catch(() => null),
+      activityLog({ limit: 80 }).catch(() => []),
+    ]);
 
     res.json({
       ok: true,
@@ -243,10 +246,24 @@ app.get('/founder/stats', async (req, res) => {
         visitorId: r.visitor_id,
       })),
       product: product || undefined,
+      activity: activity || [],
     });
   } catch (err) {
     console.error(err);
     res.status(500).json({ ok: false, error: 'Stats failed.' });
+  }
+});
+
+app.get('/founder/activity', async (req, res) => {
+  try {
+    const founder = await requireFounder(req, res);
+    if (!founder) return;
+    const limit = Number(req.query.limit || 80);
+    const activity = await activityLog({ limit });
+    res.json({ ok: true, activity });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Activity failed.' });
   }
 });
 

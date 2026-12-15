@@ -17,6 +17,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AccountState, useApp } from '@/context/AppContext';
 import { LocationPicker } from '@/components/LocationPicker';
+import { ContactPreference } from '@/components/ContactPreference';
 import { Colors, Fonts, Radii } from '@/constants/theme';
 import {
   CircleChannel,
@@ -38,6 +39,7 @@ import {
   verifyPhoneOtp,
 } from '@/lib/phoneOtp';
 import { defaultAvatar } from '@/constants/mockData';
+import { LIMITS } from '@/lib/inputLimits';
 import { api } from '@/lib/api';
 
 import { CircleMark, Logo } from '@/components/Logo';
@@ -49,20 +51,30 @@ type Phase = 'landing' | 'story' | 'auth' | 'otp';
 /** Primary: phone + password. Recovery + one-time sign-on: OTP (no password-reset form). */
 type AuthMode = 'signin' | 'signup' | 'forgot' | 'otp_login';
 type OtpIntent = 'signup' | 'recovery' | 'login';
-const NODES = [
-  { angle: 12, r: 0.48, size: 11 },
-  { angle: 48, r: 0.56, size: 14 },
-  { angle: 86, r: 0.50, size: 10 },
-  { angle: 128, r: 0.58, size: 15 },
-  { angle: 168, r: 0.47, size: 12 },
-  { angle: 210, r: 0.55, size: 13 },
-  { angle: 252, r: 0.49, size: 11 },
-  { angle: 294, r: 0.57, size: 14 },
-  { angle: 336, r: 0.48, size: 10 },
-  { angle: 70, r: 0.72, size: 8 },
-  { angle: 160, r: 0.70, size: 9 },
-  { angle: 250, r: 0.71, size: 8 },
-  { angle: 320, r: 0.69, size: 9 },
+/** Sit on the three ring radii (diameter 46 / 68 / 88 → r 0.46 / 0.68 / 0.88). */
+const NODES: { angle: number; r: number; size: number; kind: 'fill' | 'ring' }[] = [
+  { angle: 18, r: 0.46, size: 7, kind: 'fill' },
+  { angle: 78, r: 0.46, size: 6, kind: 'ring' },
+  { angle: 142, r: 0.46, size: 8, kind: 'fill' },
+  { angle: 208, r: 0.46, size: 6, kind: 'fill' },
+  { angle: 274, r: 0.46, size: 7, kind: 'ring' },
+  { angle: 328, r: 0.46, size: 6, kind: 'fill' },
+  { angle: 8, r: 0.68, size: 6, kind: 'ring' },
+  { angle: 52, r: 0.68, size: 7, kind: 'fill' },
+  { angle: 96, r: 0.68, size: 5, kind: 'fill' },
+  { angle: 148, r: 0.68, size: 7, kind: 'ring' },
+  { angle: 196, r: 0.68, size: 6, kind: 'fill' },
+  { angle: 244, r: 0.68, size: 5, kind: 'ring' },
+  { angle: 292, r: 0.68, size: 7, kind: 'fill' },
+  { angle: 336, r: 0.68, size: 5, kind: 'fill' },
+  { angle: 28, r: 0.88, size: 4, kind: 'ring' },
+  { angle: 64, r: 0.88, size: 5, kind: 'fill' },
+  { angle: 108, r: 0.88, size: 4, kind: 'fill' },
+  { angle: 154, r: 0.88, size: 5, kind: 'ring' },
+  { angle: 198, r: 0.88, size: 4, kind: 'fill' },
+  { angle: 242, r: 0.88, size: 5, kind: 'ring' },
+  { angle: 286, r: 0.88, size: 4, kind: 'fill' },
+  { angle: 332, r: 0.88, size: 5, kind: 'fill' },
 ];
 
 const STORY_STEPS = [
@@ -103,7 +115,7 @@ export default function LandingPage() {
   const [languages] = useState<string[]>([]);
   const [phone, setPhone] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
-  const [channel, setChannel] = useState<CircleChannel>('whatsapp');
+  const [channel, setChannel] = useState<CircleChannel>('mycircle');
   const [credential, setCredential] = useState('');
   const [city, setCity] = useState('');
   /** Sign-in / OTP identifier — phone only. */
@@ -122,7 +134,7 @@ export default function LandingPage() {
   const setPhoneMasked = (raw: string) => setPhone(formatPhoneMask(raw));
   const setSignInPhoneMasked = (raw: string) => setEmail(formatPhoneMask(raw));
 
-  // Capture GitHub Pages invite links: /circle/?join=<code>
+  // Capture in-app invite query: ?join=<code>
   useEffect(() => {
     void (async () => {
       const { captureJoinQueryFromWindow, stashPendingJoin } = await import('@/lib/pendingJoin');
@@ -151,7 +163,7 @@ export default function LandingPage() {
     const spinLoop = Animated.loop(
       Animated.timing(spin, {
         toValue: 1,
-        duration: 52000,
+        duration: 78000,
         easing: Easing.linear,
         useNativeDriver: NATIVE,
       })
@@ -262,7 +274,7 @@ export default function LandingPage() {
   const enterApp = async (
     displayName: string,
     handle: string,
-    contactChannel: AccountState['contactChannel'] = 'email',
+    contactChannel: AccountState['contactChannel'] = 'mycircle',
     opts?: { username?: string; phone?: string; returning?: boolean }
   ) => {
     const accountPhone = (opts?.phone || phone).trim();
@@ -293,7 +305,6 @@ export default function LandingPage() {
               ...(str(pr.profession) ? { profession: str(pr.profession) } : {}),
               ...(str(pr.company) ? { company: str(pr.company) } : {}),
               ...(str(pr.pronouns) ? { pronouns: str(pr.pronouns) } : {}),
-              ...(str(pr.bio) ? { bio: str(pr.bio) } : {}),
               ...(list(pr.interests) ? { interests: list(pr.interests) } : {}),
               ...(list(pr.languages) ? { languages: list(pr.languages) } : {}),
               ...(str(pr.linkedinHandle) || str(pr.linkedin_handle)
@@ -369,7 +380,12 @@ export default function LandingPage() {
           setAuthError(emailError);
           return;
         }
-        if (channel !== 'whatsapp' && channel !== 'imessage' && credential.trim().length < 2) {
+        if (
+          channel !== 'mycircle' &&
+          channel !== 'whatsapp' &&
+          channel !== 'imessage' &&
+          credential.trim().length < 2
+        ) {
           setAuthError('Add how people should reach you.');
           return;
         }
@@ -426,7 +442,11 @@ export default function LandingPage() {
     const fn = firstName.trim();
     const ln = lastName.trim();
     const reachCredential =
-      channel === 'whatsapp' || channel === 'imessage' ? phone.trim() : credential.trim();
+      channel === 'mycircle'
+        ? ''
+        : channel === 'whatsapp' || channel === 'imessage'
+          ? phone.trim()
+          : credential.trim();
     const res = await signUp({
       firstName: fn,
       lastName: ln,
@@ -442,12 +462,10 @@ export default function LandingPage() {
       return;
     }
     clearPhoneOtp();
-    await enterApp(
-      res.session.name,
-      res.session.credential || phone.trim(),
-      res.session.channel || channel,
-      { username: res.session.username, phone: res.session.phone || phone.trim() }
-    );
+    await enterApp(res.session.name, reachCredential, channel, {
+      username: res.session.username,
+      phone: res.session.phone || phone.trim(),
+    });
   };
 
   const submitOtp = async () => {
@@ -708,15 +726,6 @@ export default function LandingPage() {
           ? 'Create account'
           : 'Send code';
 
-    const credentialHint =
-      channel === 'whatsapp'
-          ? 'WhatsApp number'
-          : channel === 'imessage'
-            ? 'iMessage number'
-            : channel === 'discord'
-              ? 'Discord username'
-              : 'Email address';
-
     return (
       <KeyboardAvoidingView
         style={styles.authPage}
@@ -727,6 +736,7 @@ export default function LandingPage() {
           style={styles.authScrollView}
           contentContainerStyle={[
             styles.authScroll,
+            authMode === 'signup' && styles.authScrollSignup,
             { paddingBottom: Math.max(insets.bottom, 16) + 48 },
           ]}
           keyboardShouldPersistTaps="handled"
@@ -778,22 +788,24 @@ export default function LandingPage() {
               <View style={styles.nameRow}>
                 <TextInput
                   value={firstName}
-                  onChangeText={setFirstName}
+                  onChangeText={(t) => setFirstName(t.slice(0, LIMITS.firstName))}
                   placeholder="First name"
                   placeholderTextColor={Colors.textMuted}
                   autoCapitalize="words"
                   autoComplete="given-name"
                   textContentType="givenName"
+                  maxLength={LIMITS.firstName}
                   style={[styles.input, styles.nameInput]}
                 />
                 <TextInput
                   value={lastName}
-                  onChangeText={setLastName}
+                  onChangeText={(t) => setLastName(t.slice(0, LIMITS.lastName))}
                   placeholder="Last name"
                   placeholderTextColor={Colors.textMuted}
                   autoCapitalize="words"
                   autoComplete="family-name"
                   textContentType="familyName"
+                  maxLength={LIMITS.lastName}
                   style={[styles.input, styles.nameInput]}
                 />
               </View>
@@ -806,6 +818,7 @@ export default function LandingPage() {
                 keyboardType="phone-pad"
                 autoComplete="tel"
                 textContentType="telephoneNumber"
+                maxLength={LIMITS.phone}
                 style={[styles.input, styles.phoneInput]}
               />
               <LocationPicker
@@ -818,47 +831,25 @@ export default function LandingPage() {
               />
               <TextInput
                 value={signupEmail}
-                onChangeText={setSignupEmail}
+                onChangeText={(t) => setSignupEmail(t.slice(0, LIMITS.email))}
                 placeholder="Email (optional)"
                 placeholderTextColor={Colors.textMuted}
                 autoCapitalize="none"
                 keyboardType="email-address"
                 autoComplete="email"
                 textContentType="emailAddress"
+                maxLength={LIMITS.email}
                 style={styles.input}
               />
-              <Text style={styles.fieldLabel}>Reach me on</Text>
-              <View style={styles.channelRow}>
-                {(
-                  [
-                    ['whatsapp', 'WhatsApp'],
-                    ['imessage', 'iMessage'],
-                    ['email', 'Email'],
-                    ['discord', 'Discord'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <Pressable
-                    key={key}
-                    onPress={() => setChannel(key)}
-                    style={[styles.channelPill, channel === key && styles.channelPillOn]}
-                  >
-                    <Text style={[styles.channelTxt, channel === key && styles.channelTxtOn]}>
-                      {label}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-              {channel === 'whatsapp' || channel === 'imessage' ? null : (
-                <TextInput
-                  value={credential}
-                  onChangeText={setCredential}
-                  placeholder={credentialHint}
-                  placeholderTextColor={Colors.textMuted}
-                  autoCapitalize="none"
-                  keyboardType={channel === 'email' ? 'email-address' : 'default'}
-                  style={styles.input}
-                />
-              )}
+              <ContactPreference
+                channel={channel}
+                handle={credential}
+                onChannel={(ch) => {
+                  setChannel(ch);
+                  if (ch === 'mycircle') setCredential('');
+                }}
+                onHandle={setCredential}
+              />
             </>
           ) : null}
 
@@ -872,20 +863,32 @@ export default function LandingPage() {
               keyboardType="phone-pad"
               autoComplete="tel"
               textContentType="telephoneNumber"
+              maxLength={LIMITS.phone}
               style={[styles.input, styles.phoneInput]}
             />
           ) : null}
 
           {(authMode === 'signin' || authMode === 'signup') ? (
-            <TextInput
-              value={password}
-              onChangeText={setPassword}
-              placeholder="Password"
-              placeholderTextColor={Colors.textMuted}
-              secureTextEntry
-              style={styles.input}
-              onSubmitEditing={authMode === 'signup' ? undefined : () => void submitAuth()}
-            />
+            <>
+              <TextInput
+                value={password}
+                onChangeText={(t) => setPassword(t.slice(0, LIMITS.password))}
+                placeholder="Password"
+                placeholderTextColor={Colors.textMuted}
+                secureTextEntry
+                autoComplete={authMode === 'signup' ? 'new-password' : 'password'}
+                textContentType={authMode === 'signup' ? 'newPassword' : 'password'}
+                passwordRules={
+                  authMode === 'signup' ? 'minlength: 6; maxlength: 64;' : undefined
+                }
+                maxLength={LIMITS.password}
+                style={styles.input}
+                onSubmitEditing={authMode === 'signup' ? undefined : () => void submitAuth()}
+              />
+              {authMode === 'signup' ? (
+                <Text style={styles.passwordHint}>At least 6 characters. Up to 64.</Text>
+              ) : null}
+            </>
           ) : null}
 
           {authError ? <Text style={styles.authError}>{authError}</Text> : null}
@@ -1073,17 +1076,19 @@ function Orbit({
         const dist = (stage / 2) * n.r;
         const x = Math.cos(rad) * dist;
         const y = Math.sin(rad) * dist;
-        const stretch = 1.55 + (i % 4) * 0.08;
+        const stretch = 1.45 + (i % 5) * 0.04;
+        const hollow = n.kind === 'ring';
         return (
           <Animated.View
             key={i}
             style={[
               styles.node,
+              hollow ? styles.nodeRing : styles.nodeFill,
               {
                 width: n.size,
                 height: n.size,
                 borderRadius: n.size / 2,
-                opacity: muted ? 0.35 : 0.85,
+                opacity: muted ? 0.22 : hollow ? 0.55 : 0.78,
                 transform: [
                   {
                     translateX: expand.interpolate({
@@ -1110,14 +1115,14 @@ function Orbit({
           style={[
             styles.core,
             {
-              width: Math.round(stage * 0.42),
-              height: Math.round(stage * 0.42),
-              borderRadius: Math.round(stage * 0.21),
+              width: Math.round(stage * 0.28),
+              height: Math.round(stage * 0.28),
+              borderRadius: Math.round(stage * 0.14),
               transform: [{ scale: breathe }],
             },
           ]}
         >
-          <CircleMark size={Math.round(stage * 0.18)} />
+          <CircleMark size={Math.round(stage * 0.16)} />
         </Animated.View>
       ) : null}
     </Animated.View>
@@ -1154,40 +1159,41 @@ const styles = StyleSheet.create({
   },
   ring: {
     position: 'absolute',
-    borderWidth: 1.35,
+    borderWidth: 0.85,
     borderRadius: 9999,
   },
   ringOuter: {
-    width: '92%',
-    height: '92%',
-    borderColor: 'rgba(196,165,116,0.32)',
+    width: '88%',
+    height: '88%',
+    borderColor: 'rgba(214,180,119,0.22)',
   },
   ringMid: {
     width: '68%',
     height: '68%',
-    borderColor: 'rgba(245,236,220,0.16)',
+    borderColor: 'rgba(245,236,220,0.14)',
     borderStyle: 'dashed',
   },
   ringInner: {
-    width: '52%',
-    height: '52%',
-    borderColor: 'rgba(196,165,116,0.48)',
+    width: '46%',
+    height: '46%',
+    borderColor: 'rgba(214,180,119,0.38)',
   },
   node: {
     position: 'absolute',
-    backgroundColor: Colors.accent,
-    shadowColor: Colors.accent,
-    shadowOpacity: 0.45,
-    shadowRadius: 8,
+  },
+  nodeFill: {
+    backgroundColor: '#E8D7B8',
+    shadowColor: '#D6B477',
+    shadowOpacity: 0.22,
+    shadowRadius: 5,
+  },
+  nodeRing: {
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.7)',
   },
   core: {
-    borderWidth: 1.5,
-    borderColor: 'rgba(196,165,116,0.55)',
-    backgroundColor: 'rgba(28,25,22,0.92)',
-    overflow: 'hidden',
-    shadowColor: Colors.accent,
-    shadowOpacity: 0.28,
-    shadowRadius: 24,
+    backgroundColor: 'transparent',
     zIndex: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1275,7 +1281,7 @@ const styles = StyleSheet.create({
   },
   flash: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(196,165,116,0.22)',
+    backgroundColor: 'rgba(214,180,119,0.22)',
     zIndex: 5,
   },
   storyPage: {
@@ -1322,7 +1328,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.borderStrong,
   },
   storySegOn: { backgroundColor: Colors.accent },
-  storySegDone: { backgroundColor: 'rgba(196,165,116,0.45)' },
+  storySegDone: { backgroundColor: 'rgba(214,180,119,0.45)' },
   storyBodyBlock: {
     flex: 1,
     width: '100%',
@@ -1341,7 +1347,7 @@ const styles = StyleSheet.create({
     borderRadius: 66,
     backgroundColor: Colors.accentSoft,
     borderWidth: 1.5,
-    borderColor: 'rgba(196,165,116,0.45)',
+    borderColor: 'rgba(214,180,119,0.45)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1437,8 +1443,13 @@ const styles = StyleSheet.create({
     paddingVertical: 36,
     paddingHorizontal: 20,
   },
+  authScrollSignup: {
+    justifyContent: 'flex-start',
+    paddingTop: 24,
+  },
   authCard: {
     width: '100%',
+    overflow: 'visible',
     maxWidth: 480,
     backgroundColor: Colors.bgCard,
     borderWidth: 1,
@@ -1483,7 +1494,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   authTabOn: {
-    borderColor: 'rgba(196,165,116,0.5)',
+    borderColor: 'rgba(214,180,119,0.5)',
     backgroundColor: Colors.accentSoft,
   },
   authTabTxt: { color: Colors.textMuted, fontWeight: '700', fontSize: 13 },
@@ -1514,7 +1525,7 @@ const styles = StyleSheet.create({
     borderColor: Colors.borderStrong,
   },
   channelPillOn: {
-    borderColor: 'rgba(196,165,116,0.55)',
+    borderColor: 'rgba(214,180,119,0.55)',
     backgroundColor: Colors.accentSoft,
   },
   channelTxt: { color: Colors.textMuted, fontSize: 12, fontWeight: '700' },
@@ -1533,6 +1544,13 @@ const styles = StyleSheet.create({
   phoneInput: {
     letterSpacing: 0.4,
     fontVariant: ['tabular-nums'],
+  },
+  passwordHint: {
+    alignSelf: 'stretch',
+    marginTop: -6,
+    color: Colors.textMuted,
+    fontSize: 12,
+    lineHeight: 16,
   },
   authError: {
     alignSelf: 'stretch',

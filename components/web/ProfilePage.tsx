@@ -2,35 +2,24 @@ import React from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Glyph, GlyphName } from '@/components/Glyph';
-import { Avatar, Badge, Card } from '@/components/ui';
-import { NETWORK_STATS, channelLabel, defaultAvatar, initialsFromName } from '@/constants/mockData';
-import { First10kMedal } from '@/components/First10kMedal';
+import { Avatar } from '@/components/ui';
+import { NETWORK_STATS, channelLabel, initialsFromName } from '@/constants/mockData';
 import { Colors, Radii } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
+import { pickProfilePhoto } from '@/lib/pickProfilePhoto';
+import { profileWorkLine } from '@/lib/profileDisplay';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
-
-function pickPhotoFile(onPicked: (dataUrl: string) => void) {
-  if (Platform.OS !== 'web' || typeof document === 'undefined') return;
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = 'image/*';
-  input.onchange = () => {
-    const file = input.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') onPicked(reader.result);
-    };
-    reader.readAsDataURL(file);
-  };
-  input.click();
-}
 
 export default function ProfileWeb() {
   const router = useRouter();
   const narrow = useIsNarrowWeb();
-  const { profile, saved, account, updateProfile, showToast } = useApp();
+  const { profile, saved, account, updateProfile, showToast, demoMode, signOut } = useApp();
   const initials = initialsFromName(profile.name);
+
+  const leaveToLanding = async () => {
+    await signOut();
+    router.replace('/signup');
+  };
 
   return (
     <ScrollView
@@ -43,12 +32,14 @@ export default function ProfileWeb() {
       <View style={[styles.layout, narrow && styles.layoutNarrow]}>
         <View style={[styles.hero, narrow && styles.heroNarrow]}>
           <Pressable
-            onPress={() =>
-              pickPhotoFile((uri) => {
+            onPress={() => {
+              void (async () => {
+                const uri = await pickProfilePhoto();
+                if (!uri) return;
                 updateProfile({ photo: uri });
                 showToast('Photo updated');
-              })
-            }
+              })();
+            }}
             style={styles.avatarWrap}
           >
             <Avatar initials={initials} color={Colors.accent} size={96} glow photo={profile.photo} />
@@ -56,28 +47,21 @@ export default function ProfileWeb() {
               <Glyph name="camera" size={14} color="#fff" />
             </View>
           </Pressable>
-          <Pressable
-            onPress={() => {
-              updateProfile({ photo: defaultAvatar(profile.name) });
-              showToast('Using generated photo');
-            }}
-          >
-            <Text style={styles.changePhoto}>Change photo · or reset to generated</Text>
-          </Pressable>
           <View style={styles.nameRow}>
             <Text style={styles.name}>{profile.name}</Text>
-            {profile.first10k ? <First10kMedal size={22} /> : null}
           </View>
-          <Text style={styles.quote}>“Your circle is your world.”</Text>
-          <Text style={styles.meta}>
-            {profile.location ? `${profile.profession} in ${profile.location}` : profile.profession}
-          </Text>
-          {account.contactHandle ? (
+          {profile.pronouns?.trim() ? (
+            <Text style={styles.meta}>{profile.pronouns.trim()}</Text>
+          ) : null}
+          {profileWorkLine(profile) ? (
+            <Text style={styles.meta}>{profileWorkLine(profile)}</Text>
+          ) : null}
+          {account.contactChannel && account.contactChannel !== 'mycircle' ? (
             <Text style={styles.meta}>
-              Prefers {channelLabel(account.contactChannel)} · {account.contactHandle}
+              {channelLabel(account.contactChannel)}
+              {account.contactHandle ? ` · ${account.contactHandle}` : ''}
             </Text>
           ) : null}
-          <Text style={styles.bio}>{profile.bio}</Text>
           <View style={styles.interestRow}>
             {profile.interests.map((i) => (
               <View key={i} style={styles.interest}>
@@ -95,16 +79,17 @@ export default function ProfileWeb() {
         </View>
 
         <View style={styles.menuCol}>
-          <MenuItem icon="planet" title="My Circle" subtitle="Explore your relationship globe" onPress={() => router.push('/')} />
-          <MenuItem icon="bookmark" title="Saved people" subtitle={`${saved.length} remembered`} onPress={() => router.push('/saved')} />
-          <MenuItem icon="edit" title="Edit profile" subtitle={profile.profession} onPress={() => router.push('/edit-profile')} />
-          <MenuItem icon="shield" title="Privacy & discovery" subtitle="Control what your circle can see" onPress={() => router.push('/privacy-settings')} />
-          <MenuItem icon="bell" title="Notifications" subtitle="Useful updates only" onPress={() => router.push('/notification-settings')} />
-          <Card style={{ marginTop: 18 }}>
-            <Badge label="COMING SOON" tone="accent" />
-            <Text style={styles.verifyTitle}>MyCircle Verified</Text>
-            <Text style={styles.verifyBody}>Professional and business verification coming soon.</Text>
-          </Card>
+          <MenuItem icon="planet" title="Orbit" onPress={() => router.push('/')} />
+          <MenuItem icon="bookmark" title="Saved" onPress={() => router.push('/saved')} />
+          <MenuItem icon="edit" title="Edit profile" onPress={() => router.push('/edit-profile')} />
+          <MenuItem icon="shield" title="Privacy" onPress={() => router.push('/privacy-settings')} />
+          <MenuItem icon="bell" title="Notifications" onPress={() => router.push('/notification-settings')} />
+          <Pressable
+            onPress={leaveToLanding}
+            style={({ pressed }) => [styles.leaveBtn, pressed && { opacity: 0.85 }]}
+          >
+            <Text style={styles.leaveBtnTxt}>{demoMode ? 'Leave demo' : 'Sign out'}</Text>
+          </Pressable>
         </View>
       </View>
     </ScrollView>
@@ -123,12 +108,10 @@ function Stat({ value, label }: { value: string; label: string }) {
 function MenuItem({
   icon,
   title,
-  subtitle,
   onPress,
 }: {
   icon: GlyphName;
   title: string;
-  subtitle: string;
   onPress: () => void;
 }) {
   return (
@@ -138,7 +121,6 @@ function MenuItem({
       </View>
       <View style={{ flex: 1 }}>
         <Text style={styles.menuTitle}>{title}</Text>
-        <Text style={styles.menuSub}>{subtitle}</Text>
       </View>
       <View style={{ transform: [{ rotate: '180deg' }] }}>
         <Glyph name="chevron" size={16} color={Colors.textMuted} />
@@ -201,7 +183,6 @@ const styles = StyleSheet.create({
   },
   quote: { color: Colors.textSecondary, fontStyle: 'italic', marginTop: 6 },
   meta: { color: Colors.textMuted, marginTop: 8, fontSize: 13, textAlign: 'center' },
-  bio: { color: Colors.textSecondary, textAlign: 'center', marginTop: 14, lineHeight: 21 },
   interestRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 14 },
   interest: {
     paddingHorizontal: 12,
@@ -243,6 +224,16 @@ const styles = StyleSheet.create({
   },
   menuTitle: { color: Colors.text, fontSize: 16, fontWeight: '600' },
   menuSub: { color: Colors.textMuted, fontSize: 13, marginTop: 2 },
+  leaveBtn: {
+    marginTop: 22,
+    paddingVertical: 14,
+    borderRadius: Radii.full,
+    borderWidth: 1,
+    borderColor: 'rgba(248,250,252,0.2)',
+    backgroundColor: 'rgba(248,250,252,0.06)',
+    alignItems: 'center',
+  },
+  leaveBtnTxt: { color: '#F8FAFC', fontWeight: '800', fontSize: 14 },
   verifyTitle: { color: Colors.text, fontSize: 16, fontWeight: '800', marginTop: 10 },
   verifyBody: { color: Colors.textSecondary, marginTop: 6, lineHeight: 20 },
 });

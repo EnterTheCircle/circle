@@ -4,37 +4,86 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { PrimaryButton } from '@/components/ui';
 import { Colors, Radii } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
+import { api, apiEnabled } from '@/lib/api';
+import { getApiToken } from '@/lib/circleAuth';
 import { consumeInvite } from '@/lib/connectMethods';
+import { isCircleInviteCode, isReferralCode } from '@/lib/joinUrl';
+import { stashPendingJoin } from '@/lib/pendingJoin';
 
-/** One-time invite link — burns after a successful deliberate redeem. */
+/**
+ * Deep link router:
+ * - ref-… → personal app invite → soft-add inviter to your Known
+ * - c-… → Circle QR/link proof
+ */
 export default function JoinLink() {
   const { code } = useLocalSearchParams<{ code: string }>();
   const router = useRouter();
-  const { showToast, hasSignedUp, addConnection, refreshNetwork } = useApp();
+  const { showToast, hasSignedUp, refreshNetwork } = useApp();
   const [busy, setBusy] = useState(false);
   const token = decodeURIComponent(String(code || '')).trim();
+  const referral = isReferralCode(token);
+  const circleInvite = isCircleInviteCode(token);
 
   const ask = async () => {
+    if (!token) return;
     if (!hasSignedUp) {
-      showToast('Sign in first, then open the link again.');
+      await stashPendingJoin(token);
+      showToast('Sign in to continue');
       router.replace('/signup');
       return;
     }
     setBusy(true);
     try {
+      if (referral) {
+        if (!apiEnabled) {
+          showToast('Sign in online to use invites');
+          return;
+        }
+        const auth = await getApiToken();
+        if (!auth) {
+          showToast('Sign in to continue');
+          router.replace('/signup');
+          return;
+        }
+        const res = await api.referralApply({ code: token }, auth);
+        if (!res.ok) {
+          showToast(res.error || 'That invite isn’t valid.');
+          return;
+        }
+        void refreshNetwork();
+        showToast(
+          res.alreadyConnected
+            ? 'You’re already in Circle'
+            : `${res.inviter?.name || 'They’re'} on your Known`
+        );
+        router.replace('/(tabs)');
+        return;
+      }
+
+      if (!circleInvite) {
+        showToast('That invite isn’t valid.');
+        return;
+      }
+
       const res = await consumeInvite(token);
       if (!res.ok) {
         showToast(res.error);
         return;
       }
       const peerName = res.peer?.name || 'Invite link peer';
-      if (res.peer?.id) {
-        addConnection(res.peer.id, { method: 'link', howWeMet: 'One-time link', name: peerName });
-        void refreshNetwork();
+      if (res.status === 'pending_confirm') {
+        showToast(`Waiting on ${peerName} to confirm`);
+        router.replace('/(tabs)');
+        return;
       }
+      if (res.peer?.id) void refreshNetwork();
       router.replace({
         pathname: '/connect-success',
-        params: { name: peerName, method: 'One-time link' },
+        params: {
+          name: peerName,
+          method: 'One-time link',
+          ...(res.peer?.id ? { personId: res.peer.id } : {}),
+        },
       });
     } finally {
       setBusy(false);
@@ -43,14 +92,18 @@ export default function JoinLink() {
 
   return (
     <View style={styles.page}>
-      <Text style={styles.kicker}>Invite</Text>
-      <Text style={styles.title}>Join</Text>
-      <Text style={styles.body}>One-time link. Then it burns.</Text>
+      <Text style={styles.kicker}>{referral ? 'Invite' : 'Circle'}</Text>
+      <Text style={styles.title}>{referral ? 'Join' : 'Connect'}</Text>
+      <Text style={styles.body}>
+        {referral
+          ? 'Opens Known with the person who invited you — not Circle yet.'
+          : 'One-time link. Both Known → either finishes. Otherwise they confirm.'}
+      </Text>
       <View style={styles.slug}>
         <Text style={styles.slugTxt}>{token || '—'}</Text>
       </View>
       <PrimaryButton
-        title={busy ? 'Connecting…' : 'Connect'}
+        title={busy ? 'Working…' : referral ? 'Add to Known' : 'Connect'}
         onPress={() => void ask()}
         disabled={busy || !token}
       />
@@ -90,7 +143,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: Radii.full,
     borderWidth: 1,
-    borderColor: 'rgba(196,165,116,0.4)',
+    borderColor: 'rgba(214,180,119,0.4)',
     marginBottom: 18,
     backgroundColor: Colors.bgCard,
   },

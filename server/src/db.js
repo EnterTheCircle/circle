@@ -145,7 +145,10 @@ export async function migrate() {
     );
 
     ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT '';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_code TEXT;
     CREATE INDEX IF NOT EXISTS users_phone_idx ON users(phone);
+    CREATE UNIQUE INDEX IF NOT EXISTS users_referral_code_uidx
+      ON users (referral_code) WHERE referral_code IS NOT NULL AND referral_code <> '';
 
     -- Soft Known (one-way). Circle stays in connections (mutual).
     CREATE TABLE IF NOT EXISTS known_links (
@@ -156,5 +159,17 @@ export async function migrate() {
       UNIQUE (user_id, person_id)
     );
     CREATE INDEX IF NOT EXISTS known_links_user_idx ON known_links(user_id);
+
+    -- Soft Known for people not on Circle yet (matched by phone on signup).
+    CREATE TABLE IF NOT EXISTS known_pending (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      phone TEXT NOT NULL,
+      phone_key TEXT NOT NULL,
+      name TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (user_id, phone_key)
+    );
+    CREATE INDEX IF NOT EXISTS known_pending_phone_idx ON known_pending(phone_key);
   `);
 }

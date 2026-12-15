@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { appJoinUrl } from '@/lib/joinUrl';
 
 /** Two-word identifiers. A server will reserve each pair so no two people share one. */
 const ADJ = [
@@ -122,5 +123,5 @@ export async function claimDailySlug(userId: string, now = new Date()) {
 }
 
 export function joinUrl(slug: string) {
-  return `https://enterthecircle.github.io/circle/join/${slug}`;
+  return appJoinUrl(slug);
 }

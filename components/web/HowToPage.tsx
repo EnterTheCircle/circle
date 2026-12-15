@@ -1,122 +1,199 @@
-import React, { useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Logo } from '@/components/Logo';
-import { PrimaryButton } from '@/components/ui';
-import { Colors, Radii } from '@/constants/theme';
+import { Colors, Fonts, Radii } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 
 const STEPS = [
   {
-    icon: 'phone-portrait-outline' as const,
-    title: 'Connect in the real world',
-    body: 'Meet someone, then connect with a tap or a 15-second rotating code. Both people must consent — no cold adds.',
+    icon: 'planet-outline' as const,
+    kicker: 'Orbit',
+    title: 'Your people, not a feed',
+    body: 'Everyone you actually know sits on an orbit around you.',
+    points: ['Direct = people you know', 'In reach = who they know', 'Tap a face to open them'],
   },
   {
-    icon: 'compass-outline' as const,
-    title: 'Discover who you need',
-    body: 'Search your 1st & 2nd circle for a lawyer, stylist, designer, founder. Third degree stays out of reach.',
+    icon: 'people-outline' as const,
+    kicker: 'Known',
+    title: 'Know them',
+    body: 'Save as Known anytime. Add to my Circle when you both confirm with link, QR, tap, or phrase.',
+    points: ['Know them is free', 'Send invite for off-app', 'Add to Circle needs mutual proof'],
   },
   {
     icon: 'git-network-outline' as const,
-    title: 'Ask for a warm intro',
-    body: 'Ask the mutual. They approve or decline. Messaging opens their preferred app — never an in-app chat.',
+    kicker: 'Intros',
+    title: 'Ask the mutual',
+    body: 'Need a warm path? Ask someone you already trust.',
+    points: ['No cold DMs', 'Message in their app', 'Paths, not posts'],
   },
 ];
 
 export default function HowToWeb() {
   const { completeHowTo } = useApp();
   const [step, setStep] = useState(0);
-  const isLast = step === STEPS.length - 1;
+  const finishing = useRef(false);
+  const safeStep = Math.max(0, Math.min(STEPS.length - 1, step));
+  const current = STEPS[safeStep];
+  const isLast = safeStep === STEPS.length - 1;
 
-  const finish = async () => {
-    await completeHowTo();
-    router.replace('/');
-  };
+  const finish = useCallback(async () => {
+    if (finishing.current) return;
+    finishing.current = true;
+    try {
+      await completeHowTo();
+      router.replace('/setup-profile');
+    } catch {
+      finishing.current = false;
+    }
+  }, [completeHowTo]);
 
   return (
     <View style={styles.page}>
       <View style={styles.top}>
-        <Logo size={30} />
-        <Pressable onPress={finish}>
+        <Logo size={28} compact />
+        <Pressable
+          onPress={() => void finish()}
+          hitSlop={16}
+          accessibilityRole="button"
+          accessibilityLabel="Skip how-to"
+          style={({ pressed }) => [styles.skipHit, pressed && { opacity: 0.7 }]}
+        >
           <Text style={styles.skip}>Skip</Text>
         </Pressable>
       </View>
 
-      <Text style={styles.kicker}>How MyCircle works</Text>
-      <Text style={styles.title}>Three steps. No cold DMs.</Text>
+      <View style={styles.progressRow}>
+        {STEPS.map((s, i) => (
+          <Pressable
+            key={s.kicker}
+            onPress={() => setStep(i)}
+            style={[styles.seg, i === safeStep && styles.segOn, i < safeStep && styles.segDone]}
+          />
+        ))}
+      </View>
 
-      <View style={styles.row}>
-        {STEPS.map((s, i) => {
-          const active = i === step;
-          return (
-            <Pressable
-              key={s.title}
-              onPress={() => setStep(i)}
-              style={[styles.card, active && styles.cardActive]}
-            >
-              <View style={styles.iconWrap}>
-                <Ionicons name={s.icon} size={28} color={Colors.cyan} />
-              </View>
-              <Text style={styles.stepLabel}>Step {i + 1}</Text>
-              <Text style={styles.cardTitle}>{s.title}</Text>
-              <Text style={styles.body}>{s.body}</Text>
-            </Pressable>
-          );
-        })}
+      <View style={styles.card}>
+        <View style={styles.cardHead}>
+          <View style={styles.iconWrap}>
+            <Ionicons name={current.icon} size={24} color={Colors.accent} />
+          </View>
+          <Text style={styles.stepLabel}>
+            {current.kicker} · {safeStep + 1} / {STEPS.length}
+          </Text>
+        </View>
+        <Text style={styles.cardTitle}>{current.title}</Text>
+        <Text style={styles.body}>{current.body}</Text>
+        <View style={styles.points}>
+          {current.points.map((p) => (
+            <Text key={p} style={styles.point}>
+              · {p}
+            </Text>
+          ))}
+        </View>
       </View>
 
       <View style={styles.footer}>
-        {step > 0 ? (
-          <PrimaryButton title="Back" variant="ghost" onPress={() => setStep((s) => s - 1)} style={{ width: 140 }} />
+        {safeStep > 0 ? (
+          <Pressable
+            onPress={() => setStep((s) => Math.max(0, s - 1))}
+            style={styles.backBtn}
+            accessibilityRole="button"
+          >
+            <Text style={styles.backTxt}>Back</Text>
+          </Pressable>
         ) : (
-          <View style={{ width: 140 }} />
+          <View style={styles.backSpacer} />
         )}
-        <PrimaryButton
-          title={isLast ? 'Get started' : 'Next'}
-          onPress={() => (isLast ? finish() : setStep((s) => s + 1))}
-          style={{ width: 180 }}
-        />
+        <Pressable
+          onPress={() =>
+            isLast ? void finish() : setStep((s) => Math.min(STEPS.length - 1, s + 1))
+          }
+          style={({ pressed }) => [styles.nextBtn, pressed && { opacity: 0.85 }]}
+        >
+          <Text style={styles.nextTxt}>{isLast ? 'Set up your profile' : 'Next'}</Text>
+        </Pressable>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: Colors.bg, paddingHorizontal: 56, paddingVertical: 40 },
-  top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  skip: { color: Colors.textMuted, fontWeight: '700', fontSize: 15 },
-  kicker: {
-    color: Colors.accent,
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-    marginTop: 48,
-  },
-  title: { color: Colors.text, fontSize: 40, fontWeight: '800', marginTop: 8, letterSpacing: -1, marginBottom: 36 },
-  row: { flexDirection: 'row', gap: 18, flex: 1 },
-  card: {
+  page: {
     flex: 1,
+    backgroundColor: Colors.bg,
+    paddingHorizontal: 48,
+    paddingVertical: 36,
+    maxWidth: 720,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  skipHit: {
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    borderColor: Colors.borderStrong,
+    backgroundColor: Colors.bgCard,
+  },
+  skip: { color: Colors.textSecondary, fontWeight: '700', fontSize: 14 },
+  progressRow: { flexDirection: 'row', marginTop: 22, marginBottom: 16, gap: 6 },
+  seg: { flex: 1, height: 3, borderRadius: 2, backgroundColor: Colors.borderStrong },
+  segOn: { backgroundColor: Colors.accent },
+  segDone: { backgroundColor: 'rgba(214,180,119,0.45)' },
+  card: {
     backgroundColor: Colors.bgCard,
     borderRadius: Radii.xl,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: 'rgba(214,180,119,0.32)',
     padding: 24,
   },
-  cardActive: { borderColor: Colors.accent, backgroundColor: Colors.accentSoft },
+  cardHead: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 },
   iconWrap: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: Colors.cyanSoft,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: Colors.accentSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.45)',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 18,
   },
-  stepLabel: { color: Colors.accent, fontSize: 12, fontWeight: '800', letterSpacing: 0.8, textTransform: 'uppercase' },
-  cardTitle: { color: Colors.text, fontSize: 22, fontWeight: '800', marginTop: 8 },
-  body: { color: Colors.textSecondary, fontSize: 15, lineHeight: 23, marginTop: 12 },
-  footer: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 28 },
+  stepLabel: {
+    color: Colors.accent,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+  },
+  cardTitle: {
+    color: Colors.text,
+    fontFamily: Fonts.serifBold,
+    fontSize: 26,
+    letterSpacing: -0.4,
+  },
+  body: { color: Colors.textSecondary, fontSize: 15, lineHeight: 23, marginTop: 10 },
+  points: { marginTop: 16, gap: 6 },
+  point: { color: Colors.text, fontSize: 14, lineHeight: 20 },
+  footer: { flexDirection: 'row', marginTop: 20, alignItems: 'center', gap: 12 },
+  backBtn: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: Radii.md,
+    borderWidth: 1,
+    borderColor: Colors.borderStrong,
+    alignItems: 'center',
+  },
+  backSpacer: { flex: 1 },
+  backTxt: { color: Colors.textSecondary, fontSize: 15, fontWeight: '600' },
+  nextBtn: {
+    flex: 1.5,
+    paddingVertical: 14,
+    borderRadius: Radii.md,
+    backgroundColor: Colors.accent,
+    alignItems: 'center',
+  },
+  nextTxt: { color: Colors.bg, fontSize: 15, fontWeight: '700' },
 });

@@ -1,35 +1,39 @@
 /**
  * Two-layer model — plain language.
- * Known = soft-add on your map (not mutual yet)
- * Circle = hard-add, both confirmed
+ * Known = soft-add from contacts (phone identity)
+ * Circle = hard-add via phrase / QR / link
+ * Both Known → one-sided proof finishes Circle; otherwise both sides act.
  */
 
 export const ADD_COPY = {
   knowThem: 'Save as Known',
   knownLayer: 'Known',
-  knownSection: 'Known — on your map, not mutual yet',
+  knownSection: 'Known — soft added',
   knowThemBlurb:
-    'Save them from contacts. They’re Known to you only — not in Circle until you both confirm.',
+    'Soft-add from contacts (matched by phone). When they join Circle, you’ll be notified.',
 
   addToCircle: 'Add to Circle',
-  circleSection: 'Circle — both confirmed',
-  addToCircleBlurb: 'Confirm together with a phrase or QR.',
+  circleSection: 'Circle — deliberate connect',
+  addToCircleBlurb: 'Phrase, QR, or link. Easier when you’re both already Known.',
 
   sendInvite: 'Invite',
-  sendInviteBlurb: 'They’re not on Circle yet. Share the App Store link.',
+  sendInviteBlurb:
+    'Share your invite. They’re soft-added for you; when they join, you’re on their Known.',
   rowAdd: 'Add',
 
   makeMutual: 'Add to Circle',
-  makeMutualBlurb: 'Confirm together to move Known → Circle.',
+  makeMutualBlurb:
+    'If you’re both Known, either of you finishes with phrase / QR / link. If not, both confirm.',
 
   softLabel: 'Known',
   hardLabel: 'Circle',
-  softHint: 'On your map only — not mutual',
-  hardHint: 'Mutual · both confirmed',
+  softHint: 'Soft added · matched by phone',
+  hardHint: 'Deliberate · phrase, QR, or link',
 
   explainerTitle: 'Known or Circle?',
-  explainerLead: 'Known is soft. Circle is mutual — both of you confirm.',
+  explainerLead:
+    'Known is a soft add from your contacts. Circle is deliberate. Both Known → one proof. Otherwise both sides.',
 
-  inviteLandsInKnown: 'Invites start as Known. Circle needs both of you to confirm.',
-  reconnectPerk: 'When they become active, you both unlock a reconnection perk.',
+  inviteLandsInKnown: 'Invites start as Known. Circle still needs a phrase, QR, or link.',
+  reconnectPerk: 'When they join, you’ll be notified to add them to Circle.',
 } as const;

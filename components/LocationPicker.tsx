@@ -84,9 +84,10 @@ export function LocationPicker({
       <TextInput
         value={query}
         onChangeText={(t) => {
-          setQuery(t);
+          const next = t.slice(0, 48);
+          setQuery(next);
           setOpen(true);
-          if (t.trim() !== value.trim()) onChange('');
+          if (next.trim() !== value.trim()) onChange('');
         }}
         onFocus={() => {
           setFocused(true);
@@ -105,8 +106,9 @@ export function LocationPicker({
         style={[styles.input, inputStyle]}
         autoCapitalize="words"
         autoCorrect={false}
-        autoComplete="off"
-        importantForAutofill="no"
+        autoComplete="postal-address-locality"
+        textContentType="addressCity"
+        maxLength={48}
       />
       {open && suggestions.length > 0 ? (
         <View style={styles.dropdown}>

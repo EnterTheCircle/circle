@@ -18,7 +18,7 @@ import {
 export default function ConnectQrScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { showToast, addConnection, refreshNetwork } = useApp();
+  const { showToast, refreshNetwork } = useApp();
   const [invite, setInvite] = useState<InviteToken | null>(null);
   const [entered, setEntered] = useState('');
   const [busy, setBusy] = useState(false);
@@ -53,13 +53,18 @@ export default function ConnectQrScreen() {
       // Owner's code burns server-side; pull a fresh one for this device if we were showing ours.
       setInvite(await regenerateInvite());
       const peerName = res.peer?.name || 'Peer';
-      if (res.peer?.id) {
-        addConnection(res.peer.id, { method: 'qr', howWeMet: 'QR code', name: peerName });
-        void refreshNetwork();
+      if (res.status === 'pending_confirm') {
+        showToast(`Waiting on ${peerName} to confirm — you’re not both Known yet`);
+        return;
       }
+      if (res.peer?.id) void refreshNetwork();
       router.push({
         pathname: '/connect-success',
-        params: { name: peerName, method: 'QR code' },
+        params: {
+          name: peerName,
+          method: 'QR code',
+          ...(res.peer?.id ? { personId: res.peer.id } : {}),
+        },
       });
     } finally {
       setBusy(false);
@@ -75,15 +80,19 @@ export default function ConnectQrScreen() {
         paddingHorizontal: Spacing.lg,
       }}
     >
-      <Pressable onPress={() => router.back()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={Colors.text} />
-        <Text style={styles.backText}>Back</Text>
+      <Pressable
+        onPress={() => router.back()}
+        style={styles.back}
+        hitSlop={12}
+        accessibilityLabel="Back"
+      >
+        <Ionicons name="chevron-back" size={26} color={Colors.text} />
       </Pressable>
 
       <Text style={styles.title}>QR code</Text>
       <Text style={styles.sub}>
-        On two simulators, type the code below into the other phone — camera scan needs a real
-        device. One use, then it changes.
+        One use, then it changes. Both already Known → either of you finishes. Otherwise you confirm
+        after they redeem.
       </Text>
 
       <View style={styles.card}>
@@ -92,8 +101,8 @@ export default function ConnectQrScreen() {
             <QRCode
               value={invite.token}
               size={196}
-              backgroundColor="#F5ECDC"
-              color="#141210"
+              backgroundColor="#F4F0E8"
+              color="#0B0B0B"
               ecl="M"
             />
           ) : (
@@ -125,6 +134,7 @@ export default function ConnectQrScreen() {
         placeholderTextColor={Colors.textMuted}
         autoCapitalize="none"
         autoCorrect={false}
+        maxLength={32}
         style={styles.input}
       />
       <PrimaryButton
@@ -160,7 +170,7 @@ const styles = StyleSheet.create({
   qrFrame: {
     padding: 14,
     borderRadius: 16,
-    backgroundColor: '#F5ECDC',
+    backgroundColor: '#F4F0E8',
   },
   qrPlaceholder: { width: 196, height: 196, backgroundColor: 'rgba(20,18,16,0.06)' },
   token: {

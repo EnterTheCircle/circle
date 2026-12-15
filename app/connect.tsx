@@ -5,25 +5,25 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Glyph } from '@/components/Glyph';
 import { getPerson } from '@/constants/mockData';
-import { ADD_COPY } from '@/constants/addCopy';
 import { Colors, Fonts, Radii, Spacing, Typography } from '@/constants/theme';
+import { ORBIT_LAYER_RING } from '@/lib/orbitVisual';
 
 const CIRCLE_METHODS: {
   href: '/connect-phrase' | '/connect-qr';
   title: string;
-  body: string;
+  hint: string;
   icon: keyof typeof Ionicons.glyphMap;
 }[] = [
   {
     href: '/connect-phrase',
     title: 'Phrase',
-    body: 'You activate. They confirm within 2 hours.',
+    hint: 'Live words',
     icon: 'text-outline',
   },
   {
     href: '/connect-qr',
-    title: 'QR code',
-    body: 'They scan once — then it changes.',
+    title: 'QR or link',
+    hint: 'One use',
     icon: 'qr-code-outline',
   },
 ];
@@ -51,35 +51,30 @@ export default function ConnectScreen() {
     <ScrollView
       style={styles.screen}
       contentContainerStyle={{
-        paddingTop: insets.top + 20,
-        paddingBottom: insets.bottom + 40,
+        paddingTop: insets.top + 24,
+        paddingBottom: insets.bottom + 48,
         paddingHorizontal: web ? 32 : Spacing.lg,
       }}
       showsVerticalScrollIndicator={false}
     >
       <Pressable style={styles.close} onPress={() => router.back()} hitSlop={12}>
-        <Glyph name="close" size={18} color={Colors.textSecondary} />
+        <Glyph name="close" size={18} color={Colors.textMuted} />
       </Pressable>
 
       <Text style={styles.kicker}>{forKnownUpgrade ? 'Circle' : 'Add'}</Text>
       <Text style={styles.title}>
-        {forKnownUpgrade ? `Add ${firstName} to Circle` : 'Add someone'}
+        {forKnownUpgrade ? `Add ${firstName}` : 'Add someone'}
       </Text>
       <Text style={styles.subtitle}>
-        {forKnownUpgrade
-          ? 'Confirm together with a phrase or QR — then they’re in Circle.'
-          : 'Known is yours alone. Circle needs both of you.'}
+        {forKnownUpgrade ? 'Phrase or QR — either finishes if you’re both Known.' : 'Known first. Circle when you’re ready.'}
       </Text>
 
       {!forKnownUpgrade ? (
-        <View style={styles.panel}>
-          <View style={styles.panelHead}>
-            <View style={[styles.layerDot, styles.layerDotKnown]} />
-            <Text style={styles.panelLabel}>Known</Text>
-          </View>
+        <View style={styles.block}>
+          <Text style={styles.section}>Known</Text>
           <MethodRow
-            title="From contacts"
-            body="Save people from your phone — soft, not mutual."
+            title="Contacts"
+            hint="Soft add"
             icon="people-outline"
             tone="known"
             onPress={() =>
@@ -92,16 +87,13 @@ export default function ConnectScreen() {
         </View>
       ) : null}
 
-      <View style={[styles.panel, styles.panelCircle]}>
-        <View style={styles.panelHead}>
-          <View style={[styles.layerDot, styles.layerDotCircle]} />
-          <Text style={styles.panelLabel}>{ADD_COPY.addToCircle}</Text>
-        </View>
+      <View style={styles.block}>
+        <Text style={styles.section}>Circle</Text>
         {CIRCLE_METHODS.map((m) => (
           <MethodRow
             key={m.href}
             title={m.title}
-            body={m.body}
+            hint={m.hint}
             icon={m.icon}
             tone="circle"
             onPress={() => pushCircle(m.href)}
@@ -114,26 +106,33 @@ export default function ConnectScreen() {
 
 function MethodRow({
   title,
-  body,
+  hint,
   icon,
   tone,
   onPress,
 }: {
   title: string;
-  body: string;
+  hint: string;
   icon: keyof typeof Ionicons.glyphMap;
   tone: 'known' | 'circle';
   onPress: () => void;
 }) {
+  const accent = tone === 'circle' ? ORBIT_LAYER_RING.circle : Colors.accent;
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.row, pressed && { opacity: 0.88 }]}>
-      <View style={[styles.iconWrap, tone === 'circle' && styles.iconWrapCircle]}>
-        <Ionicons name={icon} size={20} color={tone === 'circle' ? '#34D399' : Colors.accent} />
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.row, pressed && { opacity: 0.86 }]}
+    >
+      <View
+        style={[
+          styles.iconWrap,
+          tone === 'circle' ? styles.iconCircle : styles.iconKnown,
+        ]}
+      >
+        <Ionicons name={icon} size={18} color={accent} />
       </View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={styles.rowTitle}>{title}</Text>
-        <Text style={styles.rowBody}>{body}</Text>
-      </View>
+      <Text style={styles.rowTitle}>{title}</Text>
+      <Text style={styles.rowHint}>{hint}</Text>
       <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
     </Pressable>
   );
@@ -141,96 +140,75 @@ function MethodRow({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  close: { alignSelf: 'flex-end', padding: 8, marginBottom: 4 },
+  close: { alignSelf: 'flex-end', padding: 8, marginBottom: 8 },
   kicker: {
     color: Colors.accent,
     fontFamily: Fonts.sansSemi,
-    fontSize: 12,
-    letterSpacing: 1.2,
+    fontSize: 11,
+    letterSpacing: 1.6,
     textTransform: 'uppercase',
-    marginBottom: 6,
+    marginBottom: 10,
   },
   title: {
     ...Typography.hero,
-    fontSize: 30,
-    letterSpacing: -0.6,
+    fontSize: 32,
+    letterSpacing: -0.7,
   },
   subtitle: {
-    color: Colors.textSecondary,
+    color: Colors.textMuted,
     fontFamily: Fonts.sans,
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 14,
+    lineHeight: 20,
     marginTop: 8,
-    marginBottom: 22,
+    marginBottom: 36,
   },
-  panel: {
-    backgroundColor: Colors.bgCard,
-    borderRadius: Radii.xl,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.borderStrong,
-    paddingVertical: 6,
-    paddingHorizontal: 6,
-    marginBottom: 14,
+  block: {
+    marginBottom: 28,
   },
-  panelCircle: {
-    borderColor: 'rgba(52,211,153,0.22)',
-  },
-  panelHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 6,
-  },
-  layerDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  layerDotKnown: {
-    backgroundColor: '#9CA3AF',
-  },
-  layerDotCircle: {
-    backgroundColor: '#34D399',
-  },
-  panelLabel: {
+  section: {
     color: Colors.textMuted,
     fontFamily: Fonts.sansSemi,
     fontSize: 11,
-    letterSpacing: 0.8,
+    letterSpacing: 1.2,
     textTransform: 'uppercase',
+    marginBottom: 10,
+    marginLeft: 2,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingVertical: 12,
-    paddingHorizontal: 10,
+    gap: 14,
+    paddingVertical: 16,
+    paddingHorizontal: 14,
+    marginBottom: 8,
     borderRadius: Radii.lg,
+    backgroundColor: Colors.bgCard,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(244,240,232,0.08)',
   },
   iconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: Colors.accentSoft,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iconWrapCircle: {
-    backgroundColor: 'rgba(52,211,153,0.12)',
+  iconKnown: {
+    backgroundColor: 'rgba(214,180,119,0.12)',
+  },
+  iconCircle: {
+    backgroundColor: 'rgba(52,211,153,0.1)',
   },
   rowTitle: {
+    flex: 1,
     color: Colors.text,
     fontFamily: Fonts.sansSemi,
     fontSize: 16,
     letterSpacing: -0.2,
   },
-  rowBody: {
-    color: Colors.textSecondary,
+  rowHint: {
+    color: Colors.textMuted,
     fontFamily: Fonts.sans,
-    fontSize: 13,
-    lineHeight: 18,
-    marginTop: 2,
+    fontSize: 12,
   },
 });

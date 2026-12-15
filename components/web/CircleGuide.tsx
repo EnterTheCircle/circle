@@ -228,7 +228,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.bgElevated,
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: 'rgba(196,165,116,0.4)',
+    borderColor: 'rgba(214,180,119,0.4)',
     paddingHorizontal: 24,
     paddingTop: 28,
     paddingBottom: 22,
@@ -250,7 +250,7 @@ const styles = StyleSheet.create({
   ringOuter: {
     width: 68,
     height: 68,
-    borderColor: 'rgba(196,165,116,0.7)',
+    borderColor: 'rgba(214,180,119,0.7)',
   },
   ringInner: {
     width: 48,
@@ -304,7 +304,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.bgElevated,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(196,165,116,0.42)',
+    borderColor: 'rgba(214,180,119,0.42)',
     paddingHorizontal: 18,
     paddingTop: 14,
     paddingBottom: 16,
@@ -321,7 +321,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: Colors.accentSoft,
     borderWidth: 1,
-    borderColor: 'rgba(196,165,116,0.45)',
+    borderColor: 'rgba(214,180,119,0.45)',
   },
   tabPillTxt: {
     color: Colors.accent,
@@ -377,7 +377,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     borderWidth: 1.2,
     borderRadius: 999,
-    borderColor: 'rgba(196,165,116,0.55)',
+    borderColor: 'rgba(214,180,119,0.55)',
   },
   vizCore: {
     width: 12,
@@ -413,7 +413,7 @@ const styles = StyleSheet.create({
   vizLine: {
     width: 18,
     height: 2,
-    backgroundColor: 'rgba(196,165,116,0.45)',
+    backgroundColor: 'rgba(214,180,119,0.45)',
     borderRadius: 1,
   },
 });

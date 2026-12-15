@@ -4,50 +4,25 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Logo } from '@/components/Logo';
 import { PrimaryButton } from '@/components/ui';
-import { ContactChannel, channelLabel } from '@/constants/mockData';
+import { ContactChannel } from '@/constants/mockData';
+import { ContactPreference } from '@/components/ContactPreference';
 import { Colors, Radii } from '@/constants/theme';
 import { AccountState, ContactsPermissionState, useApp } from '@/context/AppContext';
-
-const CHANNELS: ContactChannel[] = ['whatsapp', 'linkedin', 'imessage', 'email'];
-
-function handlePlaceholder(channel: ContactChannel) {
-  switch (channel) {
-    case 'linkedin':
-      return 'linkedin.com/in/your-handle';
-    case 'email':
-      return 'you@email.com';
-    default:
-      return '+1 555 123 4567';
-  }
-}
-
-function handleLabel(channel: ContactChannel) {
-  switch (channel) {
-    case 'linkedin':
-      return 'LinkedIn handle';
-    case 'whatsapp':
-      return 'WhatsApp number';
-    case 'imessage':
-      return 'iMessage number';
-    case 'email':
-      return 'Email address';
-    default:
-      return 'Contact details';
-  }
-}
 
 export default function SignupWeb() {
   const { completeSignup, showToast } = useApp();
   const [phone, setPhone] = useState('');
   const [contactsPermission, setContactsPermission] =
     useState<ContactsPermissionState>('undetermined');
-  const [contactChannel, setContactChannel] = useState<ContactChannel>('whatsapp');
+  const [contactChannel, setContactChannel] = useState<ContactChannel>('mycircle');
   const [contactHandle, setContactHandle] = useState('');
   const [busy, setBusy] = useState(false);
 
   const canContinue = useMemo(() => {
-    return phone.replace(/\D/g, '').length >= 10 && contactHandle.trim().length >= 3;
-  }, [phone, contactHandle]);
+    const phoneOk = phone.replace(/\D/g, '').length >= 10;
+    if (contactChannel === 'mycircle') return phoneOk;
+    return phoneOk && contactHandle.trim().length >= 3;
+  }, [phone, contactChannel, contactHandle]);
 
   const requestContacts = () => {
     setContactsPermission('granted');
@@ -65,7 +40,8 @@ export default function SignupWeb() {
     };
     try {
       await completeSignup(account);
-      router.replace('/how-to');
+      // How-to retired — Index sends signup → setup-profile → layers-intro → tabs.
+      router.replace('/');
     } finally {
       setBusy(false);
     }
@@ -82,10 +58,10 @@ export default function SignupWeb() {
     <View style={styles.page}>
       <View style={styles.brand}>
         <Logo size={36} />
-        <Text style={styles.headline}>Need a lawyer?{'\n'}Ask your circle.</Text>
+        <Text style={styles.headline}>The world is more{'\n'}connected than you know.</Text>
         <Text style={styles.lede}>
-          Warm intros through people you already trust — not cold DMs. Search a role, find the path,
-          ask the mutual, then message in WhatsApp, LinkedIn, iMessage, or email.
+          Discover people through mutual connections. See the path. Ask for a trusted intro. Grow
+          your circle through real-world interactions — no feed, no follower counts.
         </Text>
         <View style={styles.pills}>
           {['Lawyer', 'Stylist', 'Designer', 'Founder', 'Painter'].map((p) => (
@@ -107,6 +83,9 @@ export default function SignupWeb() {
           placeholder="+1 555 000 0000"
           placeholderTextColor={Colors.textMuted}
           keyboardType="phone-pad"
+          autoComplete="tel"
+          textContentType="telephoneNumber"
+          maxLength={16}
           style={styles.input}
         />
 
@@ -124,34 +103,14 @@ export default function SignupWeb() {
           </View>
         </Pressable>
 
-        <Text style={styles.label}>Preferred mode of contact</Text>
-        <View style={styles.channelRow}>
-          {CHANNELS.map((ch) => {
-            const active = contactChannel === ch;
-            return (
-              <Pressable
-                key={ch}
-                onPress={() => {
-                  setContactChannel(ch);
-                  setContactHandle('');
-                }}
-                style={[styles.channelChip, active && styles.channelChipActive]}
-              >
-                <Text style={[styles.channelText, active && styles.channelTextActive]}>{channelLabel(ch)}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <Text style={styles.label}>{handleLabel(contactChannel)}</Text>
-        <TextInput
-          value={contactHandle}
-          onChangeText={setContactHandle}
-          placeholder={handlePlaceholder(contactChannel)}
-          placeholderTextColor={Colors.textMuted}
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={styles.input}
+        <ContactPreference
+          channel={contactChannel}
+          handle={contactHandle}
+          onChannel={(ch) => {
+            setContactChannel(ch);
+            if (ch === 'mycircle') setContactHandle('');
+          }}
+          onHandle={setContactHandle}
         />
 
         <PrimaryButton

@@ -12,10 +12,6 @@ export default function PrivacySettings() {
       style={styles.screen}
       contentContainerStyle={{ padding: Spacing.lg, paddingBottom: 40 }}
     >
-      <Text style={styles.intro}>
-        Discovery is relationship-based. You control what friends-of-friends can see. Changes save
-        automatically to your Circle account.
-      </Text>
       {(privacySaving || privacyError) && (
         <View style={styles.statusRow}>
           {privacySaving ? <ActivityIndicator size="small" color={Colors.accent} /> : null}
@@ -26,49 +22,51 @@ export default function PrivacySettings() {
       )}
       <Card>
         <ToggleRow
-          label="Show my profession"
+          label="Show profession"
           value={privacy.showProfession}
           onToggle={() => togglePrivacy('showProfession')}
-          description="When off, people in your circle see “Private role” instead of your job title"
         />
         <ToggleRow
-          label="Show my interests"
+          label="Show interests"
           value={privacy.showInterests}
           onToggle={() => togglePrivacy('showInterests')}
-          description="When off, your interest tags are hidden from Direct and In reach"
         />
         <ToggleRow
-          label="Allow friends-of-friends discovery"
+          label="Appear to friends of friends"
           value={privacy.allowFoFDiscovery}
           onToggle={() => togglePrivacy('allowFoFDiscovery')}
-          description="When off, you won’t appear in anyone’s In reach list through mutuals"
         />
         <ToggleRow
-          label="Ghost mode for 2nd circle"
+          label="Hide name & photo from 2nds"
           value={privacy.ghostToSecond}
           onToggle={() => togglePrivacy('ghostToSecond')}
-          description="Friends-of-friends see you as Confidential — not your name or photo"
         />
         <ToggleRow
-          label="Allow introduction requests"
+          label="Allow intro requests"
           value={privacy.allowIntroRequests}
           onToggle={() => togglePrivacy('allowIntroRequests')}
-          description="When off, others can’t ask you to make an intro"
         />
         <ToggleRow
-          label="Share new professional connections with my circle"
+          label="Allow Circle Notes"
+          value={privacy.allowWrites}
+          onToggle={() => togglePrivacy('allowWrites')}
+        />
+        <ToggleRow
+          label="Share new work connections"
           value={privacy.shareProfessionalConnections}
           onToggle={() => togglePrivacy('shareProfessionalConnections')}
-          description="Opt-in only — never broadcasted by default"
         />
       </Card>
+      <Text style={styles.hint}>
+        Hide name & photo shows friends of friends a ? avatar with your profession and place only.
+        After an intro is accepted, they see your real identity so they can write you.
+      </Text>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  intro: { color: Colors.textSecondary, marginBottom: 16, lineHeight: 20 },
   statusRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -77,4 +75,11 @@ const styles = StyleSheet.create({
   },
   statusText: { color: Colors.textSecondary, fontSize: 13 },
   statusError: { color: '#F87171' },
+  hint: {
+    color: Colors.textMuted,
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 14,
+    paddingHorizontal: 4,
+  },
 });

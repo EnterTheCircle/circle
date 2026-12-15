@@ -25,6 +25,7 @@ import {
 } from '@/constants/mockData';
 import { Colors, Fonts } from '@/constants/theme';
 import { avatarSource } from '@/lib/avatars';
+import { orbitFirstLabel } from '@/lib/inputLimits';
 import {
   ORBIT_LAYER_RING,
   isKnownPathPerson,
@@ -144,7 +145,7 @@ function clusterPerson(viaId: string, viaName: string, members: Person[]): Perso
     layer: 'known',
     via: knownPath ? viaName : undefined,
     viaId,
-    color: '#C4A574',
+    color: '#D6B477',
     initials: `+${Math.min(count, 99)}`,
     photo: '',
   };
@@ -241,14 +242,20 @@ function emptyPerson(id: string, degree: Degree): Person {
   };
 }
 
-/** Shared orbit geometry — same look on website and phone (with margin so zoom doesn’t clip). */
+/** Shared orbit geometry — tilted depth plane (closer = bigger/brighter). */
 const ORBIT_TILT = {
-  1: { x: 0.42, y: 0.18, z: 0.08 },
-  2: { x: -0.55, y: 0.72, z: -0.2 },
-  3: { x: 0.25, y: -0.85, z: 0.35 },
+  1: { x: 0.58, y: 0.22, z: 0.1 },
+  2: { x: -0.62, y: 0.78, z: -0.22 },
+  3: { x: 0.3, y: -0.9, z: 0.38 },
 } as const;
 /** Fill more of the canvas — larger rings, less empty top/bottom margin. */
-const ORBIT_RING = { a: 0.44, b: 0.56, c: 0.66 } as const;
+const ORBIT_RING = { a: 0.42, b: 0.54, c: 0.64 } as const;
+
+/** Depth cue 0..1 from world.z — front of the tilted plane ≈ 1. */
+function depthCue(worldZ: number, size: number) {
+  const norm = Math.max(-1, Math.min(1, -worldZ / (size * 0.42)));
+  return (norm + 1) / 2;
+}
 
 const LAYER_RING = ORBIT_LAYER_RING;
 
@@ -571,6 +578,9 @@ type RingNode = {
   asDot?: boolean;
   cluster?: unknown;
   person: { id: string };
+  /** 0..1 front-of-plane cue for size / brightness. */
+  depthCue?: number;
+  depthOpacity?: number;
 };
 
 /**
@@ -714,9 +724,9 @@ export function NetworkGlobe({
   const size = sizeProp ?? getDefaultGlobeSize();
   const [tick, setTick] = useState(0);
   const [expandedVia, setExpandedVia] = useState<string | null>(null);
-  // Locked camera — orbit view is fixed; only pinch changes framing.
-  const yaw = useRef(0.55);
-  const pitch = useRef(0.38);
+  // Base camera for the tilted depth plane; live values drift slowly below.
+  const yaw = useRef(0.42);
+  const pitch = useRef(0.68);
   const pinch0 = useRef<number | null>(null);
   const pinchZ = useRef(zoom);
   const zoomRef = useRef(zoom);
@@ -819,10 +829,13 @@ export function NetworkGlobe({
 
   void tick;
   const t = tRef.current;
-  const floatX = Math.sin(t * 0.055) * 1.0;
-  const floatY = Math.cos(t * 0.045) * 0.8;
-  // Slight lift only — large rings already fill vertical space.
-  const orbitLiftY = ringDepth === 1 ? -size * 0.02 : 0;
+  // Slow parallax — gentle yaw/pitch drift so the tilted plane feels alive.
+  const yawLive = yaw.current + Math.sin(t * 0.07) * 0.16;
+  const pitchLive = pitch.current + Math.cos(t * 0.055) * 0.05;
+  const floatX = Math.sin(t * 0.048) * 1.4;
+  const floatY = Math.cos(t * 0.038) * 1.1;
+  // Lift so the foreshortened plane reads as a table, not a flat disc.
+  const orbitLiftY = ringDepth === 1 ? -size * 0.04 : -size * 0.02;
   const cx = size / 2 + floatX;
   const cy = size / 2 + floatY + orbitLiftY;
   const breath = 1 + Math.sin(t * 0.95) * 0.028;
@@ -845,12 +858,12 @@ export function NetworkGlobe({
   }, [highlightId, focusId]);
 
   const projected = baseNodes.map((n) => {
-    const angle = n.baseAngle + t * n.orbitSpeed;
+    const angle = n.baseAngle + t * n.orbitSpeed * 0.85;
     const local = orbitPoint(angle, n.radius * rFit, n.tilt);
-    // Soft micro float (kept slow so the orbit doesn’t jitter)
-    local.x += Math.sin(t * 0.14 + n.phase) * 0.7;
-    local.y += Math.cos(t * 0.12 + n.phase) * 0.55;
-    const world = camRotate(local, yaw.current, pitch.current);
+    // Soft micro float on the plane
+    local.x += Math.sin(t * 0.12 + n.phase) * 0.55;
+    local.y += Math.cos(t * 0.1 + n.phase) * 0.4;
+    const world = camRotate(local, yawLive, pitchLive);
     const p = project(world, zoom, size);
     const x = p.x + floatX;
     const y = p.y + floatY + orbitLiftY;
@@ -861,18 +874,18 @@ export function NetworkGlobe({
       (n.ring === 2 && depthCap >= 2) ||
       (n.ring === 3 && depthCap >= 2);
 
-    const depthNorm = Math.max(-1, Math.min(1, -world.z / (size * 0.42)));
-    const depthScale = 0.58 + ((depthNorm + 1) / 2) * 0.72;
+    const cue = depthCue(world.z, size);
+    // Front of the tilted plane: larger + brighter. Back: smaller + quieter.
+    const depthScale = 0.4 + cue * 0.95;
     let nodeSize = Math.max(10, n.baseSize * p.scale * depthScale);
     if (highlightId === n.person.id) nodeSize *= 1.12;
 
     const dist = Math.hypot(x - cx, y - cy);
     const occlude = Math.min(1, Math.max(0, 1 - dist / (exclusion + nodeSize * 0.5)) * 1.35);
-    nodeSize *= 1 - occlude * 0.48;
+    nodeSize *= 1 - occlude * 0.4;
 
     const onPath = pathIds.has(n.person.id) || (!!n.cluster && n.viaId && pathIds.has(n.viaId));
     // Only dim for an explicit path highlight — ego focus must keep Directs fully visible.
-    // (Previously focusId !== 'me' dimmed every ring node because pathIds is only the center.)
     const dim =
       !!highlightId &&
       !onPath &&
@@ -884,17 +897,15 @@ export function NetworkGlobe({
     const asDot =
       !n.emptySlot &&
       !n.cluster &&
-      ((lod === 'far' && n.ring >= 2) ||
-        (lod === 'far' && n.ring === 1 && world.z > 8) ||
-        (lod === 'mid' && n.ring === 2 && world.z > 20 && !onPath));
+      ((lod === 'far' && n.ring >= 2 && cue < 0.45) ||
+        (lod === 'far' && n.ring === 1 && world.z > 14 && cue < 0.35) ||
+        (lod === 'mid' && n.ring === 2 && world.z > 22 && !onPath && cue < 0.4));
 
-    if (asDot) nodeSize = Math.min(nodeSize, lod === 'far' ? 9 : 12);
+    if (asDot) nodeSize = Math.min(nodeSize, lod === 'far' ? 8 : 11);
     if (n.cluster) nodeSize = Math.max(nodeSize, lod === 'far' ? 18 : 26);
 
-    // Soft depth fade: outer rings + back hemisphere stay quieter so Direct stays sharp.
-    const ringFade = n.ring === 1 ? 1 : n.ring === 2 ? 0.72 : 0.55;
-    const backFade = 0.38 + ((depthNorm + 1) / 2) * 0.62;
-    const depthOpacity = Math.min(1, ringFade * backFade);
+    const ringFade = n.ring === 1 ? 1 : n.ring === 2 ? 0.82 : 0.65;
+    const depthOpacity = Math.min(1, ringFade * (0.22 + cue * 0.78));
 
     return {
       ...n,
@@ -902,15 +913,16 @@ export function NetworkGlobe({
       y,
       world,
       depth: world.z,
+      depthCue: cue,
       size: Math.max(7, nodeSize),
-      front: world.z < 12,
+      front: cue > 0.55,
       visible,
-      occlude: 1 - occlude * 0.9,
+      occlude: 1 - occlude * 0.85,
       depthOpacity,
       onPath,
       dim: !!dim,
       asDot: !!asDot,
-      zIndex: Math.round(30 - world.z),
+      zIndex: Math.round(10 + cue * 70),
     };
   });
 
@@ -922,8 +934,8 @@ export function NetworkGlobe({
   }
   const breathe = breatheRef.current;
   const magnet = magneticSeparateOnRings(projected, cx, cy, breathe);
-  const spaced = settleToward(magnet, settlePos.current, 0.22 + breathe * 0.35);
-  const byId = Object.fromEntries(spaced.map((n) => [n.person.id, n]));
+  const laid = settleToward(magnet, settlePos.current, 0.22 + breathe * 0.35);
+  const byId = Object.fromEntries(laid.map((n) => [n.person.id, n]));
 
   type Edge = {
     x1: number;
@@ -939,14 +951,14 @@ export function NetworkGlobe({
   const edges: Edge[] = [];
 
   const pathFocus = !!highlightId;
-  spaced.forEach((n) => {
+  laid.forEach((n) => {
     if (!n.visible || n.occlude < 0.12) return;
+    const cue = n.depthCue ?? n.depthOpacity ?? 0.5;
     if (n.ring === 1) {
       const hot = !!(pathFocus && n.onPath);
-      // Ambient edges stay whisper-thin; hot path edges carry the read.
       const ambient = pathFocus
-        ? (n.dim ? 0.015 : 0.045) * n.occlude
-        : (n.dim ? 0.03 : 0.1 + n.depthOpacity * 0.1) * n.occlude;
+        ? (n.dim ? 0.03 : 0.1) * n.occlude * (0.45 + cue * 0.55)
+        : (n.dim ? 0.05 : 0.16 + cue * 0.22) * n.occlude;
       edges.push({
         x1: cx,
         y1: cy,
@@ -955,20 +967,25 @@ export function NetworkGlobe({
         ring: 1,
         hot,
         dim: n.dim,
-        o: hot ? 0.98 * n.occlude : ambient,
-        bend: 0.12,
+        o: hot ? 0.95 * n.occlude : ambient,
+        bend: 0.06 + (1 - cue) * 0.08,
       });
     }
     if (n.ring === 2 && !n.asDot) {
       const via =
         (n.viaId && byId[n.viaId]) ||
-        spaced.find((p) => p.ring === 1 && p.visible && p.front) ||
-        spaced.find((p) => p.ring === 1 && p.visible);
+        laid.find((p) => p.ring === 1 && p.visible && p.front) ||
+        laid.find((p) => p.ring === 1 && p.visible);
       if (via?.visible) {
         const hot = !!(pathFocus && n.onPath && via.onPath);
         if (pathFocus && !hot && !n.cluster) return;
+        const viaCue = via.depthCue ?? via.depthOpacity ?? 0.5;
+        const edgeCue = (cue + viaCue) / 2;
         const ambient =
-          (n.dim ? 0.012 : n.cluster ? 0.08 : 0.05) * n.occlude * n.depthOpacity;
+          (n.dim ? 0.03 : n.cluster ? 0.12 : 0.1) *
+          n.occlude *
+          (n.depthOpacity ?? 1) *
+          (0.4 + edgeCue * 0.6);
         edges.push({
           x1: via.x,
           y1: via.y,
@@ -977,8 +994,8 @@ export function NetworkGlobe({
           ring: 2,
           hot,
           dim: n.dim,
-          o: hot ? 0.92 * n.occlude : ambient,
-          bend: 0.18,
+          o: hot ? 0.9 * n.occlude : ambient,
+          bend: 0.1 + (1 - edgeCue) * 0.1,
         });
       }
     }
@@ -1002,7 +1019,7 @@ export function NetworkGlobe({
       });
   }
 
-  const sorted = [...spaced].sort((a, b) => b.depth - a.depth);
+  const sorted = [...laid].sort((a, b) => b.depth - a.depth);
   // Only label the front-most confidential / cluster nodes — prevents stacked text.
   const confidentialLabelIds = new Set(
     sorted
@@ -1019,8 +1036,8 @@ export function NetworkGlobe({
       .map((n) => n.person.id)
   );
 
-  // Orbit guide ellipses — quantized yaw so we don't resample every frame.
-  const guideKey = `${ringDepth}|${zoom.toFixed(2)}|${(yaw.current * 8).toFixed(0)}|${(pitch.current * 8).toFixed(0)}|${size}`;
+  // Orbit guide ellipses — resample with live parallax camera (coarse key).
+  const guideKey = `${ringDepth}|${zoom.toFixed(2)}|${(yawLive * 6).toFixed(0)}|${(pitchLive * 8).toFixed(0)}|${size}`;
   if (guideCache.current.key !== guideKey) {
     guideCache.current = {
       key: guideKey,
@@ -1030,15 +1047,15 @@ export function NetworkGlobe({
             r: size * ORBIT_RING.a * rFit,
             tilt: ORBIT_TILT[1],
             show: true,
-            color: 'rgba(52,211,153,0.28)',
-            sw: 1.15,
+            color: 'rgba(52,211,153,0.34)',
+            sw: 1.25,
             dash: undefined as string | undefined,
           },
           {
             r: size * ORBIT_RING.b * rFit,
             tilt: ORBIT_TILT[2],
             show: ringDepth >= 2,
-            color: 'rgba(156,163,175,0.26)',
+            color: 'rgba(156,163,175,0.22)',
             sw: 1,
             dash: '5 7',
           },
@@ -1046,7 +1063,7 @@ export function NetworkGlobe({
             r: size * ORBIT_RING.c * rFit,
             tilt: ORBIT_TILT[3],
             show: ringDepth >= 2,
-            color: 'rgba(156,163,175,0.14)',
+            color: 'rgba(156,163,175,0.12)',
             sw: 0.85,
             dash: '3 8',
           },
@@ -1058,7 +1075,7 @@ export function NetworkGlobe({
           maxY = -Infinity;
         for (let i = 0; i < 12; i++) {
           const local = orbitPoint((i / 12) * Math.PI * 2, g.r, g.tilt);
-          const w = camRotate(local, yaw.current, pitch.current);
+          const w = camRotate(local, yawLive, pitchLive);
           const pr = project(w, zoom, size);
           minX = Math.min(minX, pr.x);
           maxX = Math.max(maxX, pr.x);
@@ -1086,7 +1103,7 @@ export function NetworkGlobe({
     else onFocusPerson(person);
   };
 
-  const pressNode = (n: (typeof spaced)[number]) => {
+  const pressNode = (n: (typeof laid)[number]) => {
     if (n.emptySlot) {
       onInvite?.();
       return;
@@ -1113,17 +1130,18 @@ export function NetworkGlobe({
 
   return (
     <View style={[styles.wrap, { width: size, height: size }]} {...pan.panHandlers}>
-      <Svg width={size} height={size} style={StyleSheet.absoluteFill}>
+      {/* SVG must not steal taps — nodes / core sit above as Pressables. */}
+      <Svg width={size} height={size} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Defs>
           <RadialGradient id="void" cx="50%" cy="45%" r="55%">
-            <Stop offset="0%" stopColor="#C4A574" stopOpacity="0.16" />
+            <Stop offset="0%" stopColor="#D6B477" stopOpacity="0.16" />
             <Stop offset="40%" stopColor="#7EB8C9" stopOpacity="0.05" />
-            <Stop offset="100%" stopColor="#141210" stopOpacity="0" />
+            <Stop offset="100%" stopColor="#0B0B0B" stopOpacity="0" />
           </RadialGradient>
           <RadialGradient id="core" cx="50%" cy="50%" r="50%">
-            <Stop offset="0%" stopColor="#F5ECDC" stopOpacity="1" />
-            <Stop offset="45%" stopColor="#C4A574" stopOpacity="0.4" />
-            <Stop offset="100%" stopColor="#141210" stopOpacity="0" />
+            <Stop offset="0%" stopColor="#F4F0E8" stopOpacity="1" />
+            <Stop offset="45%" stopColor="#D6B477" stopOpacity="0.4" />
+            <Stop offset="100%" stopColor="#0B0B0B" stopOpacity="0" />
           </RadialGradient>
         </Defs>
 
@@ -1151,7 +1169,7 @@ export function NetworkGlobe({
             key={`e-${i}`}
             d={quadPath(e.x1, e.y1, e.x2, e.y2, e.bend)}
             stroke={e.hot ? Colors.accent : e.ring === 1 ? Colors.node1 : Colors.node3}
-            strokeWidth={e.hot ? (e.ring === 1 ? 3.1 : 2.6) : e.ring === 1 ? 1 : 0.65}
+            strokeWidth={e.hot ? (e.ring === 1 ? 2.8 : 2.2) : e.ring === 1 ? 1.25 : 0.85}
             fill="none"
             opacity={e.o}
             strokeLinecap="round"
@@ -1210,11 +1228,12 @@ export function NetworkGlobe({
               ? 0.9 * n.occlude * Math.max(0.7, n.depthOpacity)
               : isKnownNode
                 ? (0.28 + n.depthOpacity * 0.22) * n.occlude
-              : isEmpty
-                ? (0.4 + n.depthOpacity * 0.28) * n.occlude
-                : n.asDot
-                  ? (0.4 + n.depthOpacity * 0.4) * n.occlude
-                  : (0.55 + n.depthOpacity * 0.4) * n.occlude + (n.front && n.ring === 1 ? 0.12 : 0);
+                : isEmpty
+                  ? (0.4 + n.depthOpacity * 0.28) * n.occlude
+                  : n.asDot
+                    ? (0.4 + n.depthOpacity * 0.4) * n.occlude
+                    : (0.55 + n.depthOpacity * 0.4) * n.occlude +
+                      (n.front && n.ring === 1 ? 0.12 : 0);
 
         const showLabel =
           !isEmpty &&
@@ -1238,25 +1257,29 @@ export function NetworkGlobe({
         const hiddenLine = identityHidden ? privacyPublicLine(n.person) : '';
         const hiddenRegion = identityHidden ? locationStateAbbr(n.person.location) : null;
         const hit = Math.max(draw, isEmpty || n.asDot ? MIN_HIT - 4 : MIN_HIT);
+        const nodeZ = Math.min(90, Math.max(1, n.zIndex + (isCluster ? 8 : 0)));
 
         return (
-          <View
+          <Pressable
             key={n.person.id}
+            onPressIn={() => pressNode(n)}
+            hitSlop={14}
+            accessibilityRole="button"
+            accessibilityLabel={n.person.firstName || n.person.name || 'Person'}
             style={{
               position: 'absolute',
               left: n.x - hit / 2,
               top: n.y - hit / 2,
               width: hit,
               height: hit,
-              zIndex: Math.min(90, Math.max(1, n.zIndex + (isCluster ? 8 : 0))),
+              zIndex: nodeZ,
               alignItems: 'center',
               justifyContent: 'center',
               opacity,
             }}
           >
-            <Pressable
-              onPress={() => pressNode(n)}
-              hitSlop={10}
+            <View
+              pointerEvents="none"
               style={[
                 styles.node,
                 isEmpty && styles.emptyNode,
@@ -1287,9 +1310,9 @@ export function NetworkGlobe({
                         ? '#1E1E2A'
                         : isKnownNode
                           ? 'rgba(18, 16, 14, 0.92)'
-                        : n.asDot
-                          ? n.person.color
-                          : Colors.bgElevated,
+                          : n.asDot
+                            ? n.person.color
+                            : Colors.bgElevated,
                   shadowColor: hot
                     ? Colors.accent
                     : isCluster
@@ -1341,9 +1364,9 @@ export function NetworkGlobe({
                   {isKnownNode ? <View pointerEvents="none" style={styles.knownShade} /> : null}
                 </>
               )}
-            </Pressable>
+            </View>
             {showLabel ? (
-              <View style={styles.nodeLabelWrap}>
+              <View style={styles.nodeLabelWrap} pointerEvents="none">
                 <Text
                   style={[
                     styles.nodeName,
@@ -1359,7 +1382,14 @@ export function NetworkGlobe({
                       : `+${n.cluster!.count} more`
                     : identityHidden
                       ? hiddenLine
-                      : n.person.firstName}
+                      : (() => {
+                          const st =
+                            n.person.showLocation === false
+                              ? null
+                              : locationStateAbbr(n.person.location);
+                          const name = orbitFirstLabel(n.person.firstName, n.person.initials);
+                          return st ? `${name} | ${st}` : name;
+                        })()}
                 </Text>
                 {!isCluster && identityHidden && hiddenRegion ? (
                   <Text style={styles.nodeRole} numberOfLines={1}>
@@ -1388,12 +1418,12 @@ export function NetworkGlobe({
                 ) : null}
               </View>
             ) : null}
-          </View>
+          </Pressable>
         );
       })}
 
       <Pressable
-        onPress={() => press(focus)}
+        onPressIn={() => press(focus)}
         style={[
           styles.node,
           styles.core,
@@ -1409,7 +1439,7 @@ export function NetworkGlobe({
           },
         ]}
       >
-        <Image source={avatarSource(focus.photo)} style={styles.photo} />
+        <Image source={avatarSource(focus.photo)} style={styles.photo} pointerEvents="none" />
       </Pressable>
 
       <View style={[styles.centerLabel, { top: cy + coreSize / 2 + 8 }]} pointerEvents="none">
@@ -1523,7 +1553,7 @@ const styles = StyleSheet.create({
   },
   nodeRole: {
     marginTop: 1,
-    color: 'rgba(196,165,116,0.9)',
+    color: 'rgba(214,180,119,0.9)',
     fontFamily: Fonts.sansMedium,
     fontSize: 9,
     letterSpacing: 0.15,
@@ -1572,7 +1602,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: Colors.bgElevated,
     borderWidth: 1,
-    borderColor: 'rgba(196, 165, 116, 0.5)',
+    borderColor: 'rgba(214, 180, 119, 0.5)',
   },
   chipTxt: { color: Colors.accent, fontSize: 12, fontWeight: '700' },
   depthChip: {
@@ -1581,7 +1611,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: Colors.bgElevated,
     borderWidth: 1,
-    borderColor: 'rgba(196, 165, 116, 0.42)',
+    borderColor: 'rgba(214, 180, 119, 0.42)',
   },
   depthChipTxt: { color: Colors.accent, fontSize: 12, fontWeight: '700', letterSpacing: 0.2 },
   zoomControls: { position: 'absolute', right: 14, bottom: 12, gap: 10, zIndex: 80 },
@@ -1600,7 +1630,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 3 },
   },
   zoomBtnOn: {
-    borderColor: 'rgba(196, 165, 116, 0.65)',
+    borderColor: 'rgba(214, 180, 119, 0.65)',
     backgroundColor: Colors.accentSoft,
   },
 });

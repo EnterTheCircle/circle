@@ -3,11 +3,7 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { useRouter } from 'expo-router';
 import { CIRCLE_MARK } from '@/lib/brand';
 
-const LINKS: { href: string; label: string; accent?: boolean }[] = [
-  { href: '/about', label: 'About' },
-  { href: '/tokenomics', label: 'Tokenomics' },
-  { href: '/circle-token', label: '$CIRCLE', accent: true },
-];
+const LINKS: { href: string; label: string }[] = [{ href: '/about', label: 'About' }];
 
 export function MarketingShell({
   title,
@@ -30,7 +26,7 @@ export function MarketingShell({
         <View style={styles.nav}>
           {LINKS.map((l) => (
             <Pressable key={l.href} onPress={() => router.push(l.href as any)} style={styles.navLink}>
-              <Text style={[styles.navTxt, l.accent && styles.navTxtAccent]}>{l.label}</Text>
+              <Text style={styles.navTxt}>{l.label}</Text>
             </Pressable>
           ))}
           <Pressable style={styles.enterMini} onPress={() => router.push('/signup')}>
@@ -100,7 +96,6 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     letterSpacing: 0.3,
   },
-  navTxtAccent: { color: '#67E8F9', fontWeight: '700' },
   enterMini: {
     marginLeft: 6,
     borderWidth: 1,

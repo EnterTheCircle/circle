@@ -20,8 +20,10 @@ export type PhrasePending = {
   /** Who activated (entered the other's live phrase). */
   activatorId: string;
   activatorName: string;
-  /** Activator's phrase frozen at activation — peer must type this. */
-  activatorPhrase: string;
+  /** Activator's phrase frozen at activation — peer must type this. Omitted for the peer. */
+  activatorPhrase?: string;
+  /** Viewer role when returned from the API. */
+  role?: 'activator' | 'peer';
   /** Peer who was matched (owner of the live phrase that was entered). */
   peerId?: string;
   /** Peer live phrase that was entered to start the window. */
@@ -56,7 +58,14 @@ export async function activateWithPeerPhrase(opts: {
   theirPhrase: string;
   myName: string;
 }): Promise<
-  | { ok: true; pending: PhrasePending; myPhrase: string }
+  | { ok: true; pending: PhrasePending; myPhrase: string; connected?: false }
+  | {
+      ok: true;
+      pending: PhrasePending;
+      myPhrase: string;
+      connected: true;
+      peer: { id: string; name: string };
+    }
   | { ok: false; error: string }
 > {
   const their = normalizeWord(opts.theirPhrase);
@@ -79,7 +88,29 @@ export async function activateWithPeerPhrase(opts: {
       token
     );
     if (!res.ok) return { ok: false, error: res.error || 'Could not start phrase connect.' };
+    // Mutual Known shortcut — server already linked.
+    if (res.connected && res.peer) {
+      return {
+        ok: true,
+        pending: {
+          id: `ph-mutual-${res.peer.id}`,
+          activatorId: myId,
+          activatorName: opts.myName.trim() || 'Someone',
+          activatorPhrase: mine,
+          peerId: res.peer.id,
+          peerPhrase: their,
+          peerName: res.peer.name,
+          activatedAt: Date.now(),
+          expiresAt: Date.now(),
+          status: 'connected',
+        },
+        myPhrase: mine,
+        connected: true as const,
+        peer: res.peer,
+      };
+    }
     const pending = res.pending as PhrasePending;
+    if (!pending) return { ok: false, error: 'Could not start phrase connect.' };
     const all = await loadAll();
     await saveAll([pending, ...all.filter((p) => p.id !== pending.id)]);
     return { ok: true, pending, myPhrase: mine };
@@ -153,7 +184,7 @@ export async function confirmWithActivatorPhrase(opts: {
       p.status === 'pending' &&
       p.expiresAt >= now &&
       p.activatorId !== myId &&
-      normalizeWord(p.activatorPhrase) === typed
+      !!p.activatorPhrase && normalizeWord(p.activatorPhrase) === typed
   );
 
   if (!hit) {
@@ -194,6 +225,14 @@ export async function submitPeerPhrase(opts: {
   const activate = await activateWithPeerPhrase(opts);
   if (!activate.ok) {
     return { ok: false, error: activate.error || confirm.error };
+  }
+  if (activate.connected && activate.peer) {
+    return {
+      ok: true,
+      mode: 'connected',
+      peerName: activate.peer.name,
+      peerId: activate.peer.id,
+    };
   }
   return {
     ok: true,

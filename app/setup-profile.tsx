@@ -377,7 +377,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: Radii.lg,
     borderWidth: 1,
-    borderColor: 'rgba(196,165,116,0.4)',
+    borderColor: 'rgba(214,180,119,0.4)',
     backgroundColor: Colors.bgElevated,
   },
   secondaryBtnTxt: { color: Colors.accent, fontSize: 13, fontWeight: '600' },

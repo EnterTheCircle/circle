@@ -10,9 +10,12 @@ import {
   ViewStyle,
   TextStyle,
   StyleProp,
+  KeyboardTypeOptions,
+  TextInputProps,
 } from 'react-native';
-import { Colors, Radii, Spacing, Typography } from '@/constants/theme';
-import { avatarSource } from '@/lib/avatars';
+import { Ionicons } from '@expo/vector-icons';
+import { Colors, Fonts, Radii, Spacing, Typography } from '@/constants/theme';
+import { avatarSource, hasRealPhoto } from '@/lib/avatars';
 
 export function Screen({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
   return <View style={[styles.screen, style]}>{children}</View>;
@@ -22,8 +25,23 @@ export function Wordmark() {
   return <Text style={styles.wordmark}>MYCIRCLE</Text>;
 }
 
+/** Chevron-only back — no capsule, no “Back” label. */
+export function BackArrow({ onPress }: { onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={12}
+      accessibilityRole="button"
+      accessibilityLabel="Back"
+      style={styles.backArrow}
+    >
+      <Ionicons name="chevron-back" size={26} color={Colors.text} />
+    </Pressable>
+  );
+}
+
 export function Avatar({
-  initials,
+  initials: _initials,
   color = Colors.accent,
   size = 44,
   glow,
@@ -36,7 +54,7 @@ export function Avatar({
   photo?: string;
 }) {
   const [failed, setFailed] = useState(false);
-  const showPhoto = !!photo && !failed;
+  const real = hasRealPhoto(photo) && !failed;
 
   return (
     <View
@@ -46,8 +64,8 @@ export function Avatar({
           width: size,
           height: size,
           borderRadius: size / 2,
-          backgroundColor: color + '33',
-          borderColor: color + '88',
+          backgroundColor: real ? color + '33' : Colors.bgElevated,
+          borderColor: real ? color + '88' : Colors.borderStrong,
           shadowColor: glow ? color : 'transparent',
           shadowOpacity: glow ? 0.55 : 0,
           shadowRadius: glow ? 12 : 0,
@@ -55,15 +73,11 @@ export function Avatar({
         },
       ]}
     >
-      {showPhoto ? (
-        <Image
-          source={avatarSource(photo)}
-          style={{ width: size, height: size }}
-          onError={() => setFailed(true)}
-        />
-      ) : (
-        <Text style={[styles.avatarText, { fontSize: size * 0.32, color }]}>{initials}</Text>
-      )}
+      <Image
+        source={avatarSource(real ? photo : undefined)}
+        style={{ width: size, height: size }}
+        onError={() => setFailed(true)}
+      />
     </View>
   );
 }
@@ -83,14 +97,20 @@ export function PrimaryButton({
 }) {
   const bg =
     variant === 'primary'
-      ? Colors.accentStrong
+      ? Colors.accent
       : variant === 'secondary'
         ? Colors.accentSoft
         : variant === 'danger'
-          ? 'rgba(248,113,113,0.15)'
+          ? 'rgba(201,123,123,0.14)'
           : 'transparent';
   const color =
-    variant === 'danger' ? Colors.danger : variant === 'ghost' ? Colors.textSecondary : Colors.text;
+    variant === 'primary'
+      ? Colors.bg
+      : variant === 'danger'
+        ? Colors.danger
+        : variant === 'ghost'
+          ? Colors.textSecondary
+          : Colors.text;
   const border =
     variant === 'ghost' || variant === 'secondary' ? Colors.borderStrong : 'transparent';
 
@@ -152,23 +172,45 @@ export function Input({
   placeholder,
   style,
   multiline,
+  maxLength,
+  autoComplete,
+  textContentType,
+  keyboardType,
+  autoCapitalize,
+  autoCorrect,
+  secureTextEntry,
+  passwordRules,
 }: {
   value: string;
   onChangeText: (t: string) => void;
   placeholder?: string;
   style?: StyleProp<TextStyle>;
   multiline?: boolean;
+  maxLength?: number;
+  autoComplete?: TextInputProps['autoComplete'];
+  textContentType?: TextInputProps['textContentType'];
+  keyboardType?: KeyboardTypeOptions;
+  autoCapitalize?: TextInputProps['autoCapitalize'];
+  autoCorrect?: boolean;
+  secureTextEntry?: boolean;
+  passwordRules?: string;
 }) {
   return (
     <TextInput
       value={value}
-      onChangeText={onChangeText}
+      onChangeText={(t) => onChangeText(maxLength ? t.slice(0, maxLength) : t)}
       placeholder={placeholder}
       placeholderTextColor={Colors.textMuted}
       style={[styles.input, style]}
-      autoCapitalize={multiline ? 'sentences' : 'none'}
-      autoCorrect={!!multiline}
+      autoCapitalize={autoCapitalize ?? (multiline ? 'sentences' : 'none')}
+      autoCorrect={autoCorrect ?? !!multiline}
       multiline={multiline}
+      maxLength={maxLength}
+      autoComplete={autoComplete}
+      textContentType={textContentType}
+      keyboardType={keyboardType}
+      secureTextEntry={secureTextEntry}
+      passwordRules={passwordRules}
     />
   );
 }
@@ -233,40 +275,46 @@ const styles = StyleSheet.create({
     ...Typography.wordmark,
     color: Colors.text,
   },
+  backArrow: {
+    width: 36,
+    height: 36,
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+  },
   avatar: {
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
   },
   avatarText: {
-    fontWeight: '700',
+    fontFamily: Fonts.sansBold,
     letterSpacing: 0.5,
   },
   button: {
-    paddingVertical: 14,
-    paddingHorizontal: 18,
-    borderRadius: Radii.md,
+    paddingVertical: 15,
+    paddingHorizontal: 20,
+    borderRadius: Radii.full,
     alignItems: 'center',
     borderWidth: 1,
+    minHeight: 48,
+    justifyContent: 'center',
   },
   buttonText: {
-    fontSize: 15,
-    fontWeight: '600',
-    letterSpacing: 0.2,
+    ...Typography.button,
   },
   chip: {
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 9,
     borderRadius: Radii.full,
     borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.bgCard,
+    borderColor: Colors.borderStrong,
+    backgroundColor: Colors.bgElevated,
     marginRight: 8,
   },
   chipText: {
     color: Colors.textSecondary,
+    fontFamily: Fonts.sansMedium,
     fontSize: 13,
-    fontWeight: '500',
   },
   card: {
     backgroundColor: Colors.bgCard,
@@ -276,23 +324,23 @@ const styles = StyleSheet.create({
     padding: Spacing.lg,
   },
   sectionTitle: {
-    ...Typography.title,
-    color: Colors.text,
+    ...Typography.titleSm,
   },
   sectionSubtitle: {
     ...Typography.subtitle,
-    color: Colors.textSecondary,
     marginTop: 6,
   },
   input: {
     backgroundColor: Colors.bgElevated,
     borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: Radii.md,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
+    borderColor: Colors.borderStrong,
+    borderRadius: Radii.lg,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     color: Colors.text,
-    fontSize: 15,
+    fontFamily: Fonts.sans,
+    fontSize: 16,
+    lineHeight: 22,
   },
   toggleRow: {
     flexDirection: 'row',
@@ -303,21 +351,23 @@ const styles = StyleSheet.create({
   },
   toggleLabel: {
     color: Colors.text,
+    fontFamily: Fonts.sansMedium,
     fontSize: 15,
-    fontWeight: '500',
   },
   toggleDesc: {
     color: Colors.textMuted,
+    fontFamily: Fonts.sans,
     fontSize: 12,
+    lineHeight: 16,
     marginTop: 3,
   },
   toggle: {
     width: 48,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#1F1F2A',
+    backgroundColor: Colors.bgElevated,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Colors.borderStrong,
     justifyContent: 'center',
     paddingHorizontal: 3,
   },
@@ -343,30 +393,31 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   badgeText: {
+    fontFamily: Fonts.sansBold,
     fontSize: 10,
-    fontWeight: '700',
     letterSpacing: 0.5,
   },
   toastWrap: {
     position: 'absolute',
-    bottom: 28,
-    left: 0,
-    right: 0,
+    // Clear the floating tab bar (~96) + home indicator — never sit on the tabs.
+    bottom: 118,
+    left: 16,
+    right: 16,
     alignItems: 'center',
     zIndex: 100,
   },
   toast: {
-    backgroundColor: '#161622',
+    backgroundColor: Colors.bgElevated,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.4)',
+    borderColor: 'rgba(214,180,119,0.35)',
     paddingVertical: 10,
     paddingHorizontal: 16,
   },
   toastText: {
     color: Colors.text,
     textAlign: 'center',
-    fontWeight: '600',
+    fontFamily: Fonts.sansSemi,
     fontSize: 14,
   },
 });

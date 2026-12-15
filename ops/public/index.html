@@ -286,17 +286,63 @@
     }
     .table tr:last-child td { border-bottom: 0; }
     .mono { font-family: var(--mono); font-size: 12px; color: var(--ink-2); }
-    .path-bar {
-      height: 6px;
-      background: rgba(255,255,255,0.06);
-      margin-top: 6px;
-      position: relative;
+    .funnel { display: grid; gap: 14px; }
+    .funnel-step { display: grid; gap: 6px; }
+    .funnel-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
     }
-    .path-bar > span {
+    .funnel-top strong { font-size: 15px; font-weight: 600; }
+    .funnel-top em {
+      font-style: normal;
+      font-family: var(--serif);
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    .funnel-bar {
+      height: 10px;
+      background: rgba(255,255,255,0.05);
+      overflow: hidden;
+    }
+    .funnel-bar > span {
       display: block;
       height: 100%;
-      background: var(--gold);
+      background: linear-gradient(90deg, var(--gold-2), var(--gold));
+      min-width: 2px;
     }
+    .funnel-note { font-size: 12px; color: var(--ink-3); }
+    .rate-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 4px;
+    }
+    .rate {
+      border: 1px solid var(--line);
+      padding: 14px;
+      background: var(--bg-2);
+    }
+    .rate .big {
+      font-family: var(--serif);
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      margin-top: 6px;
+    }
+    .rate .cap { font-size: 12px; color: var(--ink-3); line-height: 1.4; margin-top: 4px; }
+    .person {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .person:last-child { border-bottom: 0; }
+    .person strong { display: block; font-size: 14px; font-weight: 600; }
+    .person span { color: var(--ink-3); font-size: 12px; }
     .filters { display: flex; gap: 0; border: 1px solid var(--line); width: fit-content; margin-bottom: 14px; }
     .filters button {
       border: 0;
@@ -399,6 +445,35 @@
     .login .sub { margin: 0; color: var(--ink-3); font-size: 13px; line-height: 1.45; }
     .err { color: var(--bad); font-size: 12px; }
     .empty { color: var(--ink-3); font-size: 13px; line-height: 1.5; padding: 8px 0; }
+    .act {
+      display: grid;
+      grid-template-columns: 92px 1fr auto;
+      gap: 12px;
+      align-items: start;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .act:last-child { border-bottom: 0; }
+    .act .when {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-3);
+      padding-top: 3px;
+    }
+    .act .body strong { font-weight: 500; color: var(--ink); }
+    .act .body span { display: block; margin-top: 4px; color: var(--ink-2); font-size: 13px; line-height: 1.4; }
+    .act .body em {
+      display: block;
+      margin-top: 4px;
+      font-style: normal;
+      color: var(--ink-3);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    .tag.circle { color: var(--teal); border-color: rgba(106,158,171,0.4); }
+    .tag.known, .tag.known_pending { color: var(--gold); border-color: rgba(201,168,106,0.4); }
+    .tag.chat { color: var(--ok); border-color: rgba(95,158,126,0.4); }
+    .tag.intro, .tag.intro_open { color: var(--ink-2); border-color: var(--line); }
     .hidden { display: none !important; }
     .loading {
       font-family: var(--mono);
@@ -450,16 +525,20 @@
       </div>
       <nav class="nav">
         <button class="on" data-tab="overview" type="button">
-          Growth
-          <small>Traffic & acquisition</small>
+          Today
+          <small>Are we growing?</small>
         </button>
         <button data-tab="product" type="button">
-          Product
-          <small>Network & notes</small>
+          Circle health
+          <small>People & chats</small>
+        </button>
+        <button data-tab="activity" type="button">
+          Activity
+          <small>Connections & chats</small>
         </button>
         <button data-tab="reports" type="button" id="reportsNav">
-          Gate review
-          <small>Mistake reports</small>
+          Message blocks
+          <small>Needs your call</small>
         </button>
       </nav>
       <div class="rail-foot">
@@ -471,8 +550,8 @@
     <main class="main">
       <div class="topbar">
         <div>
-          <h2 id="pageTitle">Growth</h2>
-          <p id="pageSub">Visits, signups, and connects across Circle.</p>
+          <h2 id="pageTitle">Today</h2>
+          <p id="pageSub">Simple read on whether Circle is growing.</p>
         </div>
         <div class="top-actions">
           <span class="mono" id="apiHost"></span>
@@ -482,6 +561,7 @@
       <div id="err" class="warn hidden"></div>
       <div id="panel-overview"></div>
       <div id="panel-product" class="hidden"></div>
+      <div id="panel-activity" class="hidden"></div>
       <div id="panel-reports" class="hidden"></div>
     </main>
   </div>
@@ -492,11 +572,13 @@
     let stats = null;
     let reports = [];
     let reportFilter = 'open';
+    let activityFilter = 'all';
     let notes = {};
     const titles = {
-      overview: ['Growth', 'Visits, signups, and connects across Circle.'],
-      product: ['Product', 'Circle density, intros, and Notes health.'],
-      reports: ['Gate review', 'Bounced notes flagged as mistakes — agent recommends, you decide.'],
+      overview: ['Today', 'Simple read on whether Circle is growing.'],
+      product: ['Circle health', 'How full the network is, and whether people are talking.'],
+      activity: ['Activity', 'Live log of Circle bonds, Known links, intros, and chats.'],
+      reports: ['Message blocks', 'Notes we blocked that people say were fine — you decide.'],
     };
 
     async function api(path, opts = {}) {
@@ -534,9 +616,11 @@
       $('pageSub').textContent = titles[tab][1];
       show($('panel-overview'), tab === 'overview');
       show($('panel-product'), tab === 'product');
+      show($('panel-activity'), tab === 'activity');
       show($('panel-reports'), tab === 'reports');
       if (tab === 'overview') paintOverviewCharts();
       if (tab === 'product') paintProductCharts();
+      if (tab === 'activity') renderActivity();
     }
 
     function sparkline(canvas, values, color) {
@@ -672,123 +756,124 @@
       if (!stats) return;
       const days = stats.last14Days || [];
       lineChart($('growthChart'), { days });
-      const visits = days.map((d) => d.visits || 0);
-      const signups = days.map((d) => d.signups || 0);
-      const connects = days.map((d) => d.connects || 0);
-      sparkline($('sparkVisits'), visits, '#8a847a');
-      sparkline($('sparkSignups'), signups, '#c9a86a');
-      sparkline($('sparkConnects'), connects, '#6a9eab');
-      sparkline($('sparkAsks'), days.map(() => stats.totals?.connectAsks || 0), '#c9a86a');
+      sparkline($('sparkVisits'), days.map((d) => d.visits || 0), '#8a847a');
+      sparkline($('sparkSignups'), days.map((d) => d.signups || 0), '#c9a86a');
+      sparkline($('sparkConnects'), days.map((d) => d.connects || 0), '#6a9eab');
     }
 
     function paintProductCharts() {
-      if (!stats?.product) return;
-      const p = stats.product;
-      donut($('gateDonut'), [
-        { value: p.gateReportsOpen || 0, color: '#c9a86a' },
-        { value: p.gateFounderAllow || 0, color: '#5f9e7e' },
-        { value: p.gateFounderKeep || 0, color: '#b5746e' },
-      ]);
+      /* number-first product view */
+    }
+
+    function pct(part, whole) {
+      if (!whole) return '—';
+      return `${Math.round((part / whole) * 100)}%`;
     }
 
     function renderOverview() {
       if (!stats) return;
       const days = stats.last14Days || [];
-      const last = days[days.length - 1] || {};
       const prev = days[days.length - 2] || {};
       const delta = (a, b) => {
         const d = (a || 0) - (b || 0);
-        if (!d) return '<span class="d">flat vs prior day</span>';
-        return `<span class="d ${d > 0 ? 'up' : ''}">${d > 0 ? '+' : ''}${d} vs prior day</span>`;
+        if (!d) return '<span class="d">Same as yesterday</span>';
+        return `<span class="d ${d > 0 ? 'up' : ''}">${d > 0 ? '+' : ''}${d} vs yesterday</span>`;
       };
-      const paths = (stats.topPaths || []).slice(0, 6);
-      const maxPath = Math.max(1, ...paths.map((p) => p.n || 0));
+      const visits = stats.totals.visits || 0;
+      const signups = stats.totals.signups || 0;
+      const connects = stats.totals.connects || 0;
+      const people = (stats.recentSignups || []).slice(0, 8);
 
       $('panel-overview').innerHTML = `
-        <div class="kpi-grid">
+        <div class="kpi-grid" style="grid-template-columns:repeat(3,1fr)">
           <div class="kpi">
-            <div class="l">Visits today</div>
+            <div class="l">People who opened Circle today</div>
             <div class="v">${num(stats.today.visits)}</div>
             ${delta(stats.today.visits, prev.visits)}
             <canvas class="spark" id="sparkVisits"></canvas>
           </div>
           <div class="kpi">
-            <div class="l">Signups today</div>
+            <div class="l">New accounts today</div>
             <div class="v">${num(stats.today.signups)}</div>
             ${delta(stats.today.signups, prev.signups)}
             <canvas class="spark" id="sparkSignups"></canvas>
           </div>
           <div class="kpi">
-            <div class="l">Connects today</div>
+            <div class="l">New connections today</div>
             <div class="v">${num(stats.today.connects)}</div>
             ${delta(stats.today.connects, prev.connects)}
             <canvas class="spark" id="sparkConnects"></canvas>
-          </div>
-          <div class="kpi">
-            <div class="l">Connect asks · all time</div>
-            <div class="v">${num(stats.totals.connectAsks)}</div>
-            <span class="d">${num(stats.totals.connects)} confirmed</span>
-            <canvas class="spark" id="sparkAsks"></canvas>
           </div>
         </div>
 
         <div class="split">
           <div class="panel">
             <div class="panel-h">
-              <h3>Fourteen-day trend</h3>
-              <span>${days.length || 0} days</span>
+              <h3>Last two weeks</h3>
+              <span>opened · signed up · connected</span>
             </div>
             <div class="panel-b">
               <canvas class="chart" id="growthChart"></canvas>
               <div class="legend">
-                <span><i style="background:#8a847a"></i>Visits</span>
-                <span><i style="background:#c9a86a"></i>Signups</span>
-                <span><i style="background:#6a9eab"></i>Connects</span>
+                <span><i style="background:#8a847a"></i>Opened the site</span>
+                <span><i style="background:#c9a86a"></i>Signed up</span>
+                <span><i style="background:#6a9eab"></i>Connected</span>
               </div>
             </div>
           </div>
           <div class="panel">
             <div class="panel-h">
-              <h3>Top paths</h3>
+              <h3>From visit → Circle</h3>
               <span>all time</span>
             </div>
             <div class="panel-b">
-              ${paths.length ? `
-                <table class="table">
-                  <thead><tr><th>Path</th><th style="text-align:right">Hits</th></tr></thead>
-                  <tbody>
-                    ${paths.map((p) => `
-                      <tr>
-                        <td>
-                          <div class="mono">${escapeHtml(p.path || '/')}</div>
-                          <div class="path-bar"><span style="width:${Math.max(4, (p.n / maxPath) * 100)}%"></span></div>
-                        </td>
-                        <td style="text-align:right">${num(p.n)}</td>
-                      </tr>`).join('')}
-                  </tbody>
-                </table>` : '<div class="empty">No visits recorded yet.</div>'}
+              <div class="funnel">
+                <div class="funnel-step">
+                  <div class="funnel-top"><strong>Opened Circle</strong><em>${num(visits)}</em></div>
+                  <div class="funnel-bar"><span style="width:100%"></span></div>
+                  <div class="funnel-note">${num(stats.totals.uniqueVisitors)} unique people</div>
+                </div>
+                <div class="funnel-step">
+                  <div class="funnel-top"><strong>Created an account</strong><em>${num(signups)}</em></div>
+                  <div class="funnel-bar"><span style="width:${Math.max(3, (signups / Math.max(visits, 1)) * 100)}%"></span></div>
+                  <div class="funnel-note">${pct(signups, visits)} of visits become members</div>
+                </div>
+                <div class="funnel-step">
+                  <div class="funnel-top"><strong>Made a connection</strong><em>${num(connects)}</em></div>
+                  <div class="funnel-bar"><span style="width:${Math.max(3, (connects / Math.max(visits, 1)) * 100)}%"></span></div>
+                  <div class="funnel-note">${pct(connects, signups)} of members have connected</div>
+                </div>
+              </div>
+              <div class="rate-grid">
+                <div class="rate">
+                  <div class="l">Visit → signup</div>
+                  <div class="big">${pct(signups, visits)}</div>
+                  <div class="cap">Share of traffic that joins</div>
+                </div>
+                <div class="rate">
+                  <div class="l">Signup → connect</div>
+                  <div class="big">${pct(connects, signups)}</div>
+                  <div class="cap">Share of members who bond</div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
 
         <div class="panel">
           <div class="panel-h">
-            <h3>Lifetime signups</h3>
-            <span>${num(stats.totals.signups)} total · ${num(stats.totals.uniqueVisitors)} uniques</span>
+            <h3>Newest people</h3>
+            <span>${num(signups)} members total</span>
           </div>
           <div class="panel-b">
-            ${(stats.recentSignups || []).length ? `
-              <table class="table">
-                <thead><tr><th>Member</th><th>Location</th><th>When</th></tr></thead>
-                <tbody>
-                  ${stats.recentSignups.slice(0, 12).map((u) => `
-                    <tr>
-                      <td><strong>${escapeHtml(u.name)}</strong> <span class="mono">@${escapeHtml(u.username)}</span></td>
-                      <td class="mono">${escapeHtml(u.location || '—')}</td>
-                      <td class="mono">${fmtWhen(u.createdAt)}</td>
-                    </tr>`).join('')}
-                </tbody>
-              </table>` : '<div class="empty">No signups yet.</div>'}
+            ${people.length ? people.map((u) => `
+              <div class="person">
+                <div>
+                  <strong>${escapeHtml(u.name || 'Member')}</strong>
+                  <span>${escapeHtml(u.location || 'Location not set')}</span>
+                </div>
+                <span>${fmtWhen(u.createdAt)}</span>
+              </div>`).join('') : '<div class="empty">No signups yet.</div>'}
           </div>
         </div>`;
       requestAnimationFrame(paintOverviewCharts);
@@ -796,39 +881,148 @@
 
     function renderProduct() {
       const p = stats?.product || {};
+      const waiting = p.gateReportsOpen || 0;
       $('panel-product').innerHTML = `
         <div class="kpi-grid">
-          <div class="kpi"><div class="l">Members</div><div class="v">${num(p.members)}</div><div class="d">excluding internal accounts</div></div>
-          <div class="kpi"><div class="l">Circle edges</div><div class="v">${num(p.circleEdges)}</div><div class="d">direct connections</div></div>
-          <div class="kpi"><div class="l">Known links</div><div class="v">${num(p.knownLinks)}</div><div class="d">soft adds</div></div>
-          <div class="kpi"><div class="l">Open chats</div><div class="v">${num(p.noteThreadsOpen)}</div><div class="d">${num(p.noteMsgs7d)} msgs · 7d</div></div>
+          <div class="kpi">
+            <div class="l">People on Circle</div>
+            <div class="v">${num(p.members)}</div>
+            <div class="d">Real members (not test accounts)</div>
+          </div>
+          <div class="kpi">
+            <div class="l">Direct bonds</div>
+            <div class="v">${num(p.circleEdges)}</div>
+            <div class="d">People in each other’s Circle</div>
+          </div>
+          <div class="kpi">
+            <div class="l">Soft-known</div>
+            <div class="v">${num(p.knownLinks)}</div>
+            <div class="d">Added to Known, not Circle yet</div>
+          </div>
+          <div class="kpi">
+            <div class="l">Active note threads</div>
+            <div class="v">${num(p.noteThreadsOpen)}</div>
+            <div class="d">${num(p.noteMsgs7d)} messages this week</div>
+          </div>
         </div>
+
         <div class="split">
           <div class="panel">
-            <div class="panel-h"><h3>Intros</h3><span>pipeline</span></div>
+            <div class="panel-h"><h3>Introductions</h3><span>right now</span></div>
             <div class="panel-b">
-              <div class="kpi-grid" style="margin:0">
-                <div class="kpi"><div class="l">In flight</div><div class="v">${num(p.introsOpen)}</div></div>
-                <div class="kpi"><div class="l">Channels open</div><div class="v">${num(p.introsDone)}</div></div>
-                <div class="kpi"><div class="l">Notes · all</div><div class="v">${num(p.noteMsgsAll)}</div></div>
-                <div class="kpi"><div class="l">Gate reports</div><div class="v">${num(p.gateReportsAll)}</div></div>
+              <div class="rate-grid">
+                <div class="rate">
+                  <div class="l">Waiting on someone</div>
+                  <div class="big">${num(p.introsOpen)}</div>
+                  <div class="cap">Intros still in flight</div>
+                </div>
+                <div class="rate">
+                  <div class="l">Channel opened</div>
+                  <div class="big">${num(p.introsDone)}</div>
+                  <div class="cap">Both sides can message</div>
+                </div>
               </div>
             </div>
           </div>
           <div class="panel">
-            <div class="panel-h"><h3>Gate quality</h3><span>founder decisions</span></div>
+            <div class="panel-h"><h3>Message gate</h3><span>your review queue</span></div>
             <div class="panel-b">
-              <canvas class="chart-sm" id="gateDonut"></canvas>
-              <div class="legend">
-                <span><i style="background:#c9a86a"></i>Open ${num(p.gateReportsOpen)}</span>
-                <span><i style="background:#5f9e7e"></i>Allowed ${num(p.gateFounderAllow)}</span>
-                <span><i style="background:#b5746e"></i>Kept ${num(p.gateFounderKeep)}</span>
+              <div class="rate-grid">
+                <div class="rate">
+                  <div class="l">Needs your call</div>
+                  <div class="big">${num(waiting)}</div>
+                  <div class="cap">People said a block was wrong</div>
+                </div>
+                <div class="rate">
+                  <div class="l">Decided</div>
+                  <div class="big">${num((p.gateFounderAllow || 0) + (p.gateFounderKeep || 0))}</div>
+                  <div class="cap">${num(p.gateFounderAllow)} should pass · ${num(p.gateFounderKeep)} keep block</div>
+                </div>
               </div>
+              ${waiting
+                ? `<p class="empty" style="margin-top:12px">Open <button class="primary" type="button" id="gotoReports">Message blocks</button> to review them.</p>`
+                : `<p class="empty" style="margin-top:12px">Nothing waiting. When someone taps “Report as a mistake,” it shows up here.</p>`}
             </div>
           </div>
-        </div>
-        <p class="empty">Open reports are bounced notes members flagged as mistakes. Agent reviews each; your decision trains the gate.</p>`;
-      requestAnimationFrame(paintProductCharts);
+        </div>`;
+      const go = $('gotoReports');
+      if (go) go.onclick = () => setTab('reports');
+    }
+
+    function activityLabel(kind) {
+      if (kind === 'circle') return 'Circle';
+      if (kind === 'known') return 'Known';
+      if (kind === 'known_pending') return 'Known · invite';
+      if (kind === 'chat') return 'Chat';
+      if (kind === 'intro_open') return 'Intro open';
+      if (kind === 'intro') return 'Intro';
+      return kind || 'Event';
+    }
+
+    function activityLine(row) {
+      const a = escapeHtml(row.actor || 'Someone');
+      const b = escapeHtml(row.peer || 'Someone');
+      if (row.kind === 'circle') return `<strong>${a}</strong> and <strong>${b}</strong> joined each other’s Circle`;
+      if (row.kind === 'known') return `<strong>${a}</strong> added <strong>${b}</strong> to Known`;
+      if (row.kind === 'known_pending') return `<strong>${a}</strong> marked <strong>${b}</strong> as Known`;
+      if (row.kind === 'chat') return `<strong>${a}</strong> messaged <strong>${b}</strong>`;
+      if (row.kind === 'intro_open') {
+        return row.detail
+          ? `<strong>${a}</strong> → <strong>${b}</strong> via ${escapeHtml(row.detail)} · channel open`
+          : `<strong>${a}</strong> → <strong>${b}</strong> · channel open`;
+      }
+      if (row.kind === 'intro') {
+        return row.detail
+          ? `<strong>${a}</strong> asked for intro to <strong>${b}</strong> via ${escapeHtml(row.detail)}`
+          : `<strong>${a}</strong> asked for intro to <strong>${b}</strong>`;
+      }
+      return `<strong>${a}</strong> · <strong>${b}</strong>`;
+    }
+
+    function renderActivity() {
+      const all = stats?.activity || [];
+      const chips = [
+        ['all', 'All'],
+        ['circle', 'Circle'],
+        ['known', 'Known'],
+        ['chat', 'Chats'],
+        ['intro', 'Intros'],
+      ].map(([id, label]) => `<button class="${activityFilter === id ? 'on' : ''}" data-afilter="${id}" type="button">${label}</button>`).join('');
+
+      const rows = all.filter((r) => {
+        if (activityFilter === 'all') return true;
+        if (activityFilter === 'known') return r.kind === 'known' || r.kind === 'known_pending';
+        if (activityFilter === 'intro') return r.kind === 'intro' || r.kind === 'intro_open';
+        return r.kind === activityFilter;
+      });
+
+      const list = rows.length
+        ? rows.map((r) => `
+            <div class="act">
+              <div class="when">${fmtWhen(r.at)}</div>
+              <div class="body">
+                ${activityLine(r)}
+                ${r.kind === 'chat' && r.detail ? `<em>${escapeHtml(r.detail)}</em>` : ''}
+                ${r.kind === 'known_pending' && r.detail ? `<span>${escapeHtml(r.detail)}</span>` : ''}
+              </div>
+              <span class="tag ${escapeAttr(r.kind)}">${activityLabel(r.kind)}</span>
+            </div>`).join('')
+        : `<div class="empty">${stats?.undeployed ? 'Activity API not live yet — Manual Deploy circle-api.' : 'No activity in this filter yet.'}</div>`;
+
+      $('panel-activity').innerHTML = `
+        <div class="panel">
+          <div class="panel-h">
+            <h3>Network log</h3>
+            <span>${num(all.length)} recent events</span>
+          </div>
+          <div class="panel-b">
+            <div class="filters">${chips}</div>
+            ${list}
+          </div>
+        </div>`;
+      $('panel-activity').querySelectorAll('[data-afilter]').forEach((b) => {
+        b.onclick = () => { activityFilter = b.dataset.afilter; renderActivity(); };
+      });
     }
 
     function renderReports() {
@@ -911,10 +1105,11 @@
       stats = res;
       renderOverview();
       renderProduct();
+      renderActivity();
       const open = stats.product?.gateReportsOpen;
       const nav = $('reportsNav');
       if (nav) {
-        nav.innerHTML = `Gate review<small>${open ? open + ' waiting' : 'Mistake reports'}</small>`;
+        nav.innerHTML = `Message blocks<small>${open ? open + ' need you' : 'Needs your call'}</small>`;
       }
       return res;
     }

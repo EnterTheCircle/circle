@@ -42,6 +42,9 @@ export function LinkedInManualFallback({ initiallyOpen = false, onConfirm }: Pro
         placeholderTextColor={Colors.textMuted}
         autoCapitalize="none"
         autoCorrect={false}
+        autoComplete="username"
+        textContentType="username"
+        maxLength={80}
         style={styles.input}
       />
       {url ? (
@@ -113,7 +116,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: Colors.accentSoft,
     borderWidth: 1,
-    borderColor: 'rgba(196,165,116,0.5)',
+    borderColor: 'rgba(214,180,119,0.5)',
   },
   confirmDisabled: { opacity: 0.4 },
   confirmTxt: { color: Colors.accent, fontWeight: '700', fontSize: 13 },

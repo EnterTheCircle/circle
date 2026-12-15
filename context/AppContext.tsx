@@ -43,6 +43,11 @@ import { hapticSuccess, hapticWarning } from '@/lib/feedback';
 import { loadFiveContactPreviews } from '@/lib/deviceContacts';
 import { isShareablePhoto, toShareablePhoto } from '@/lib/avatars';
 import { notifyInboxItem, requestInboxPermission } from '@/lib/introNotifications';
+import {
+  canRequestIntroTo,
+  hasActiveMessageLink,
+  hasPendingIntroTo,
+} from '@/lib/introGate';
 
 export type AddFiveKnownResult =
   | { ok: true; added: number }
@@ -441,6 +446,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         prev.filter((p) => !circleIds.has(p.id)).map((p) => [p.id, p] as const)
       );
       for (const p of serverKnown) byId.set(p.id, { ...byId.get(p.id), ...p });
+      // Drop local contact: stubs once that phone joined (now in server Known).
+      void (async () => {
+        if (!apiEnabled || demoMode) return;
+        const token = await getApiToken();
+        if (!token) return;
+        const pend = await api.knownPending(token);
+        if (!pend.ok || !pend.pending) return;
+        const still = new Set(pend.pending.map((x) => x.phoneKey));
+        setKnownPeople((cur) => {
+          const pruned = cur.filter((p) => {
+            if (!p.id.startsWith('contact:') && !p.id.startsWith('invite:')) return true;
+            if (!p.pendingPhone) return true;
+            let d = String(p.pendingPhone).replace(/\D/g, '');
+            if (d.length === 11 && d.startsWith('1')) d = d.slice(1);
+            if (d.length > 10) d = d.slice(-10);
+            return still.has(d);
+          });
+          if (pruned.length === cur.length) return cur;
+          setKnownNetwork(pruned);
+          void AsyncStorage.setItem(KNOWN_KEY, JSON.stringify(pruned));
+          return pruned;
+        });
+      })();
       const next = Array.from(byId.values()).map((p) => ({
         ...p,
         contactChannel: undefined,
@@ -1081,8 +1109,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       personId: n.person_id,
       unread: !!n.unread,
       action:
-        n.action === 'connect' || n.action === 'intro' || n.action === 'note'
-          ? (n.action as 'connect' | 'intro' | 'note')
+        n.action === 'connect' ||
+        n.action === 'intro' ||
+        n.action === 'note' ||
+        n.action === 'invite_confirm'
+          ? (n.action as 'connect' | 'intro' | 'note' | 'invite_confirm')
           : undefined,
       askId: n.ask_id || undefined,
     }));
@@ -1291,6 +1322,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast('Add to my Circle first — then ask for an intro');
         return false;
       }
+      // Live Notes chat (or waiting on reply) — don't ask for another intro.
+      if (hasActiveMessageLink(personId, notes)) {
+        showToast('You already have an open chat — message them there');
+        return false;
+      }
+      if (hasPendingIntroTo(personId, intros)) {
+        showToast('Intro already in progress');
+        return false;
+      }
+      if (!canRequestIntroTo(personId, notes, intros)) {
+        return false;
+      }
       if (isIntroRateLimited()) {
         showToast("You've used your 5 intros for this window.");
         return false;
@@ -1334,7 +1377,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       })();
       return true;
     },
-    [isIntroRateLimited, profile.name, pushIntro, showToast]
+    [isIntroRateLimited, profile.name, pushIntro, showToast, notes, intros]
   );
 
   const askHerToIntroduce = useCallback(
@@ -1528,9 +1571,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         },
         ...connectionRecords.filter((r) => r.personId !== person.id),
       ]);
-      showToast(`${person.firstName} — Know them · saved to Known`);
+      // Server: link if they have an account, else pending phone → notify on join.
+      if (!demoMode && apiEnabled) {
+        void (async () => {
+          const token = (await getApiToken()) || undefined;
+          const isLocal =
+            person.id.startsWith('contact:') || person.id.startsWith('invite:');
+          await api.softKnown(
+            {
+              personId: isLocal ? undefined : person.id,
+              phone: person.pendingPhone,
+              name: person.name,
+            },
+            token
+          );
+        })();
+      }
+      showToast(
+        person.pendingPhone && (person.id.startsWith('contact:') || person.id.startsWith('invite:'))
+          ? `${person.firstName} soft-added · we’ll notify you when they join`
+          : `${person.firstName} — saved to Known`
+      );
     },
-    [knownPeople, connectionRecords, persistKnown, persistRecords, showToast]
+    [knownPeople, connectionRecords, persistKnown, persistRecords, showToast, demoMode]
   );
 
   const previewFiveContacts = useCallback(async (): Promise<PreviewFiveContactsResult> => {
@@ -1542,7 +1605,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const existing = new Set(knownPeople.map((p) => p.id));
       const picks = people
         .filter((p) => p?.id && p.name?.trim() && !existing.has(p.id))
-        .slice(0, 5)
+        .slice(0, 100)
         .map((p) => ({
           ...p,
           degree: 1 as const,
@@ -1565,9 +1628,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ];
       persistKnown(nextPeople);
       persistRecords(nextRecords);
+      if (!demoMode && apiEnabled) {
+        void (async () => {
+          const token = (await getApiToken()) || undefined;
+          for (const p of picks) {
+            const isLocal = p.id.startsWith('contact:') || p.id.startsWith('invite:');
+            await api.softKnown(
+              {
+                personId: isLocal ? undefined : p.id,
+                phone: p.pendingPhone,
+                name: p.name,
+              },
+              token
+            );
+          }
+        })();
+      }
       return picks.length;
     },
-    [knownPeople, connectionRecords, persistKnown, persistRecords]
+    [knownPeople, connectionRecords, persistKnown, persistRecords, demoMode]
   );
 
   /** Loads preview then adds immediately — prefer preview + confirm in UI. */
@@ -1586,7 +1665,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       // Do NOT create a Circle edge here — proof (link/QR/tap/phrase) is required.
-      showToast(`Add ${person.firstName} to Circle — both of you need to confirm`);
+      showToast(`Add ${person.firstName} to Circle — either finishes if you’re both Known`);
     },
     [knownPeople, showToast]
   );

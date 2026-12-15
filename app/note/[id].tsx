@@ -165,17 +165,12 @@ export default function NoteScreen() {
       });
       if (!res.ok) {
         hapticWarning();
-        // Route missing on Render = HTML 404 / “Cannot POST” — not a KPI jump.
-        showToast(
-          /404|cannot post|not found|failed \(404\)/i.test(res.error || '')
-            ? 'Report isn’t live on the API yet — push & deploy the latest circle-api.'
-            : res.error
-        );
+        showToast(res.error || 'Couldn’t send report. Try again.');
         return;
       }
       hapticSuccess();
       setReported(true);
-      showToast('Filed for review — thanks');
+      showToast('Thanks — we’ll take a look');
     } finally {
       setBusy(false);
     }
@@ -446,10 +441,9 @@ export default function NoteScreen() {
                     >
                       <Text style={styles.reportBtnTxt}>Report as a mistake</Text>
                     </Pressable>
-                    <Text style={styles.reportHint}>We review these — it won’t open Ops.</Text>
                   </View>
                 ) : reported ? (
-                  <Text style={styles.reportDone}>Filed for review</Text>
+                  <Text style={styles.reportDone}>Thanks — we’ll take a look</Text>
                 ) : null}
               </View>
             ) : null}
@@ -717,12 +711,6 @@ const styles = StyleSheet.create({
     color: Colors.accent,
     fontSize: 13,
     fontFamily: Fonts.sansSemi,
-  },
-  reportHint: {
-    color: Colors.textMuted,
-    fontSize: 11,
-    lineHeight: 15,
-    fontFamily: Fonts.sans,
   },
   reportDone: {
     color: Colors.success,

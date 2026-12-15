@@ -15,7 +15,7 @@ import { submitPeerPhrase, type PhrasePending } from '@/lib/phraseConnect';
 export default function ConnectPhraseScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { showToast, profile, addConnection, refreshNetwork } = useApp();
+  const { showToast, profile, refreshNetwork } = useApp();
   const [phrase, setPhrase] = useState('…');
   const [left, setLeft] = useState(30);
   const [their, setTheir] = useState('');
@@ -43,23 +43,28 @@ export default function ConnectPhraseScreen() {
     setPhrase(live.phrase);
     setLeft(live.secondsLeft);
 
-    const pending = (live.pending || []).filter((p) => p.status === 'pending');
+    // Never keep the frozen words on the phone that must type them (even if API is stale).
+    const pending = (live.pending || [])
+      .filter((p) => p.status === 'pending')
+      .map((p) => {
+        const iAmPeer =
+          p.role === 'peer' || (!!myId && p.peerId === myId && p.activatorId !== myId);
+        if (!iAmPeer) return p;
+        return { ...p, activatorPhrase: undefined, peerPhrase: undefined, role: 'peer' as const };
+      });
     const outHit =
       pending.find((p) => myId && p.activatorId === myId) ||
-      pending.find((p) => !myId && p.activatorPhrase) ||
+      pending.find((p) => p.role === 'activator') ||
       null;
     const inHit =
       pending.find(
-        (p) => myId && (p as PhrasePending & { peerId?: string }).peerId === myId
+        (p) =>
+          p.role === 'peer' ||
+          (!!myId && p.peerId === myId && p.activatorId !== myId)
       ) || null;
 
     setOutgoing(outHit);
     setIncoming(inHit && inHit.id !== outHit?.id ? inHit : null);
-
-    // Help the peer finish: prefill frozen words they must enter.
-    if (inHit?.activatorPhrase) {
-      setTheir((prev) => (prev.trim() ? prev : inHit.activatorPhrase));
-    }
   }, []);
 
   useEffect(() => {
@@ -69,23 +74,20 @@ export default function ConnectPhraseScreen() {
   }, [tick]);
 
   const finishConnected = async (peerName: string, peerId?: string) => {
-    const id = peerId || peerName;
-    addConnection(id, {
-      method: 'phrase',
-      howWeMet: 'Running phrase',
-      name: peerName,
-    });
     void refreshNetwork();
-    showToast(`In Circle with ${peerName}`);
     router.push({
       pathname: '/connect-success',
-      params: { name: peerName, method: 'Running phrase' },
+      params: {
+        name: peerName,
+        method: 'Running phrase',
+        ...(peerId ? { personId: peerId } : {}),
+      },
     });
   };
 
-  const submit = async (overridePhrase?: string) => {
+  const submit = async () => {
     if (busy) return;
-    const typed = (overridePhrase ?? their).trim();
+    const typed = their.trim();
     if (!typed) return;
     setBusy(true);
     setError('');
@@ -113,7 +115,7 @@ export default function ConnectPhraseScreen() {
         return;
       }
       setTheir('');
-      showToast('Waiting — show them your frozen phrase below');
+      showToast('Waiting — tell them your frozen words');
       await tick();
     } finally {
       setBusy(false);
@@ -134,15 +136,19 @@ export default function ConnectPhraseScreen() {
         paddingHorizontal: Spacing.lg,
       }}
     >
-      <Pressable onPress={() => router.back()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={Colors.text} />
-        <Text style={styles.backText}>Back</Text>
+      <Pressable
+        onPress={() => router.back()}
+        style={styles.back}
+        hitSlop={12}
+        accessibilityLabel="Back"
+      >
+        <Ionicons name="chevron-back" size={26} color={Colors.text} />
       </Pressable>
 
       <Text style={styles.title}>Phrase</Text>
       <Text style={styles.sub}>
-        1) Type their live words → Continue.{'\n'}
-        2) They type your frozen words (below) within 2 hours → Circle.
+        Type the words they show you. Both already Known → either of you finishes. Otherwise they
+        still type yours.
       </Text>
 
       {!signedIn ? (
@@ -153,58 +159,56 @@ export default function ConnectPhraseScreen() {
       ) : null}
 
       <View style={styles.phraseCard}>
-        <Text style={styles.label}>YOUR LIVE PHRASE · {left}s</Text>
+        <Text style={styles.label}>YOUR LIVE WORDS · {left}s</Text>
         <Text style={styles.phrase}>{phrase}</Text>
         <View style={styles.track}>
           <View style={[styles.fill, { width: `${(left / 30) * 100}%` }]} />
         </View>
+        <Text style={styles.hint}>These change every 30s. Only show them if someone is connecting with you now.</Text>
       </View>
 
-      {outgoing ? (
+      {outgoing && outgoing.activatorPhrase ? (
         <View style={styles.waitCard}>
           <Text style={styles.waitTitle}>
-            Waiting on {outgoing.peerName || 'them'} · {hoursLeft(outgoing.expiresAt) ?? '—'}h left
+            Waiting on {outgoing.peerName || 'them'}
+            {hoursLeft(outgoing.expiresAt) ? ` · ${hoursLeft(outgoing.expiresAt)}h left` : ''}
           </Text>
-          <Text style={styles.waitBody}>They must type these exact words:</Text>
+          <Text style={styles.waitBody}>Tell them these words — they type on their phone:</Text>
           <Text style={styles.frozen} selectable>
             {outgoing.activatorPhrase}
           </Text>
-          <Text style={styles.waitBody}>Show them this card — live phrase above will keep changing.</Text>
+          <Text style={styles.waitBody}>
+            These stay frozen until they finish. Your live words above keep changing.
+          </Text>
         </View>
       ) : null}
 
       {incoming ? (
         <View style={[styles.waitCard, styles.incomingCard]}>
           <Text style={styles.waitTitle}>
-            {incoming.activatorName || 'Someone'} entered your phrase
+            {incoming.activatorName || 'Someone'} started with your words
           </Text>
-          <Text style={styles.waitBody}>Type their frozen words to add them to Circle:</Text>
-          <Text style={styles.frozen} selectable>
-            {incoming.activatorPhrase}
+          <Text style={styles.waitBody}>
+            Ask them for their frozen phrase, then type it below. It won’t appear on your screen.
           </Text>
-          <PrimaryButton
-            title="Confirm & add to Circle"
-            onPress={() => void submit(incoming.activatorPhrase)}
-            disabled={busy}
-            style={{ marginTop: 8 }}
-          />
         </View>
       ) : null}
 
-      <Text style={styles.or}>THEIR PHRASE</Text>
+      <Text style={styles.or}>{incoming ? 'THEIR FROZEN WORDS' : 'THEIR LIVE WORDS'}</Text>
       <TextInput
         value={their}
         onChangeText={setTheir}
-        placeholder="two word phrase"
+        placeholder="two words they told you"
         placeholderTextColor={Colors.textMuted}
         autoCapitalize="none"
         autoCorrect={false}
+        maxLength={48}
         style={styles.input}
         onSubmitEditing={() => void submit()}
       />
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <PrimaryButton
-        title={busy ? 'Checking…' : 'Continue'}
+        title={busy ? 'Checking…' : incoming ? 'Confirm & add to Circle' : 'Continue'}
         onPress={() => void submit()}
         disabled={busy || !their.trim()}
       />
@@ -215,14 +219,13 @@ export default function ConnectPhraseScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   back: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
-  backText: { color: Colors.text, marginLeft: 2, fontFamily: Fonts.sansMedium },
   title: { ...Typography.title },
   sub: { ...Typography.bodySm, marginTop: 8, marginBottom: 18, lineHeight: 20 },
   phraseCard: {
     backgroundColor: Colors.bgElevated,
     borderRadius: Radii.xl,
     borderWidth: 1,
-    borderColor: 'rgba(196,165,116,0.4)',
+    borderColor: 'rgba(214,180,119,0.4)',
     padding: 20,
     marginBottom: 16,
   },
@@ -242,11 +245,16 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   fill: { height: 4, backgroundColor: Colors.accent },
+  hint: {
+    ...Typography.caption,
+    marginTop: 12,
+    color: Colors.textMuted,
+  },
   waitCard: {
     backgroundColor: Colors.accentSoft,
     borderRadius: Radii.lg,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(196,165,116,0.4)',
+    borderColor: 'rgba(214,180,119,0.4)',
     padding: 14,
     marginBottom: 16,
     gap: 6,

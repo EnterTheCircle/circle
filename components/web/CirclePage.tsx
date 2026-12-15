@@ -12,6 +12,7 @@ import { useRouter } from 'expo-router';
 import { Glyph } from '@/components/Glyph';
 import { NetworkGlobe, RING_ZOOM, stepRingZoom } from '@/components/NetworkGlobe';
 import { Avatar, PrimaryButton } from '@/components/ui';
+import { IntroByPicker } from '@/components/IntroByPicker';
 import {
   activeCircle,
   reachThroughCircle,
@@ -21,7 +22,6 @@ import {
   getPerson,
   initialsFromName,
   isGhostToSecond,
-  personBridges,
   personSkills,
   personSocialInterests,
 } from '@/constants/mockData';
@@ -34,7 +34,7 @@ export default function CircleWeb() {
   const { width: viewportW } = useWindowDimensions();
   const narrow = useIsNarrowWeb();
   const {
-    unreadCount,
+    attentionCount,
     isSaved,
     rememberPerson,
     requestIntro,
@@ -67,10 +67,10 @@ export default function CircleWeb() {
         [profile.profession, profile.company].filter((s) => s?.trim()).join(' · ') || 'Member',
       location: profile.location || '',
       interests: profile.interests || [],
-      bio: profile.bio || '',
+      bio: '',
       degree: 0,
       color: '#FFFFFF',
-      initials: initialsFromName(name),
+      initials: (profile.orbitInitials || initialsFromName(name)).slice(0, 3).toUpperCase(),
       photo: profile.photo,
     };
   }, [profile]);
@@ -151,9 +151,11 @@ export default function CircleWeb() {
         </View>
         <Pressable style={styles.bell} onPress={() => router.push('/notifications')}>
           <Glyph name="bell" size={26} color={Colors.text} />
-          {unreadCount > 0 ? (
+          {attentionCount > 0 ? (
             <View style={styles.dot}>
-              <Text style={styles.dotText}>{unreadCount}</Text>
+              <Text style={styles.dotText}>
+                {attentionCount > 9 ? '9+' : attentionCount}
+              </Text>
             </View>
           ) : null}
         </Pressable>
@@ -283,7 +285,6 @@ export default function CircleWeb() {
                       ))}
                     </View>
                   ) : null}
-                  <Text style={styles.previewBio}>{preview.bio}</Text>
                 </>
               )}
               <View style={{ gap: 8, marginTop: 16, width: '100%' }}>
@@ -307,39 +308,23 @@ export default function CircleWeb() {
                       />
                     ) : null}
                     {preview.degree === 2 ? (
-                      personBridges(preview).length > 0 ? (
-                        personBridges(preview).map((bridge) => {
-                          const first =
-                            getPerson(bridge.id)?.firstName ||
-                            bridge.name.split(/\s+/)[0] ||
-                            'mutual';
-                          return (
-                            <PrimaryButton
-                              key={`intro-${bridge.id || bridge.name}`}
-                              title={`Ask ${first} to introduce`}
-                              variant={isGhostToSecond(preview) ? 'primary' : 'ghost'}
-                              onPress={() => {
-                                requestIntro(preview.id, undefined, bridge);
-                                router.push('/introductions');
-                              }}
-                            />
-                          );
-                        })
-                      ) : (
-                        <PrimaryButton
-                          title="Ask to introduce"
-                          variant={isGhostToSecond(preview) ? 'primary' : 'ghost'}
-                          onPress={() => {
-                            requestIntro(preview.id);
-                            router.push('/introductions');
-                          }}
-                        />
-                      )
+                      <IntroByPicker
+                        person={preview}
+                        variant={isGhostToSecond(preview) ? 'primary' : 'ghost'}
+                        onRequest={(bridge) => {
+                          requestIntro(preview.id, undefined, bridge);
+                          router.push('/introductions');
+                        }}
+                      />
                     ) : preview.degree === 1 && !isGhostToSecond(preview) ? (
                       <PrimaryButton
-                        title="Browse their Direct · ask for intro"
+                        title="Ask to introduce"
                         variant="ghost"
-                        onPress={() => router.push(`/person/${preview.id}`)}
+                        onPress={() => {
+                          // Open their orbit to pick a target — do not send an intro yet.
+                          setFocusId(preview.id);
+                          setPreview(null);
+                        }}
                       />
                     ) : null}
                   </>
@@ -682,7 +667,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: Colors.accentSoft,
     borderWidth: 1,
-    borderColor: 'rgba(196,165,116,0.35)',
+    borderColor: 'rgba(214,180,119,0.35)',
   },
   skillChipTxt: { color: Colors.accent, fontSize: 11, fontWeight: '600' },
   socialChip: {
