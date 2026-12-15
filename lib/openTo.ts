@@ -65,12 +65,12 @@ export function promptForChip(chip: string): string {
     case 'Opportunities':
       return 'Saw something that might be a fit — open to a quick Pulse?';
     case 'Work':
-      return 'Wanted to ask you something work-related.';
+      return 'Wanted to ask you something work-related — got a minute?';
     case 'Events':
       return 'There’s something coming up — would you be open to it?';
     case 'Advice':
       return 'Could use a bit of advice — open to a quick question?';
     default:
-      return 'Hey — just catching up.';
+      return 'Hey — been a while. Wanted to catch up.';
   }
 }

@@ -56,10 +56,12 @@ export default function NoteScreen() {
   const [gateBody, setGateBody] = useState('');
   const [reported, setReported] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [prefsBusy, setPrefsBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [kb, setKb] = useState(0);
   const [prefsOpen, setPrefsOpen] = useState(true);
   const prefsSeeded = useRef(false);
+  const prefsBusyRef = useRef(false);
   const [spell, setSpell] = useState<SpellSuggestion | null>(null);
   const [spellChoice, setSpellChoice] = useState<'fixed' | 'original'>('fixed');
 
@@ -75,6 +77,8 @@ export default function NoteScreen() {
   }, []);
 
   const load = useCallback(async (opts?: { quiet?: boolean }) => {
+    // Don't clobber an in-flight topic toggle with a quiet poll.
+    if (opts?.quiet && prefsBusyRef.current) return;
     const token = await getApiToken();
     if (!token) {
       if (!opts?.quiet) setOpenError('Sign in again to open Pulse.');
@@ -84,8 +88,10 @@ export default function NoteScreen() {
     if (id && id !== 'new') {
       const res = await api.note(token, id);
       if (res.ok) {
-        setThread(res.thread);
-        setOpenError('');
+        if (!(opts?.quiet && prefsBusyRef.current)) {
+          setThread(res.thread);
+          setOpenError('');
+        }
       } else if (!opts?.quiet) {
         const msg = /not found|404|cannot/i.test(res.error)
           ? 'Couldn’t open this yet. Try again in a moment.'
@@ -132,7 +138,11 @@ export default function NoteScreen() {
     return () => clearTimeout(t);
   }, [thread?.messages.length, kb]);
 
-  // Collapse prefs once the thread has messages so chat gets the screen.
+  // Fresh thread id → re-seed prefs open state (open when empty, collapsed once chatting).
+  useEffect(() => {
+    prefsSeeded.current = false;
+  }, [thread?.id]);
+
   useEffect(() => {
     if (!thread || prefsSeeded.current) return;
     prefsSeeded.current = true;
@@ -279,19 +289,22 @@ export default function NoteScreen() {
     (hasRealPhoto(livePeer?.photo) ? livePeer?.photo : '') ||
     (hasRealPhoto(peer?.photo) ? peer?.photo : '');
   const closed = thread?.status === 'closed';
-  const locked = !!thread && (!thread.canSend || closed);
-  const title = peer?.firstName || 'Pulse';
   const theirChips = parseOpenTo(thread?.openTo);
   const myChips = parseOpenTo(thread?.myOpenTo);
-
   const openTopics = useMemo(
     () => OPEN_TO_OPTIONS.filter((o) => theirChips.includes(o.id)),
     [theirChips]
   );
+  const locked =
+    !!thread && (!thread.canSend || closed || openTopics.length === 0);
+  const title = peer?.firstName || 'Pulse';
   const openSummary = useMemo(() => {
     const mine = myChips.map((id) => OPEN_TO_OPTIONS.find((o) => o.id === id)?.short || id);
-    return mine.length ? `You receive · ${mine.join(' · ')}` : 'No topics open for you';
-  }, [myChips]);
+    const theirs = theirChips.map((id) => OPEN_TO_OPTIONS.find((o) => o.id === id)?.short || id);
+    const you = mine.length ? `You · ${mine.join(' · ')}` : 'You · none';
+    const them = theirs.length ? `They · ${theirs.join(' · ')}` : 'They · none';
+    return `${you}  ·  ${them}`;
+  }, [myChips, theirChips]);
 
   const pickTopic = (id: string) => {
     if (locked) return;
@@ -302,10 +315,11 @@ export default function NoteScreen() {
     hapticLight();
     setDraft(promptForChip(id));
     clearGate();
+    setPrefsOpen(false);
   };
 
   const toggleMyTopic = async (id: OpenToChip) => {
-    if (!thread || busy || closed || thread.relationshipEnded) return;
+    if (!thread || prefsBusy || closed || thread.relationshipEnded) return;
     const next = myChips.includes(id)
       ? myChips.filter((c) => c !== id)
       : [...myChips, id];
@@ -315,24 +329,28 @@ export default function NoteScreen() {
     }
     hapticLight();
     const openTo = formatOpenTo(next);
+    const prev = thread;
     setThread({ ...thread, myOpenTo: openTo });
-    setBusy(true);
+    prefsBusyRef.current = true;
+    setPrefsBusy(true);
     try {
       const token = await getApiToken();
       if (!token) {
+        setThread(prev);
         showToast('Sign in again');
         return;
       }
       const res = await api.updateNoteOpenTo(token, thread.id, openTo);
       if (!res.ok) {
+        setThread(prev);
         showToast(res.error || 'Could not update topics');
-        void load({ quiet: true });
         return;
       }
       setThread(res.thread);
       void refreshNotes();
     } finally {
-      setBusy(false);
+      prefsBusyRef.current = false;
+      setPrefsBusy(false);
     }
   };
 
@@ -427,18 +445,22 @@ export default function NoteScreen() {
               style={styles.notesCardHead}
               accessibilityRole="button"
               accessibilityState={{ expanded: prefsOpen }}
-              accessibilityLabel="Messaging preferences"
+              accessibilityLabel="Pulse topics"
             >
-              <Ionicons name="sparkles" size={16} color={Colors.accent} />
+              <View style={styles.pulseMark}>
+                <Ionicons name="pulse-outline" size={16} color={Colors.accent} />
+              </View>
               <View style={styles.notesCardHeadCopy}>
-                <Text style={styles.notesCardTitle}>
-                  {peer?.firstName ? `${peer.firstName}’s Pulse` : 'Pulse'}
-                </Text>
+                <Text style={styles.notesCardTitle}>Pulse topics</Text>
                 {!prefsOpen ? (
-                  <Text style={styles.notesCardSummary} numberOfLines={1}>
+                  <Text style={styles.notesCardSummary} numberOfLines={2}>
                     {openSummary}
                   </Text>
-                ) : null}
+                ) : (
+                  <Text style={styles.notesCardSummary} numberOfLines={1}>
+                    For this chat only · profile stays your default
+                  </Text>
+                )}
               </View>
               <Ionicons
                 name={prefsOpen ? 'chevron-up' : 'chevron-down'}
@@ -449,9 +471,9 @@ export default function NoteScreen() {
 
             {prefsOpen ? (
               <>
-                <Text style={styles.sectionLabel}>You receive in this Pulse</Text>
+                <Text style={styles.sectionLabel}>You receive</Text>
                 <Text style={styles.sectionHint}>
-                  Defaults from your profile. Change them only for this chat.
+                  What {peer?.firstName || 'they'} can send you here. Off topics are blocked.
                 </Text>
                 <View style={styles.myTopicList}>
                   {OPEN_TO_OPTIONS.map((o) => {
@@ -476,7 +498,7 @@ export default function NoteScreen() {
                         <Switch
                           value={on}
                           onValueChange={() => void toggleMyTopic(o.id)}
-                          disabled={busy || closed || !!thread?.relationshipEnded}
+                          disabled={prefsBusy || closed || !!thread?.relationshipEnded}
                           trackColor={{
                             false: 'rgba(255,255,255,0.12)',
                             true: 'rgba(214,180,119,0.55)',
@@ -491,6 +513,9 @@ export default function NoteScreen() {
                 <Text style={styles.sectionLabel}>
                   {peer?.firstName ? `${peer.firstName} accepts` : 'They accept'}
                 </Text>
+                <Text style={styles.sectionHint}>
+                  Tap an open topic to draft a starter. Their settings, not yours.
+                </Text>
                 <View style={styles.topicGrid}>
                   {OPEN_TO_OPTIONS.map((o) => {
                     const on = theirChips.includes(o.id);
@@ -500,6 +525,11 @@ export default function NoteScreen() {
                         disabled={!on || locked}
                         onPress={() => pickTopic(o.id)}
                         style={[styles.topicCell, !on && styles.topicCellOff]}
+                        accessibilityRole="button"
+                        accessibilityState={{ disabled: !on || locked }}
+                        accessibilityLabel={
+                          on ? `Draft ${o.label}` : `${o.label} — they don’t accept this`
+                        }
                       >
                         <View
                           style={[styles.topicIcon, on ? styles.topicIconOn : styles.topicIconOff]}
@@ -524,7 +554,7 @@ export default function NoteScreen() {
                 <View style={styles.blockBanner}>
                   <Ionicons name="shield-checkmark" size={14} color={Colors.accent} />
                   <Text style={styles.blockBannerTxt}>
-                    What they send you is gated by your toggles above
+                    Every message is checked against the receiver’s topics before it sends
                   </Text>
                 </View>
               </>
@@ -541,11 +571,14 @@ export default function NoteScreen() {
             onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: false })}
           >
             {(thread?.messages || []).length === 0 ? (
-              <Text style={styles.empty}>
-                {peer?.firstName
-                  ? `Start a Pulse with ${peer.firstName} — stay on their open topics.`
-                  : 'Start a Pulse — stay on their open topics.'}
-              </Text>
+              <View style={styles.emptyWrap}>
+                <Ionicons name="pulse-outline" size={22} color={Colors.accent} />
+                <Text style={styles.empty}>
+                  {peer?.firstName
+                    ? `Start a Pulse with ${peer.firstName}. Stay on what they accept — no cold pitches.`
+                    : 'Start a Pulse. Stay on what they accept — no cold pitches.'}
+                </Text>
+              </View>
             ) : (
               (thread?.messages || []).map((m) => (
                 <View key={m.id} style={[styles.bubbleRow, m.fromMe && styles.bubbleRowMine]}>
@@ -604,6 +637,10 @@ export default function NoteScreen() {
               <Text style={styles.wait}>Waiting for {peer?.firstName || 'them'} to reply</Text>
             ) : thread?.status === 'expired' ? (
               <Text style={styles.wait}>Ended after 5 days inactive</Text>
+            ) : !locked && openTopics.length === 0 ? (
+              <Text style={styles.wait}>
+                {peer?.firstName || 'They'} hasn’t left any topics open in this Pulse
+              </Text>
             ) : null}
 
             {!locked && openTopics.length > 0 ? (
@@ -689,26 +726,30 @@ export default function NoteScreen() {
                   onChangeText={(t) => {
                     setDraft(t.slice(0, MAX));
                     if (gate) clearGate();
+                    if (spell) clearSpell();
                   }}
                   placeholder={
-                    locked
-                      ? thread?.relationshipEnded
-                        ? 'Pulse isn’t available'
+                    thread?.relationshipEnded
+                      ? 'Pulse isn’t available'
+                      : closed
+                        ? 'Chat closed'
                         : thread?.waitingOnThem
                           ? 'Waiting on them'
-                          : closed
-                            ? 'Chat closed'
-                            : 'Can’t send right now'
-                      : 'Write a Pulse…'
+                          : openTopics.length === 0
+                            ? 'No open topics to write on'
+                            : locked
+                              ? 'Can’t send right now'
+                              : 'Write a Pulse…'
                   }
                   placeholderTextColor={Colors.textMuted}
                   style={styles.input}
                   multiline
                   maxLength={MAX}
                   editable={!locked && !busy}
-                  onFocus={() =>
-                    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120)
-                  }
+                  onFocus={() => {
+                    if (prefsOpen) setPrefsOpen(false);
+                    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
+                  }}
                 />
                 <Pressable
                   onPress={() => void send()}
@@ -801,7 +842,17 @@ const styles = StyleSheet.create({
   notesCardHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
+  },
+  pulseMark: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.accentSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.35)',
   },
   notesCardHeadCopy: { flex: 1, gap: 2, minWidth: 0 },
   notesCardTitle: {
@@ -904,12 +955,17 @@ const styles = StyleSheet.create({
     gap: 10,
     flexGrow: 1,
   },
+  emptyWrap: {
+    alignItems: 'flex-start',
+    gap: 10,
+    paddingTop: 8,
+    paddingRight: 12,
+  },
   empty: {
     color: Colors.textMuted,
     fontSize: 14,
     lineHeight: 20,
     fontFamily: Fonts.sans,
-    paddingTop: 8,
   },
   bubbleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, maxWidth: '88%' },
   bubbleRowMine: { alignSelf: 'flex-end', maxWidth: '82%' },
