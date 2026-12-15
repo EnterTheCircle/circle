@@ -1388,7 +1388,7 @@ export function NetworkGlobe({
                               ? null
                               : locationStateAbbr(n.person.location);
                           const name = orbitFirstLabel(n.person.firstName, n.person.initials);
-                          return st ? `${name} | ${st}` : name;
+                          return st ? `${name} · ${st}` : name;
                         })()}
                 </Text>
                 {!isCluster && identityHidden && hiddenRegion ? (

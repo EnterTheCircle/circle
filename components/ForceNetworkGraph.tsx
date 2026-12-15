@@ -90,14 +90,14 @@ function OrbitPhoto({ photo, dim }: { photo?: string; dim?: boolean }) {
 function orbitCaption(person: Person, hidden: boolean) {
   if (hidden) {
     const line = privacyPublicLine(person);
-    return line === 'Private' ? '?' : line.replace(' · ', ' | ');
+    return line === 'Private' ? '?' : line;
   }
   const name = orbitFirstLabel(
     person.firstName || person.name.split(/\s+/)[0] || '',
     person.initials
   );
   const st = person.showLocation === false ? null : locationStateAbbr(person.location);
-  return st ? `${name} | ${st}` : name;
+  return st ? `${name} · ${st}` : name;
 }
 
 /** Prefer React network state; fall back to module live cache. */
