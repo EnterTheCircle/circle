@@ -13,7 +13,6 @@ import {
   Text,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import Svg, { Circle, Defs, Path, RadialGradient, Stop } from 'react-native-svg';
 import {
   ME,
@@ -24,6 +23,7 @@ import {
   locationStateAbbr,
   privacyPublicLine,
 } from '@/constants/mockData';
+import { BackArrow } from '@/components/ui';
 import { Colors, Fonts } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { avatarSource } from '@/lib/avatars';
@@ -1417,9 +1417,7 @@ export function ForceNetworkGraph({
       </View>
 
       {drillId ? (
-        <Pressable style={styles.backChip} onPress={exitDrill} hitSlop={8} accessibilityLabel="Back">
-          <Ionicons name="chevron-back" size={22} color={Colors.text} />
-        </Pressable>
+        <BackArrow onPress={exitDrill} style={styles.backChip} />
       ) : null}
     </View>
   );
@@ -1481,13 +1479,5 @@ const styles = StyleSheet.create({
     top: 12,
     left: 12,
     zIndex: 40,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(28,25,22,0.72)',
-    borderWidth: 1,
-    borderColor: 'rgba(214,180,119,0.35)',
   },
 });

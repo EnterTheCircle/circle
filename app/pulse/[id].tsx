@@ -15,7 +15,7 @@ import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-rou
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Avatar } from '@/components/ui';
+import { Avatar, BackArrow } from '@/components/ui';
 import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
 import { getPerson } from '@/constants/mockData';
 import { useApp } from '@/context/AppContext';
@@ -513,14 +513,7 @@ export default function NoteScreen() {
       <Stack.Screen options={{ headerShown: false }} />
 
       <View style={styles.header}>
-        <Pressable
-          onPress={() => router.back()}
-          hitSlop={12}
-          accessibilityLabel="Back"
-          style={styles.headerIconBtn}
-        >
-          <Ionicons name="chevron-back" size={22} color={Colors.text} />
-        </Pressable>
+        <BackArrow onPress={() => router.back()} />
         <Pressable
           onPress={() => peer?.id && router.push(`/person/${peer.id}`)}
           style={styles.head}

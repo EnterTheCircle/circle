@@ -2,9 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { KeyboardScreen } from '@/components/KeyboardScreen';
-import { PrimaryButton } from '@/components/ui';
+import { BackArrow, PrimaryButton } from '@/components/ui';
 import { Colors, Fonts, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { getMyRunningPhrase } from '@/lib/connectMethods';
@@ -136,14 +135,7 @@ export default function ConnectPhraseScreen() {
         paddingHorizontal: Spacing.lg,
       }}
     >
-      <Pressable
-        onPress={() => router.back()}
-        style={styles.back}
-        hitSlop={12}
-        accessibilityLabel="Back"
-      >
-        <Ionicons name="chevron-back" size={26} color={Colors.text} />
-      </Pressable>
+      <BackArrow onPress={() => router.back()} style={styles.back} />
 
       <Text style={styles.title}>Phrase</Text>
       <Text style={styles.sub}>
@@ -218,7 +210,7 @@ export default function ConnectPhraseScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  back: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
+  back: { marginBottom: 16 },
   title: { ...Typography.title },
   sub: { ...Typography.bodySm, marginTop: 8, marginBottom: 18, lineHeight: 20 },
   phraseCard: {

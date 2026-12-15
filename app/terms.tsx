@@ -1,6 +1,7 @@
 import React from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Colors, Fonts, Spacing } from '@/constants/theme';
+import { TERMS_OF_USE_URL } from '@/lib/joinUrl';
 
 const SECTIONS: { title: string; body: string }[] = [
   {
@@ -9,7 +10,7 @@ const SECTIONS: { title: string; body: string }[] = [
   },
   {
     title: 'Your account',
-    body: 'You must use a phone number you control. Keep your login secure. You are responsible for content you send in Pulse and intro requests.',
+    body: 'You must use a phone number you control and be at least 18. Keep your login secure. You are responsible for content you send in Pulse and intro requests.',
   },
   {
     title: 'Acceptable use',
@@ -30,6 +31,9 @@ export default function TermsScreen() {
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <Text style={styles.title}>Terms of Use</Text>
       <Text style={styles.updated}>Last updated · Dec 2026</Text>
+      <Pressable onPress={() => void Linking.openURL(TERMS_OF_USE_URL)} hitSlop={8}>
+        <Text style={styles.link}>{TERMS_OF_USE_URL}</Text>
+      </Pressable>
       {SECTIONS.map((s) => (
         <View key={s.title} style={styles.block}>
           <Text style={styles.h}>{s.title}</Text>
@@ -49,7 +53,12 @@ const styles = StyleSheet.create({
     fontSize: 28,
     marginBottom: 6,
   },
-  updated: { color: Colors.textMuted, fontSize: 12, marginBottom: 22 },
+  updated: { color: Colors.textMuted, fontSize: 12, marginBottom: 8 },
+  link: {
+    color: Colors.accent,
+    fontSize: 12,
+    marginBottom: 22,
+  },
   block: { marginBottom: 18 },
   h: {
     color: Colors.accent,

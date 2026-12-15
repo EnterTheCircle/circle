@@ -107,6 +107,18 @@ export const api = {
       method: 'DELETE',
       token,
     }),
+  registerPushToken: (token: string, body: { token: string; platform?: string }) =>
+    request('/me/push-token', {
+      method: 'POST',
+      token,
+      body: JSON.stringify(body),
+    }),
+  clearPushToken: (token: string, pushToken: string) =>
+    request('/me/push-token', {
+      method: 'DELETE',
+      token,
+      body: JSON.stringify({ token: pushToken }),
+    }),
   forgot: (email: string) =>
     request<{ message: string; demoToken?: string }>('/auth/forgot', {
       method: 'POST',

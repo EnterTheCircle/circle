@@ -20,11 +20,9 @@
         "usesNonExemptEncryption": false
       },
       "infoPlist": {
-        "NSContactsUsageDescription": "MyCircle uses your contacts to help you find people already in your circle.",
+        "NSContactsUsageDescription": "Circle uses your contacts to help you find people already in your circle.",
         "NSPhotoLibraryUsageDescription": "Circle uses your photos so you can set a profile picture.",
-        "NSCameraUsageDescription": "Circle uses the camera so you can take a profile picture.",
-        "NSBluetoothAlwaysUsageDescription": "Used so nearby phones can find each other for a Circle check-in.",
-        "NSBluetoothPeripheralUsageDescription": "Used so your phone can be found for a Circle check-in."
+        "NSCameraUsageDescription": "Circle uses the camera so you can take a profile picture."
       }
     },
     "android": {
@@ -61,7 +59,7 @@
       [
         "expo-contacts",
         {
-          "contactsPermission": "MyCircle uses your contacts to help you find people already in your circle."
+          "contactsPermission": "Circle uses your contacts to help you find people already in your circle."
         }
       ],
       [
@@ -69,6 +67,13 @@
         {
           "photosPermission": "Circle uses your photos so you can set a profile picture.",
           "cameraPermission": "Circle uses the camera so you can take a profile picture."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": true,
+          "enableBackgroundRemoteNotifications": true
         }
       ],
       "@react-native-community/datetimepicker"

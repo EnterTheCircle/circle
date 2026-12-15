@@ -16,7 +16,7 @@ import {
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { PrimaryButton } from '@/components/ui';
+import { BackArrow, PrimaryButton } from '@/components/ui';
 import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { api, apiEnabled } from '@/lib/api';
@@ -282,9 +282,7 @@ export default function ConnectContactsScreen() {
       keyboardVerticalOffset={Math.max(insets.top, 8)}
     >
       <View style={styles.top}>
-        <Pressable onPress={() => router.back()} hitSlop={10}>
-          <Ionicons name="chevron-back" size={24} color={Colors.text} />
-        </Pressable>
+        <BackArrow onPress={() => router.back()} />
         <Text style={styles.title}>Contacts</Text>
         {permission === 'granted' && selectable.length > 0 ? (
           <Pressable onPress={toggleAll} hitSlop={8}>

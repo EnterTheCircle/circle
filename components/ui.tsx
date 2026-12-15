@@ -28,17 +28,26 @@ export function Wordmark() {
   return <Text style={styles.wordmark}>MYCIRCLE</Text>;
 }
 
-/** Chevron-only back — no capsule, no “Back” label. */
-export function BackArrow({ onPress }: { onPress: () => void }) {
+/**
+ * App-wide back control: cream chevron in a champagne ring.
+ * Never use the system grey filled back button.
+ */
+export function BackArrow({
+  onPress,
+  style,
+}: {
+  onPress: () => void;
+  style?: StyleProp<ViewStyle>;
+}) {
   return (
     <Pressable
       onPress={onPress}
-      hitSlop={12}
+      hitSlop={10}
       accessibilityRole="button"
       accessibilityLabel="Back"
-      style={styles.backArrow}
+      style={({ pressed }) => [styles.backArrow, pressed && { opacity: 0.75 }, style]}
     >
-      <Ionicons name="chevron-back" size={26} color={Colors.text} />
+      <Ionicons name="chevron-back" size={22} color={Colors.text} />
     </Pressable>
   );
 }
@@ -306,8 +315,12 @@ const styles = StyleSheet.create({
   backArrow: {
     width: 36,
     height: 36,
-    alignItems: 'flex-start',
+    borderRadius: 18,
+    alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: Colors.accent,
+    backgroundColor: 'transparent',
   },
   avatar: {
     alignItems: 'center',

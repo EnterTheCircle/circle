@@ -85,8 +85,8 @@ export type InviteRewardState = {
    * Never cash / gift cards. Never creates a Circle edge by itself.
    */
   reward: 'reconnect_perk';
-  /** $5 cash each (inviter + invitee) when invitee is active — Pro month dropped Dec 5. */
-  perk: 'cash_5_each' | 'circle_pro_month' | 'extra_intro_asks';
+  /** Extra intro asks when invitee is active — cash/Pro dropped for launch. */
+  perk: 'extra_intro_asks' | 'circle_pro_month';
   unlockedAt?: number;
 };
 

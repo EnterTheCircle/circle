@@ -211,6 +211,13 @@ export async function insertNotification({ userId, title, body, personId, action
       error: err?.message || String(err),
     });
   }
+  // Fan-out to device even if the inbox insert failed earlier — still try push.
+  try {
+    const { sendPushToUser } = await import('./push.js');
+    void sendPushToUser(userId, { title, body, personId, action, askId });
+  } catch (err) {
+    console.warn('push fan-out failed', err?.message || err);
+  }
 }
 
 export async function linkUsers(a, b) {

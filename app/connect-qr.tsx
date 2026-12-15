@@ -2,10 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import QRCode from 'react-native-qrcode-svg';
 import { KeyboardScreen } from '@/components/KeyboardScreen';
-import { PrimaryButton } from '@/components/ui';
+import { BackArrow, PrimaryButton } from '@/components/ui';
 import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import {
@@ -80,14 +79,7 @@ export default function ConnectQrScreen() {
         paddingHorizontal: Spacing.lg,
       }}
     >
-      <Pressable
-        onPress={() => router.back()}
-        style={styles.back}
-        hitSlop={12}
-        accessibilityLabel="Back"
-      >
-        <Ionicons name="chevron-back" size={26} color={Colors.text} />
-      </Pressable>
+      <BackArrow onPress={() => router.back()} style={styles.back} />
 
       <Text style={styles.title}>QR code</Text>
       <Text style={styles.sub}>
@@ -148,7 +140,7 @@ export default function ConnectQrScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
-  back: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
+  back: { marginBottom: 16 },
   backText: { color: Colors.text, marginLeft: 2, fontFamily: Fonts.sansMedium },
   title: { color: Colors.text, fontSize: 26, fontFamily: Fonts.sansSemi, letterSpacing: -0.4 },
   sub: {

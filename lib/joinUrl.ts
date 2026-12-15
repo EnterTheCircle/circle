@@ -8,6 +8,10 @@
 /** App Store listing (ASC app id 6843691614). */
 export const APP_STORE_URL = 'https://apps.apple.com/app/id6843691614';
 
+/** Public HTTPS legal pages (App Store Connect + web). */
+export const PRIVACY_POLICY_URL = 'https://circle-api-uk0t.onrender.com/privacy';
+export const TERMS_OF_USE_URL = 'https://circle-api-uk0t.onrender.com/terms';
+
 /** Custom-scheme deep link for installed builds. */
 export function appJoinUrl(code: string) {
   const c = encodeURIComponent(String(code || '').trim());

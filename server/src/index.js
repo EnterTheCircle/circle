@@ -80,6 +80,8 @@ import {
   queueBugFix,
   submitBugReport,
 } from './bugs.js';
+import { ensurePushTables, removePushToken, upsertPushToken } from './push.js';
+import { LEGAL_PRIVACY_URL, LEGAL_TERMS_URL, PRIVACY_HTML, TERMS_HTML } from './legalPages.js';
 
 /** App deep link only — no public website. */
 function publicJoinUrl(code) {
@@ -100,6 +102,21 @@ app.use(express.json({ limit: '8mb' }));
 
 app.get('/health', (_req, res) => {
   res.json({ ok: true, service: 'circle-api' });
+});
+
+/** Public legal pages for App Store Connect (HTTPS). */
+app.get('/privacy', (_req, res) => {
+  res.type('html').send(PRIVACY_HTML);
+});
+app.get('/terms', (_req, res) => {
+  res.type('html').send(TERMS_HTML);
+});
+app.get('/legal', (_req, res) => {
+  res.json({
+    ok: true,
+    privacy: LEGAL_PRIVACY_URL,
+    terms: LEGAL_TERMS_URL,
+  });
 });
 
 function isFounderUsername(username) {
@@ -1589,6 +1606,35 @@ app.post('/me/notifications/read', async (req, res) => {
   }
 });
 
+/** Register Expo push token for remote Pulse / intro alerts. */
+app.post('/me/push-token', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const token = String(req.body.token || '').trim();
+    const platform = String(req.body.platform || '').trim();
+    const result = await upsertPushToken(user.id, token, platform);
+    if (!result.ok) return res.status(400).json(result);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not save push token.' });
+  }
+});
+
+app.delete('/me/push-token', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const token = String(req.body.token || '').trim();
+    await removePushToken(user.id, token);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not clear push token.' });
+  }
+});
+
 app.get('/auth/otp/status', (_req, res) => {
   res.json({ ok: true, ...smsProviderStatus() });
 });
@@ -1800,6 +1846,7 @@ async function boot() {
   await migrate();
   await ensureConnectTables();
   await ensureNoteTables();
+  await ensurePushTables().catch((err) => console.warn('push tables', err));
   await ensureBugTables().catch((err) => console.warn('bug tables', err));
   await expireInactiveThreads().catch((err) => console.warn('expire notes', err));
   setInterval(() => {

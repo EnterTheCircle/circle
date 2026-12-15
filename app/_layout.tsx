@@ -24,10 +24,10 @@ import 'react-native-reanimated';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from '@/context/AppContext';
-import { Toast } from '@/components/ui';
+import { BackArrow, Toast } from '@/components/ui';
 import { WebSidebar } from '@/components/web/WebSidebar';
 import { TourHost } from '@/components/web/TourHost';
-import { Colors } from '@/constants/theme';
+import { Colors, Fonts } from '@/constants/theme';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
 import { subscribeIntroNotificationTaps } from '@/lib/introNotifications';
 
@@ -80,17 +80,6 @@ function SplashController({ fontsReady }: { fontsReady: boolean }) {
   return null;
 }
 
-const STACK_SCREEN_OPTIONS = {
-  headerStyle: { backgroundColor: Colors.bg },
-  headerTintColor: Colors.text,
-  headerShadowVisible: false,
-  headerBackButtonDisplayMode: 'minimal' as const,
-  headerBackTitle: '',
-  contentStyle: { backgroundColor: Colors.bg },
-  // Avoid RN Web default light gray card flash over the dark UI
-  animation: 'fade' as const,
-};
-
 /** Memoized so toast/profile/orbit ticks don't thrash Stack.Protected. */
 const AppStack = memo(function AppStack({
   hasSignedUp,
@@ -99,12 +88,36 @@ const AppStack = memo(function AppStack({
   hasSignedUp: boolean;
   hasCompletedHowTo: boolean;
 }) {
+  const router = useRouter();
   // Note: avoid Stack.Protected — toggling guards rewrites the nav tree and was
   // feeding a RoutingQueue max-update-depth loop with Index redirects.
   void hasSignedUp;
   void hasCompletedHowTo;
   return (
-    <Stack screenOptions={STACK_SCREEN_OPTIONS}>
+    <Stack
+      screenOptions={{
+        headerStyle: { backgroundColor: Colors.bg },
+        headerTintColor: Colors.text,
+        headerTitleStyle: {
+          color: Colors.text,
+          fontFamily: Fonts.sansSemi,
+          fontSize: 17,
+        },
+        headerShadowVisible: false,
+        headerBackTitle: '',
+        // Replace system grey back control with our champagne-ring chevron.
+        headerLeft: ({ canGoBack }) =>
+          canGoBack ? (
+            <BackArrow
+              onPress={() => router.back()}
+              style={{ marginLeft: Platform.OS === 'ios' ? 4 : 0 }}
+            />
+          ) : null,
+        contentStyle: { backgroundColor: Colors.bg },
+        // Avoid RN Web default light gray card flash over the dark UI
+        animation: 'fade' as const,
+      }}
+    >
       <Stack.Screen name="index" options={{ headerShown: false }} />
       <Stack.Screen name="about" options={{ headerShown: false }} />
       <Stack.Screen name="join/[code]" options={{ headerShown: false }} />

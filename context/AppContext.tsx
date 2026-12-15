@@ -1259,6 +1259,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [onboardingReady, hasSignedUp, demoMode, refreshLive]);
 
+  // Remote push for Pulse / intros when the app is backgrounded.
+  useEffect(() => {
+    if (!onboardingReady || !hasSignedUp || demoMode || !apiEnabled) return;
+    let cancelled = false;
+    void (async () => {
+      const token = await getApiToken();
+      if (!token || cancelled) return;
+      const { registerAndUploadPushToken } = await import('@/lib/pushNotifications');
+      if (cancelled) return;
+      await registerAndUploadPushToken(token);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [onboardingReady, hasSignedUp, demoMode]);
+
   const fetchPersonCircle = useCallback(
     async (personId: string) => {
       if (demoMode) {
@@ -1837,7 +1853,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           inviteeName,
           status: 'pending',
           reward: 'reconnect_perk',
-          perk: 'cash_5_each',
+          perk: 'extra_intro_asks',
         },
         ...inviteRewards.filter((i) => i.inviteeId !== inviteeId),
       ];
@@ -1864,7 +1880,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         );
         void AsyncStorage.setItem(INVITES_KEY, JSON.stringify(next));
         if (next.some((i) => i.inviteeId === inviteeId && i.status === 'rewarded')) {
-          showToast('Invite reward unlocked — $5 each when they stay active');
+          showToast('Invite reward unlocked — extra intro asks when they stay active');
         }
         return next;
       });

@@ -1,5 +1,5 @@
 /**
- * Short intro notes — ask why, bridge vouch, target thanks.
+ * Short intro notes — ask why, bridge vouch, target reply.
  * Kept tiny for push notifications and Intros list lines.
  */
 
@@ -46,9 +46,15 @@ export function quoteIntroNote(note?: string | null): string {
 
 export type IntroNoteLine = { label: string; text: string };
 
+function firstName(full?: string | null): string {
+  const t = String(full || '').trim();
+  if (!t) return '';
+  return t.split(/\s+/)[0] || t;
+}
+
 /**
  * Notes visible to the current viewer.
- * Ask → everyone on the intro · Bridge vouch → requester + target (+ bridge) · Target thanks → bridge only.
+ * Ask → everyone on the intro · Bridge vouch → requester + target (+ bridge) · Target reply → bridge only.
  */
 export function introNoteLines(
   item: {
@@ -56,6 +62,10 @@ export function introNoteLines(
     bridgeNote?: string;
     targetNote?: string;
     viewerRole?: string;
+    fromName?: string;
+    toName?: string;
+    bridgeName?: string;
+    mutual?: string;
   },
   tab: 'received' | 'sent'
 ): IntroNoteLine[] {
@@ -64,21 +74,24 @@ export function introNoteLines(
   const bridgeNote = scrubIntroNote(item.bridgeNote || '');
   const targetNote = scrubIntroNote(item.targetNote || '');
   const role = item.viewerRole || (tab === 'sent' ? 'requester' : undefined);
+  const asker = firstName(item.fromName) || 'Ask';
+  const target = firstName(item.toName) || 'Them';
+  const bridge = firstName(item.bridgeName || item.mutual) || 'Bridge';
 
   if (reason) {
     lines.push({
-      label: role === 'requester' || tab === 'sent' ? 'Your note' : 'Ask',
+      label: role === 'requester' || tab === 'sent' ? 'Your note' : asker,
       text: reason,
     });
   }
   if (bridgeNote) {
     lines.push({
-      label: role === 'bridge' ? 'Your note' : 'From bridge',
+      label: role === 'bridge' ? 'Your note' : bridge,
       text: bridgeNote,
     });
   }
   if (targetNote && role === 'bridge') {
-    lines.push({ label: 'Thanks', text: targetNote });
+    lines.push({ label: target, text: targetNote });
   }
   if (targetNote && role === 'target') {
     lines.push({ label: 'Your note', text: targetNote });
