@@ -367,6 +367,56 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, status, data);
     }
 
+    if (req.method === 'GET' && pathname === '/api/bug-reports') {
+      const statusQ = url.searchParams.get('status') || 'open';
+      const { status, data } = await apiFetch(
+        `/founder/bug-reports?status=${encodeURIComponent(statusQ)}`,
+        { token: session.token }
+      );
+      if (status === 404 || data.undeployed) {
+        return sendJson(res, 200, {
+          ok: true,
+          reports: [],
+          undeployed: true,
+          warning:
+            'Bug-report API is not deployed yet. Manual Deploy circle-api, then refresh.',
+        });
+      }
+      return sendJson(res, status, data);
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/bug-reports/') && pathname.endsWith('/review')) {
+      const id = pathname.split('/')[3];
+      const { status, data } = await apiFetch(`/founder/bug-reports/${encodeURIComponent(id)}/review`, {
+        method: 'POST',
+        token: session.token,
+        body: {},
+      });
+      return sendJson(res, status, data);
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/bug-reports/') && pathname.endsWith('/fix')) {
+      const id = pathname.split('/')[3];
+      const body = await readBody(req);
+      const { status, data } = await apiFetch(`/founder/bug-reports/${encodeURIComponent(id)}/fix`, {
+        method: 'POST',
+        token: session.token,
+        body,
+      });
+      return sendJson(res, status, data);
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/bug-reports/') && pathname.endsWith('/decide')) {
+      const id = pathname.split('/')[3];
+      const body = await readBody(req);
+      const { status, data } = await apiFetch(`/founder/bug-reports/${encodeURIComponent(id)}/decide`, {
+        method: 'POST',
+        token: session.token,
+        body,
+      });
+      return sendJson(res, status, data);
+    }
+
     res.writeHead(404);
     res.end('Not found');
   } catch (err) {

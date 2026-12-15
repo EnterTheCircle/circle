@@ -146,6 +146,11 @@ function ProfileNative() {
       />
       <MenuItem icon="help-circle-outline" title="Tour" onPress={startTour} />
       <MenuItem
+        icon="bug-outline"
+        title="Report a bug"
+        onPress={() => router.push('/report-bug')}
+      />
+      <MenuItem
         icon="document-text-outline"
         title="Privacy Policy"
         onPress={() => router.push('/privacy')}

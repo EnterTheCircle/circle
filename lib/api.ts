@@ -233,6 +233,23 @@ export const api = {
       token,
       body: JSON.stringify(body),
     }),
+  reportBug: (
+    token: string,
+    body: {
+      title?: string;
+      body: string;
+      screen?: string;
+      platform?: string;
+      appVersion?: string;
+      buildId?: string;
+      deviceMeta?: Record<string, string | number | boolean | null>;
+    }
+  ) =>
+    request<{ id: string }>('/bugs', {
+      method: 'POST',
+      token,
+      body: JSON.stringify(body),
+    }),
   closeNote: (token: string, id: string) =>
     request<{ thread: NoteThreadDto }>(`/notes/${id}/close`, {
       method: 'POST',

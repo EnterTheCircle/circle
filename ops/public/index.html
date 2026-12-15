@@ -540,6 +540,10 @@
           Message blocks
           <small>Needs your call</small>
         </button>
+        <button data-tab="bugs" type="button" id="bugsNav">
+          Bugs
+          <small>From the app</small>
+        </button>
       </nav>
       <div class="rail-foot">
         <button class="ghost" id="refreshBtn" type="button">Refresh data</button>
@@ -563,6 +567,7 @@
       <div id="panel-product" class="hidden"></div>
       <div id="panel-activity" class="hidden"></div>
       <div id="panel-reports" class="hidden"></div>
+      <div id="panel-bugs" class="hidden"></div>
     </main>
   </div>
 
@@ -572,13 +577,17 @@
     let stats = null;
     let reports = [];
     let reportFilter = 'open';
+    let bugs = [];
+    let bugFilter = 'open';
     let activityFilter = 'all';
     let notes = {};
+    let bugNotes = {};
     const titles = {
       overview: ['Today', 'Simple read on whether Circle is growing.'],
       product: ['Circle health', 'How full the network is, and whether people are talking.'],
       activity: ['Activity', 'Live log of Circle bonds, Known links, intros, and chats.'],
       reports: ['Message blocks', 'Notes we blocked that people say were fine — you decide.'],
+      bugs: ['Bugs', 'In-app reports — investigate, queue a fix, then mark shipped after deploy.'],
     };
 
     async function api(path, opts = {}) {
@@ -618,9 +627,11 @@
       show($('panel-product'), tab === 'product');
       show($('panel-activity'), tab === 'activity');
       show($('panel-reports'), tab === 'reports');
+      show($('panel-bugs'), tab === 'bugs');
       if (tab === 'overview') paintOverviewCharts();
       if (tab === 'product') paintProductCharts();
       if (tab === 'activity') renderActivity();
+      if (tab === 'bugs') renderBugs();
     }
 
     function sparkline(canvas, values, color) {
@@ -944,9 +955,32 @@
                 : `<p class="empty" style="margin-top:12px">Nothing waiting. When someone taps “Report as a mistake,” it shows up here.</p>`}
             </div>
           </div>
+        </div>
+
+        <div class="panel" style="margin-top:16px">
+          <div class="panel-h"><h3>App bugs</h3><span>from Profile → Report a bug</span></div>
+          <div class="panel-b">
+            <div class="rate-grid">
+              <div class="rate">
+                <div class="l">Open</div>
+                <div class="big">${num(p.bugsOpen)}</div>
+                <div class="cap">Waiting for investigate</div>
+              </div>
+              <div class="rate">
+                <div class="l">Queued / fixed</div>
+                <div class="big">${num(p.bugsQueued)} / ${num(p.bugsFixed)}</div>
+                <div class="cap">${num(p.bugsAll)} total reports</div>
+              </div>
+            </div>
+            <p class="empty" style="margin-top:12px">
+              Open <button class="primary" type="button" id="gotoBugs">Bugs</button> to investigate and queue fixes.
+            </p>
+          </div>
         </div>`;
       const go = $('gotoReports');
       if (go) go.onclick = () => setTab('reports');
+      const goBugs = $('gotoBugs');
+      if (goBugs) goBugs.onclick = () => setTab('bugs');
     }
 
     function activityLabel(kind) {
@@ -1111,6 +1145,11 @@
       if (nav) {
         nav.innerHTML = `Message blocks<small>${open ? open + ' need you' : 'Needs your call'}</small>`;
       }
+      const bugsOpen = (stats.product?.bugsOpen || 0) + (stats.product?.bugsQueued || 0);
+      const bugsNav = $('bugsNav');
+      if (bugsNav) {
+        bugsNav.innerHTML = `Bugs<small>${bugsOpen ? bugsOpen + ' open' : 'From the app'}</small>`;
+      }
       return res;
     }
 
@@ -1122,12 +1161,106 @@
       return res;
     }
 
+    function renderBugs() {
+      const chips = [['open', 'Open'], ['queued', 'Queued'], ['decided', 'Decided'], ['all', 'All']]
+        .map(([id, label]) => `<button class="${bugFilter === id ? 'on' : ''}" data-bfilter="${id}" type="button">${label}</button>`)
+        .join('');
+      const cards = bugs.length ? bugs.map((r) => {
+        const tag = r.agentVerdict
+          ? `<span class="tag ${r.agentVerdict === 'real_bug' ? 'allow' : r.agentVerdict === 'not_a_bug' ? 'block' : ''}">${r.agentVerdict}${r.agentConfidence != null ? ` · ${Math.round(r.agentConfidence * 100)}%` : ''}</span>`
+          : `<span class="tag">pending</span>`;
+        const decided = !!r.founderDecision;
+        return `<article class="report">
+          <div class="report-top">
+            <strong>${escapeHtml(r.reporterName)}${r.title ? ' · ' + escapeHtml(r.title) : ''}</strong>
+            <span class="mono">${fmtWhen(r.createdAt)}</span>
+          </div>
+          <div class="draft">${escapeHtml(r.body)}</div>
+          <div class="grid2">
+            <div class="field">
+              <div class="l">Context</div>
+              <div class="v">${escapeHtml([r.platform, r.appVersion && ('v' + r.appVersion), r.screen].filter(Boolean).join(' · ') || '—')}</div>
+            </div>
+            <div class="field">
+              <div class="l">Status</div>
+              <div class="v">${escapeHtml(r.status || 'open')}</div>
+            </div>
+          </div>
+          <div class="agent">
+            <div class="agent-top">
+              <div class="l" style="margin:0">Investigate</div>
+              ${tag}
+            </div>
+            <div class="v">${escapeHtml(r.agentReason || 'Not investigated yet.')}</div>
+            ${r.agentArea ? `<div class="v" style="margin-top:6px"><span class="mono">Area:</span> ${escapeHtml(r.agentArea)}</div>` : ''}
+            ${r.agentRepro ? `<div class="v" style="margin-top:4px"><span class="mono">Repro:</span> ${escapeHtml(r.agentRepro)}</div>` : ''}
+            ${r.agentSuggestedFix ? `<div class="v" style="margin-top:4px"><span class="mono">Suggested fix:</span> ${escapeHtml(r.agentSuggestedFix)}</div>` : ''}
+          </div>
+          ${decided
+            ? `<div class="mono" style="color:var(--gold)">Your call: ${escapeHtml(r.founderDecision)}${r.founderNote ? ' — ' + escapeHtml(r.founderNote) : ''}</div>`
+            : `<input placeholder="Optional note" data-bug-note="${r.id}" value="${escapeAttr(bugNotes[r.id] || '')}" />
+               <div class="actions">
+                 <button class="ghost" data-bact="review" data-id="${r.id}" type="button">${r.agentVerdict ? 'Re-investigate' : 'Investigate'}</button>
+                 <button class="primary" data-bact="fix" data-id="${r.id}" type="button">Queue fix</button>
+                 <button class="ghost" data-bact="needs_info" data-id="${r.id}" type="button">Need info</button>
+                 <button class="danger" data-bact="wontfix" data-id="${r.id}" type="button">Not a bug</button>
+                 <button class="primary" data-bact="fixed" data-id="${r.id}" type="button">Mark fixed</button>
+               </div>`}
+        </article>`;
+      }).join('') : `<div class="empty">${bugFilter === 'open' ? 'No open bug reports.' : 'Nothing in this filter.'}</div>`;
+
+      $('panel-bugs').innerHTML = `<div class="filters">${chips}</div>${cards}`;
+      $('panel-bugs').querySelectorAll('[data-bfilter]').forEach((b) => {
+        b.onclick = () => { bugFilter = b.dataset.bfilter; loadBugs(); };
+      });
+      $('panel-bugs').querySelectorAll('[data-bug-note]').forEach((inp) => {
+        inp.oninput = () => { bugNotes[inp.dataset.bugNote] = inp.value; };
+      });
+      $('panel-bugs').querySelectorAll('[data-bact]').forEach((b) => {
+        b.onclick = () => onBugAction(b.dataset.bact, b.dataset.id, b);
+      });
+    }
+
+    async function onBugAction(act, id, btn) {
+      btn.disabled = true;
+      try {
+        if (act === 'review') {
+          const res = await api(`/api/bug-reports/${encodeURIComponent(id)}/review`, { method: 'POST', body: '{}' });
+          if (!res.ok) return alert(res.error || 'Investigate failed');
+        } else if (act === 'fix') {
+          const res = await api(`/api/bug-reports/${encodeURIComponent(id)}/fix`, {
+            method: 'POST',
+            body: JSON.stringify({ note: bugNotes[id] || '' }),
+          });
+          if (!res.ok) return alert(res.error || 'Queue failed');
+          if (res.hint) alert(res.hint);
+        } else {
+          const res = await api(`/api/bug-reports/${encodeURIComponent(id)}/decide`, {
+            method: 'POST',
+            body: JSON.stringify({ decision: act, note: bugNotes[id] || '' }),
+          });
+          if (!res.ok) return alert(res.error || 'Decision failed');
+        }
+        await Promise.all([loadStats(), loadBugs()]);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function loadBugs() {
+      const res = await api(`/api/bug-reports?status=${encodeURIComponent(bugFilter)}`);
+      if (!res.ok) throw new Error(res.error || 'Bugs failed');
+      bugs = res.reports || [];
+      renderBugs();
+      return res;
+    }
+
     async function loadAll() {
       show($('loading'), true);
       show($('err'), false);
       try {
-        const [s, r] = await Promise.all([loadStats(), loadReports()]);
-        const warn = s.warning || r.warning;
+        const [s, r, b] = await Promise.all([loadStats(), loadReports(), loadBugs()]);
+        const warn = s.warning || r.warning || b.warning;
         if (warn) {
           $('err').textContent = warn;
           show($('err'), true);

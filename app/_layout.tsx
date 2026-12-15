@@ -166,6 +166,7 @@ const AppStack = memo(function AppStack({
       />
       <Stack.Screen name="privacy" options={{ title: 'Privacy Policy' }} />
       <Stack.Screen name="terms" options={{ title: 'Terms of Use' }} />
+      <Stack.Screen name="report-bug" options={{ title: 'Report a bug' }} />
       <Stack.Screen name="stats" options={{ headerShown: false }} />
     </Stack>
   );

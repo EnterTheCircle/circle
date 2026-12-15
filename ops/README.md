@@ -30,7 +30,11 @@ Or double-click `ops/open.command` in Finder.
 
 **Activity** is a live log of Circle bonds, Known links, intros, and chats (`/founder/stats` → `activity`, or `/founder/activity`).
 
-## If Reports / Activity look empty
+## Bugs tab
+
+In-app **Profile → Report a bug** lands here. Use **Investigate** (agent triage), **Queue fix** (marks queued + shows suggested fix), then ship via Manual Deploy / `eas update` and **Mark fixed**.
+
+## If Reports / Activity / Bugs look empty
 
 Growth KPIs use `/founder/stats` (already on live API).  
-Gate reports and the activity log need a **Manual Deploy** of circle-api. Until then Ops still loads; those tabs show a deploy notice.
+Gate reports, activity, and bug reports need a **Manual Deploy** of circle-api. Until then Ops still loads; those tabs show a deploy notice.

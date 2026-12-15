@@ -19,7 +19,8 @@ export type GlyphName =
   | 'camera'
   | 'edit'
   | 'shield'
-  | 'chart';
+  | 'chart'
+  | 'bug';
 
 /** Drawn icons — no icon font, so they never render as empty squares. */
 export function Glyph({
@@ -156,6 +157,19 @@ export function Glyph({
           <Path d="M7 16V11" {...stroke} />
           <Path d="M12 16V7" {...stroke} />
           <Path d="M17 16v-4" {...stroke} />
+        </Svg>
+      );
+    case 'bug':
+      return (
+        <Svg {...props}>
+          <Path d="M12 7.5a4.5 4.5 0 0 1 4.5 4.5v2a4.5 4.5 0 0 1-9 0v-2A4.5 4.5 0 0 1 12 7.5Z" {...stroke} />
+          <Path d="M12 7.5V5" {...stroke} />
+          <Path d="M9.5 5.5 8 4" {...stroke} />
+          <Path d="M14.5 5.5 16 4" {...stroke} />
+          <Path d="M7.5 11H5" {...stroke} />
+          <Path d="M16.5 11H19" {...stroke} />
+          <Path d="M8 15.5 6 17" {...stroke} />
+          <Path d="M16 15.5 18 17" {...stroke} />
         </Svg>
       );
     default:

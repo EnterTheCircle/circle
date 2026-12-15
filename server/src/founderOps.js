@@ -139,6 +139,10 @@ export async function productKpis() {
     gateAllow,
     gateKeep,
     gateAll,
+    bugsOpen,
+    bugsQueued,
+    bugsFixed,
+    bugsAll,
   ] = await Promise.all([
     query(`SELECT COUNT(*)::int AS n FROM users WHERE ${EXCLUDE}`),
     query(`SELECT COUNT(*)::int AS n FROM connections`),
@@ -169,6 +173,16 @@ export async function productKpis() {
       `SELECT COUNT(*)::int AS n FROM note_gate_reports WHERE founder_decision = 'keep_block'`
     ).catch(() => ({ rows: [{ n: 0 }] })),
     query(`SELECT COUNT(*)::int AS n FROM note_gate_reports`).catch(() => ({ rows: [{ n: 0 }] })),
+    query(`SELECT COUNT(*)::int AS n FROM app_bug_reports WHERE status = 'open'`).catch(() => ({
+      rows: [{ n: 0 }],
+    })),
+    query(
+      `SELECT COUNT(*)::int AS n FROM app_bug_reports WHERE status = 'queued_fix'`
+    ).catch(() => ({ rows: [{ n: 0 }] })),
+    query(
+      `SELECT COUNT(*)::int AS n FROM app_bug_reports WHERE founder_decision = 'fixed'`
+    ).catch(() => ({ rows: [{ n: 0 }] })),
+    query(`SELECT COUNT(*)::int AS n FROM app_bug_reports`).catch(() => ({ rows: [{ n: 0 }] })),
   ]);
 
   return {
@@ -184,5 +198,9 @@ export async function productKpis() {
     gateFounderAllow: gateAllow.rows[0]?.n || 0,
     gateFounderKeep: gateKeep.rows[0]?.n || 0,
     gateReportsAll: gateAll.rows[0]?.n || 0,
+    bugsOpen: bugsOpen.rows[0]?.n || 0,
+    bugsQueued: bugsQueued.rows[0]?.n || 0,
+    bugsFixed: bugsFixed.rows[0]?.n || 0,
+    bugsAll: bugsAll.rows[0]?.n || 0,
   };
 }

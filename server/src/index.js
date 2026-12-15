@@ -72,6 +72,14 @@ import {
 } from './notes.js';
 import { activityLog, productKpis } from './founderOps.js';
 import { validateIntroNote } from './introNotes.js';
+import {
+  agentInvestigateBug,
+  decideBugReport,
+  ensureBugTables,
+  listBugReports,
+  queueBugFix,
+  submitBugReport,
+} from './bugs.js';
 
 /** App deep link only — no public website. */
 function publicJoinUrl(code) {
@@ -1792,6 +1800,7 @@ async function boot() {
   await migrate();
   await ensureConnectTables();
   await ensureNoteTables();
+  await ensureBugTables().catch((err) => console.warn('bug tables', err));
   await expireInactiveThreads().catch((err) => console.warn('expire notes', err));
   setInterval(() => {
     void expireInactiveThreads().catch(() => {});
@@ -2080,6 +2089,89 @@ app.post('/founder/gate-reports/:id/decide', async (req, res) => {
     const founder = await requireFounder(req, res);
     if (!founder) return;
     const result = await decideGateReport(req.params.id, {
+      decision: req.body.decision,
+      note: req.body.note,
+    });
+    if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
+    res.json({ ok: true, report: result.report });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Decision failed.' });
+  }
+});
+
+/** Member: report a product bug from Profile. */
+app.post('/bugs', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const result = await submitBugReport(user.id, {
+      title: req.body.title || '',
+      body: req.body.body || '',
+      screen: req.body.screen || '',
+      platform: req.body.platform || '',
+      appVersion: req.body.appVersion || '',
+      buildId: req.body.buildId || '',
+      deviceMeta: req.body.deviceMeta || {},
+    });
+    if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
+    res.json({ ok: true, id: result.id });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not file bug report.' });
+  }
+});
+
+app.get('/founder/bug-reports', async (req, res) => {
+  try {
+    const founder = await requireFounder(req, res);
+    if (!founder) return;
+    const status = String(req.query.status || 'open');
+    const reports = await listBugReports({
+      status: status === 'all' ? undefined : status,
+    });
+    res.json({ ok: true, reports });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Bug reports failed.' });
+  }
+});
+
+app.post('/founder/bug-reports/:id/review', async (req, res) => {
+  try {
+    const founder = await requireFounder(req, res);
+    if (!founder) return;
+    const result = await agentInvestigateBug(req.params.id);
+    if (!result.ok) return res.status(404).json({ ok: false, error: result.error });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Investigate failed.' });
+  }
+});
+
+app.post('/founder/bug-reports/:id/fix', async (req, res) => {
+  try {
+    const founder = await requireFounder(req, res);
+    if (!founder) return;
+    const result = await queueBugFix(req.params.id, { note: req.body.note });
+    if (!result.ok) return res.status(400).json({ ok: false, error: result.error });
+    res.json({
+      ok: true,
+      report: result.report,
+      hint: 'Queued. Ship the suggested fix, then Manual Deploy API and/or eas update — then Mark fixed.',
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Queue fix failed.' });
+  }
+});
+
+app.post('/founder/bug-reports/:id/decide', async (req, res) => {
+  try {
+    const founder = await requireFounder(req, res);
+    if (!founder) return;
+    const result = await decideBugReport(req.params.id, {
       decision: req.body.decision,
       note: req.body.note,
     });
