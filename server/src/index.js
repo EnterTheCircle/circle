@@ -1179,6 +1179,42 @@ app.put('/me/profile', async (req, res) => {
   res.json({ ok: true, profile: rows[0] });
 });
 
+/** App Store 5.1.1(v) — in-app account deletion. */
+app.delete('/me', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const id = user.id;
+    await query('BEGIN');
+    try {
+      await query(`DELETE FROM note_messages WHERE from_id = $1`, [id]);
+      await query(`DELETE FROM note_threads WHERE a_id = $1 OR b_id = $1`, [id]);
+      await query(
+        `DELETE FROM intro_requests
+         WHERE user_id = $1 OR from_id = $1 OR to_id = $1 OR bridge_id = $1`,
+        [id]
+      );
+      await query(`DELETE FROM connections WHERE user_id = $1 OR person_id = $1`, [id]);
+      await query(`DELETE FROM known_links WHERE user_id = $1 OR person_id = $1`, [id]);
+      await query(`DELETE FROM known_pending WHERE user_id = $1`, [id]);
+      await query(
+        `DELETE FROM invite_rewards WHERE inviter_id = $1 OR invitee_id = $1`,
+        [id]
+      );
+      await query(`UPDATE analytics_events SET user_id = NULL WHERE user_id = $1`, [id]);
+      await query(`DELETE FROM users WHERE id = $1`, [id]);
+      await query('COMMIT');
+    } catch (err) {
+      await query('ROLLBACK').catch(() => {});
+      throw err;
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not delete account.' });
+  }
+});
+
 /** Dedicated privacy update — merges into profiles.privacy JSON. */
 app.put('/me/privacy', async (req, res) => {
   try {

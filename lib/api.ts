@@ -102,6 +102,11 @@ export const api = {
       token,
       body: JSON.stringify(body),
     }),
+  deleteAccount: (token: string) =>
+    request('/me', {
+      method: 'DELETE',
+      token,
+    }),
   forgot: (email: string) =>
     request<{ message: string; demoToken?: string }>('/auth/forgot', {
       method: 'POST',

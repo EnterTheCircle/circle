@@ -1,0 +1,63 @@
+import React from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Colors, Fonts, Spacing } from '@/constants/theme';
+
+const SECTIONS: { title: string; body: string }[] = [
+  {
+    title: 'What we collect',
+    body: 'Phone number (account key), optional email, name, profile photo, city, profession, interests, Open to topics, device contacts you choose to share for matching, and usage events needed to run Circle Notes and intros.',
+  },
+  {
+    title: 'How we use it',
+    body: 'To create your account, show people you know, power warm introductions, deliver Circle Notes, and keep the product secure. We do not sell your personal data.',
+  },
+  {
+    title: 'Who can see what',
+    body: 'Direct Circle connections see more of your profile. Friends-of-friends follow your privacy toggles (including Ghost mode). Notes stay between participants. Contact details you type in a Note are shared only with that person.',
+  },
+  {
+    title: 'Retention & deletion',
+    body: 'You can delete your account anytime in Profile → Delete account. That removes your profile, sessions, Circle links, Known links, intros, and Notes from our systems.',
+  },
+  {
+    title: 'Contact',
+    body: 'Questions about privacy: surya.khannaa@gmail.com',
+  },
+];
+
+export default function PrivacyPolicyScreen() {
+  return (
+    <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      <Text style={styles.title}>Privacy Policy</Text>
+      <Text style={styles.updated}>Last updated · Dec 2026</Text>
+      {SECTIONS.map((s) => (
+        <View key={s.title} style={styles.block}>
+          <Text style={styles.h}>{s.title}</Text>
+          <Text style={styles.p}>{s.body}</Text>
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: Colors.bg },
+  content: { padding: Spacing.lg, paddingBottom: 48 },
+  title: {
+    color: Colors.text,
+    fontFamily: Fonts.serifBold,
+    fontSize: 28,
+    marginBottom: 6,
+  },
+  updated: { color: Colors.textMuted, fontSize: 12, marginBottom: 22 },
+  block: { marginBottom: 18 },
+  h: {
+    color: Colors.accent,
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+    marginBottom: 6,
+  },
+  p: { color: Colors.textSecondary, fontSize: 15, lineHeight: 22 },
+});

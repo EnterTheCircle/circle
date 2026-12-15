@@ -1,5 +1,5 @@
-import React from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Glyph, GlyphName } from '@/components/Glyph';
 import { Avatar } from '@/components/ui';
@@ -13,12 +13,40 @@ import { useIsNarrowWeb } from '@/lib/useWebLayout';
 export default function ProfileWeb() {
   const router = useRouter();
   const narrow = useIsNarrowWeb();
-  const { profile, saved, account, updateProfile, showToast, demoMode, signOut } = useApp();
+  const { profile, saved, updateProfile, showToast, demoMode, signOut, deleteAccount } =
+    useApp();
+  const [deleting, setDeleting] = useState(false);
   const initials = initialsFromName(profile.name);
 
   const leaveToLanding = async () => {
     await signOut();
     router.replace('/signup');
+  };
+
+  const confirmDelete = () => {
+    const run = () => {
+      void (async () => {
+        setDeleting(true);
+        try {
+          const ok = await deleteAccount();
+          if (ok) router.replace('/signup');
+        } finally {
+          setDeleting(false);
+        }
+      })();
+    };
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      if (window.confirm('Delete your account permanently? This can’t be undone.')) run();
+      return;
+    }
+    Alert.alert(
+      'Delete account?',
+      'This permanently removes your profile, Circle links, and Notes. This can’t be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: run },
+      ]
+    );
   };
 
   return (
@@ -78,12 +106,23 @@ export default function ProfileWeb() {
           <MenuItem icon="edit" title="Edit profile" onPress={() => router.push('/edit-profile')} />
           <MenuItem icon="shield" title="Privacy" onPress={() => router.push('/privacy-settings')} />
           <MenuItem icon="bell" title="Notifications" onPress={() => router.push('/notification-settings')} />
+          <MenuItem icon="bookmark" title="Privacy Policy" onPress={() => router.push('/privacy')} />
+          <MenuItem icon="chart" title="Terms of Use" onPress={() => router.push('/terms')} />
           <Pressable
             onPress={leaveToLanding}
             style={({ pressed }) => [styles.leaveBtn, pressed && { opacity: 0.85 }]}
           >
             <Text style={styles.leaveBtnTxt}>{demoMode ? 'Leave demo' : 'Sign out'}</Text>
           </Pressable>
+          {!demoMode ? (
+            <Pressable
+              onPress={confirmDelete}
+              disabled={deleting}
+              style={({ pressed }) => [styles.deleteBtn, pressed && { opacity: 0.85 }]}
+            >
+              <Text style={styles.deleteBtnTxt}>{deleting ? 'Deleting…' : 'Delete account'}</Text>
+            </Pressable>
+          ) : null}
         </View>
       </View>
     </ScrollView>
@@ -228,6 +267,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   leaveBtnTxt: { color: '#F8FAFC', fontWeight: '800', fontSize: 14 },
+  deleteBtn: { marginTop: 12, paddingVertical: 10, alignItems: 'center' },
+  deleteBtnTxt: { color: '#F87171', fontWeight: '700', fontSize: 13 },
   verifyTitle: { color: Colors.text, fontSize: 16, fontWeight: '800', marginTop: 10 },
   verifyBody: { color: Colors.textSecondary, marginTop: 6, lineHeight: 20 },
 });

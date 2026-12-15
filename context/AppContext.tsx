@@ -196,6 +196,8 @@ type AppContextValue = {
   enterReturningUser: (account: AccountState) => Promise<void>;
   /** Clear session / onboarding (web sign out) */
   signOut: () => Promise<void>;
+  /** Permanently delete the signed-in account (App Store requirement). */
+  deleteAccount: () => Promise<boolean>;
   /** Public sample circle and tour, before an account exists. */
   demoMode: boolean;
   enterDemo: () => Promise<void>;
@@ -975,6 +977,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     showToast('Signed out');
   }, [persistOnboarding, showToast]);
 
+  const deleteAccount = useCallback(async () => {
+    if (demoModeRef.current) {
+      await signOut();
+      return true;
+    }
+    try {
+      const token = await getApiToken();
+      if (!token) {
+        showToast('Sign in again to delete your account.');
+        return false;
+      }
+      const res = await api.deleteAccount(token);
+      if (!res.ok) {
+        showToast(res.error || 'Could not delete account.');
+        return false;
+      }
+      await signOut();
+      showToast('Account deleted');
+      return true;
+    } catch {
+      showToast('Could not delete account.');
+      return false;
+    }
+  }, [signOut, showToast]);
+
   const demoModeRef = useRef(false);
   demoModeRef.current = demoMode;
 
@@ -1189,7 +1216,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!onboardingReady || !hasSignedUp || demoMode) return;
-    void requestInboxPermission();
     void refreshLive();
     // Near-live: peers see Circle/photo/profile/intro changes within ~8s while app is open.
     const id = setInterval(() => {
@@ -1530,7 +1556,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleNotificationSetting = useCallback((key: keyof NotificationSettings) => {
-    setNotificationSettings((prev) => ({ ...prev, [key]: !prev[key] }));
+    setNotificationSettings((prev) => {
+      const nextOn = !prev[key];
+      if (nextOn) void requestInboxPermission();
+      return { ...prev, [key]: nextOn };
+    });
   }, []);
 
   const togglePrivacy = useCallback((key: keyof PrivacySettings) => {
@@ -2003,6 +2033,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       enterFromLanding,
       enterReturningUser,
       signOut,
+      deleteAccount,
       demoMode,
       enterDemo,
       isAppFounder,
@@ -2087,6 +2118,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       enterFromLanding,
       enterReturningUser,
       signOut,
+      deleteAccount,
       demoMode,
       enterDemo,
       isAppFounder,

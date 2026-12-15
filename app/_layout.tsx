@@ -29,10 +29,7 @@ import { WebSidebar } from '@/components/web/WebSidebar';
 import { TourHost } from '@/components/web/TourHost';
 import { Colors } from '@/constants/theme';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
-import {
-  requestInboxPermission,
-  subscribeIntroNotificationTaps,
-} from '@/lib/introNotifications';
+import { subscribeIntroNotificationTaps } from '@/lib/introNotifications';
 
 export { ErrorBoundary } from 'expo-router';
 
@@ -55,7 +52,6 @@ function SplashController({ fontsReady }: { fontsReady: boolean }) {
     if (onboardingReady && fontsReady) SplashScreen.hideAsync();
   }, [onboardingReady, fontsReady]);
   useEffect(() => {
-    void requestInboxPermission();
     return subscribeIntroNotificationTaps((url) => {
       // Banner deep-links may be /note/new?peerId=… — push as route + params.
       if (url.startsWith('/note/')) {
@@ -167,6 +163,8 @@ const AppStack = memo(function AppStack({
         name="privacy-settings"
         options={{ title: 'Privacy' }}
       />
+      <Stack.Screen name="privacy" options={{ title: 'Privacy Policy' }} />
+      <Stack.Screen name="terms" options={{ title: 'Terms of Use' }} />
       <Stack.Screen name="stats" options={{ headerShown: false }} />
     </Stack>
   );

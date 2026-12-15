@@ -42,6 +42,7 @@ export default function NoteScreen() {
   const scrollRef = useRef<{ scrollToEnd: (opts?: { animated?: boolean }) => void } | null>(null);
   const { showToast, refreshNotes } = useApp();
   const [thread, setThread] = useState<NoteThreadDto | null>(null);
+  const [openError, setOpenError] = useState('');
   const [draft, setDraft] = useState('');
   const [gate, setGate] = useState('');
   const [gateCode, setGateCode] = useState('');
@@ -69,37 +70,44 @@ export default function NoteScreen() {
   const load = useCallback(async (opts?: { quiet?: boolean }) => {
     const token = await getApiToken();
     if (!token) {
+      if (!opts?.quiet) setOpenError('Sign in again to open Notes.');
       setLoading(false);
       return;
     }
     if (id && id !== 'new') {
       const res = await api.note(token, id);
-      if (res.ok) setThread(res.thread);
-      else if (!opts?.quiet)
-        showToast(
-          /not found|404|cannot/i.test(res.error)
-            ? 'Couldn’t open this yet. Try again in a moment.'
-            : res.error
-        );
+      if (res.ok) {
+        setThread(res.thread);
+        setOpenError('');
+      } else if (!opts?.quiet) {
+        const msg = /not found|404|cannot/i.test(res.error)
+          ? 'Couldn’t open this yet. Try again in a moment.'
+          : res.error;
+        setOpenError(msg);
+        showToast(msg);
+      }
       setLoading(false);
       return;
     }
     if (!peerId) {
+      if (!opts?.quiet) setOpenError('No person selected for this note.');
       setLoading(false);
       return;
     }
     const res = await api.openNote(token, { peerId, introId });
     if (!res.ok) {
-      if (!opts?.quiet)
-        showToast(
-          /not found|404|cannot/i.test(res.error)
-            ? 'Couldn’t open this yet. Try again in a moment.'
-            : res.error
-        );
+      if (!opts?.quiet) {
+        const msg = /not found|404|cannot/i.test(res.error)
+          ? 'Couldn’t open this yet. Try again in a moment.'
+          : res.error;
+        setOpenError(msg);
+        showToast(msg);
+      }
       setLoading(false);
       return;
     }
     setThread(res.thread);
+    setOpenError('');
     setLoading(false);
     router.replace({ pathname: '/note/[id]', params: { id: res.thread.id } });
   }, [id, introId, peerId, router, showToast]);
@@ -351,6 +359,24 @@ export default function NoteScreen() {
       {loading && !thread ? (
         <View style={styles.loading}>
           <ActivityIndicator color={Colors.accent} />
+        </View>
+      ) : !thread ? (
+        <View style={styles.loading}>
+          <Text style={styles.openError}>{openError || 'Couldn’t open this note.'}</Text>
+          <Pressable
+            onPress={() => {
+              setLoading(true);
+              setOpenError('');
+              void load();
+            }}
+            style={styles.retryBtn}
+            accessibilityRole="button"
+          >
+            <Text style={styles.retryTxt}>Try again</Text>
+          </Pressable>
+          <Pressable onPress={() => router.back()} hitSlop={10} accessibilityRole="button">
+            <Text style={styles.backLink}>Go back</Text>
+          </Pressable>
         </View>
       ) : (
         <>
@@ -623,7 +649,29 @@ export default function NoteScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   flex: { flex: 1 },
-  loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  loading: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 28,
+    gap: 12,
+  },
+  openError: {
+    color: Colors.textSecondary,
+    fontSize: 15,
+    lineHeight: 22,
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  retryBtn: {
+    marginTop: 4,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: Radii.full,
+    backgroundColor: Colors.accent,
+  },
+  retryTxt: { color: Colors.bg, fontFamily: Fonts.sansBold, fontSize: 14 },
+  backLink: { color: Colors.textMuted, fontSize: 13, marginTop: 4 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

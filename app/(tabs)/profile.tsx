@@ -1,5 +1,5 @@
-import React from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -24,14 +24,49 @@ export default function ProfileScreen() {
 function ProfileNative() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { profile, saved, account, demoMode, signOut, startTour, updateProfile, showToast } =
-    useApp();
+  const {
+    profile,
+    saved,
+    account,
+    demoMode,
+    signOut,
+    deleteAccount,
+    startTour,
+    updateProfile,
+    showToast,
+  } = useApp();
+  const [deleting, setDeleting] = useState(false);
 
   const initials = initialsFromName(profile.name);
 
   const leaveToLanding = async () => {
     await signOut();
     router.replace('/signup');
+  };
+
+  const confirmDelete = () => {
+    Alert.alert(
+      'Delete account?',
+      'This permanently removes your profile, Circle links, and Notes. This can’t be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setDeleting(true);
+              try {
+                const ok = await deleteAccount();
+                if (ok) router.replace('/signup');
+              } finally {
+                setDeleting(false);
+              }
+            })();
+          },
+        },
+      ]
+    );
   };
 
   const changePhoto = async () => {
@@ -108,6 +143,16 @@ function ProfileNative() {
         onPress={() => router.push('/notification-settings')}
       />
       <MenuItem icon="help-circle-outline" title="Tour" onPress={startTour} />
+      <MenuItem
+        icon="document-text-outline"
+        title="Privacy Policy"
+        onPress={() => router.push('/privacy')}
+      />
+      <MenuItem
+        icon="reader-outline"
+        title="Terms of Use"
+        onPress={() => router.push('/terms')}
+      />
 
       <Pressable
         onPress={leaveToLanding}
@@ -115,6 +160,15 @@ function ProfileNative() {
       >
         <Text style={styles.leaveBtnTxt}>{demoMode ? 'Leave demo' : 'Sign out'}</Text>
       </Pressable>
+      {!demoMode ? (
+        <Pressable
+          onPress={confirmDelete}
+          disabled={deleting}
+          style={({ pressed }) => [styles.deleteBtn, pressed && { opacity: 0.85 }]}
+        >
+          <Text style={styles.deleteBtnTxt}>{deleting ? 'Deleting…' : 'Delete account'}</Text>
+        </Pressable>
+      ) : null}
     </ScrollView>
     </View>
   );
@@ -198,6 +252,16 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.sansBold,
     fontSize: 14,
     letterSpacing: 0.2,
+  },
+  deleteBtn: {
+    marginTop: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  deleteBtnTxt: {
+    color: '#F87171',
+    fontFamily: Fonts.sansSemi,
+    fontSize: 13,
   },
   meta: { ...Typography.meta, marginTop: 8, textAlign: 'center' },
   interestRow: {

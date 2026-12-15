@@ -389,7 +389,7 @@ export default function LandingPage() {
         setOtpCode('');
         setOtpError('');
         setOtpInfo(
-          `Code sent to ${maskPhone(phone)}${signupEmail.trim() ? ' and your email' : ''}.`
+          `Code sent to ${maskPhone(phone)}.`
         );
         setResendIn(OTP_RESEND_COOLDOWN_SEC);
         setPhase('otp');
@@ -415,7 +415,7 @@ export default function LandingPage() {
         setOtpCode('');
         setOtpError('');
         setOtpInfo(
-          `Code sent to ${maskPhone(email)}${onFileEmail ? ' and your email on file' : ''}.`
+          `Code sent to ${maskPhone(email)}.`
         );
         setResendIn(OTP_RESEND_COOLDOWN_SEC);
         setPhase('otp');
@@ -507,7 +507,7 @@ export default function LandingPage() {
       }
       setOtpCode('');
       setOtpInfo(
-        `New code sent to ${maskPhone(targetPhone)}${onFileEmail ? ' and email' : ''}.`
+        `New code sent to ${maskPhone(targetPhone)}.`
       );
       setResendIn(OTP_RESEND_COOLDOWN_SEC);
     } finally {
@@ -732,7 +732,7 @@ export default function LandingPage() {
           <Text style={styles.authTitle}>{title}</Text>
           <Text style={styles.authSub}>
             {authMode === 'forgot'
-              ? 'We’ll text a one-time code to your phone (and email if on file). No new password.'
+              ? 'We’ll text a one-time code to your phone. No new password.'
               : authMode === 'otp_login'
                 ? 'Sign in with a one-time code to your phone — password optional.'
                 : BRAND.tagline}
@@ -880,6 +880,20 @@ export default function LandingPage() {
           >
             <Text style={styles.ctaTxt}>{busy ? 'Please wait…' : cta}</Text>
           </Pressable>
+
+          {authMode === 'signup' ? (
+            <Text style={styles.legalLine}>
+              By creating an account you agree to our{' '}
+              <Text style={styles.legalLink} onPress={() => router.push('/terms')}>
+                Terms
+              </Text>{' '}
+              and{' '}
+              <Text style={styles.legalLink} onPress={() => router.push('/privacy')}>
+                Privacy Policy
+              </Text>
+              .
+            </Text>
+          ) : null}
 
           {authMode === 'signin' ? (
             <>
@@ -1512,6 +1526,15 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
   },
+  legalLine: {
+    alignSelf: 'stretch',
+    color: Colors.textMuted,
+    fontSize: 12,
+    lineHeight: 17,
+    textAlign: 'center',
+    marginTop: 12,
+  },
+  legalLink: { color: Colors.accent, fontWeight: '700' },
   authError: {
     alignSelf: 'stretch',
     color: Colors.danger,
