@@ -7,12 +7,12 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Avatar, PrimaryButton } from '@/components/ui';
 import { IntroByPicker } from '@/components/IntroByPicker';
+import { IntroNoteSheet } from '@/components/IntroNoteSheet';
 import {
   Person,
   degreeLabel,
@@ -35,9 +35,8 @@ import {
   pendingIntroAskMessage,
   shouldShowAskIntro,
 } from '@/lib/introGate';
-import { INTRO_NOTE_MAX, validateIntroNote } from '@/lib/introNote';
 
-type Panel = 'none' | 'ask_second' | 'introduce' | 'remove';
+type Panel = 'none' | 'ask_note' | 'introduce' | 'remove';
 
 function personFromIntro(id: string, intros: IntroRequest[]): Person | undefined {
   for (const i of intros) {
@@ -110,7 +109,6 @@ export default function PersonDetail() {
   const [panel, setPanel] = useState<Panel>('none');
   const [herCircle, setHerCircle] = useState<Person[]>([]);
   const [loadingCircle, setLoadingCircle] = useState(false);
-  const [introNote, setIntroNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [activeBridge, setActiveBridge] = useState<{ id?: string; name?: string } | null>(null);
 
@@ -356,7 +354,7 @@ export default function PersonDetail() {
               }
               onRequest={(bridge) => {
                 setActiveBridge(bridge || null);
-                setPanel('ask_second');
+                setPanel('ask_note');
               }}
             />
           ) : null}
@@ -370,58 +368,39 @@ export default function PersonDetail() {
           ) : null}
         </View>
 
-        {panel === 'ask_second' ? (
-          <View style={styles.panel}>
-            <Text style={styles.panelTitle}>
-              Get introduced to {firstName} by{' '}
-              {(activeBridge?.id && getPerson(activeBridge.id)?.firstName) ||
-                activeBridge?.name?.split(/\s+/)[0] ||
-                person.via?.split(' ')[0] ||
-                'mutual'}
-            </Text>
-            <Text style={styles.whyHint}>Optional — short note for your bridge (max {INTRO_NOTE_MAX})</Text>
-            <TextInput
-              value={introNote}
-              onChangeText={(t) => setIntroNote(t.slice(0, INTRO_NOTE_MAX))}
-              placeholder="e.g. Looking to learn about their work"
-              placeholderTextColor={Colors.textMuted}
-              style={styles.singleInput}
-              maxLength={INTRO_NOTE_MAX}
-              returnKeyType="send"
-              onSubmitEditing={() => {
-                const checked = validateIntroNote(introNote);
-                if (!checked.ok) {
-                  showToast(checked.error);
-                  return;
-                }
-                const ok = requestIntro(person.id, checked.note, activeBridge || undefined);
-                if (ok) {
-                  setIntroNote('');
-                  setPanel('none');
-                  setActiveBridge(null);
-                  router.push('/introductions');
-                }
-              }}
-            />
-            <PrimaryButton
-              title="Send"
-              onPress={() => {
-                const checked = validateIntroNote(introNote);
-                if (!checked.ok) {
-                  showToast(checked.error);
-                  return;
-                }
-                const ok = requestIntro(person.id, checked.note, activeBridge || undefined);
-                if (ok) {
-                  setIntroNote('');
-                  setPanel('none');
-                  setActiveBridge(null);
-                  router.push('/introductions');
-                }
-              }}
-            />
-          </View>
-        ) : null}
+        <IntroNoteSheet
+          visible={panel === 'ask_note'}
+          title={`Get introduced to ${firstName}`}
+          body={`Optional short note for ${
+            (activeBridge?.id && getPerson(activeBridge.id)?.firstName) ||
+            activeBridge?.name?.split(/\s+/)[0] ||
+            person.via?.split(' ')[0] ||
+            'your bridge'
+          } — or send without one.`}
+          placeholder="e.g. Looking to learn about their work"
+          confirmLabel="Send with note"
+          skipLabel="Send without a note"
+          onClose={() => {
+            setPanel('none');
+            setActiveBridge(null);
+          }}
+          onConfirm={(note) => {
+            const ok = requestIntro(person.id, note, activeBridge || undefined);
+            if (ok) {
+              setPanel('none');
+              setActiveBridge(null);
+              router.push('/introductions');
+            }
+          }}
+          onSkip={() => {
+            const ok = requestIntro(person.id, '', activeBridge || undefined);
+            if (ok) {
+              setPanel('none');
+              setActiveBridge(null);
+              router.push('/introductions');
+            }
+          }}
+        />
 
         {panel === 'remove' ? (
           <View style={styles.panel}>

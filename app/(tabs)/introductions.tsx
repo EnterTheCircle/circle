@@ -312,16 +312,28 @@ function IntroductionsNative() {
       <IntroNoteSheet
         visible={!!noteIntro}
         title={`Approve ${firstName(noteIntro?.fromName || 'them')} → ${firstName(noteIntro?.toName || 'them')}`}
-        body="One short note goes to both people with your approval."
+        body="One short note goes to both people with your approval — or approve without one."
         placeholder="e.g. Great fit — happy to connect you"
         confirmLabel="Approve with note"
+        skipLabel="Approve without a note"
         busy={noteBusy}
-        requireNote
         onClose={() => {
           if (noteBusy) return;
           setNoteIntro(null);
         }}
         onConfirm={(note) => void confirmApproveNote(note)}
+        onSkip={() => {
+          void (async () => {
+            if (!noteIntro) return;
+            setNoteBusy(true);
+            try {
+              const ok = await onRespond(noteIntro.id, 'accept');
+              if (ok) setNoteIntro(null);
+            } finally {
+              setNoteBusy(false);
+            }
+          })();
+        }}
       />
       <Text style={styles.title}>Intros</Text>
 

@@ -26,6 +26,7 @@ import {
 import { Colors, Fonts, Radii, Spacing, Typography } from '@/constants/theme';
 import { OrbitAvatar } from '@/components/OrbitAvatar';
 import { IntroByPicker } from '@/components/IntroByPicker';
+import { IntroNoteSheet } from '@/components/IntroNoteSheet';
 import { rankDiscoverResults } from '@/lib/discoverRank';
 import { locationStateAbbr } from '@/lib/usLocations';
 import { orbitLayerTone } from '@/lib/orbitVisual';
@@ -93,7 +94,6 @@ function DiscoverNative() {
   const router = useRouter();
   const {
     requestIntro,
-    profile,
     networkFirst,
     networkSecond,
     refreshNetwork,
@@ -147,6 +147,11 @@ function DiscoverNative() {
     return rankDiscoverResults(reach, q);
   }, [q, reach]);
 
+  const [introAsk, setIntroAsk] = useState<{
+    person: Person;
+    bridge?: { id?: string; name?: string };
+  } | null>(null);
+
   const askForIntro = (p: Person, bridge?: { id?: string; name?: string }) => {
     if (p.layer === 'known') {
       router.push({ pathname: '/connect', params: { personId: p.id, intent: 'circle' } });
@@ -163,9 +168,13 @@ function DiscoverNative() {
     if (!canRequestIntroTo(p.id, notes, intros)) {
       return;
     }
-    const from = profile.name.split(' ')[0] || 'You';
-    const target = isGhostToSecond(p) ? 'someone' : p.name;
-    requestIntro(p.id, `${from} would like an introduction to ${target}.`, bridge);
+    setIntroAsk({ person: p, bridge });
+  };
+
+  const sendIntroAsk = (note: string) => {
+    if (!introAsk) return;
+    requestIntro(introAsk.person.id, note, introAsk.bridge);
+    setIntroAsk(null);
     router.push('/(tabs)/introductions');
   };
 
@@ -183,7 +192,13 @@ function DiscoverNative() {
 
   const canMessage = (p: Person) => canMessagePerson(p, intros, notes);
 
+  const askName =
+    introAsk?.person.firstName ||
+    introAsk?.person.name?.split(/\s+/)[0] ||
+    'them';
+
   return (
+    <View style={{ flex: 1 }}>
     <KeyboardAvoidingView
       style={[styles.screen, { paddingTop: insets.top + 8 }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -345,6 +360,18 @@ function DiscoverNative() {
         )}
       </ScrollView>
     </KeyboardAvoidingView>
+    <IntroNoteSheet
+      visible={!!introAsk}
+      title={`Get introduced to ${askName}`}
+      body="Optional short note for your bridge — or send without one."
+      placeholder="e.g. Looking to learn about their work"
+      confirmLabel="Send with note"
+      skipLabel="Send without a note"
+      onClose={() => setIntroAsk(null)}
+      onConfirm={(note) => sendIntroAsk(note)}
+      onSkip={() => sendIntroAsk('')}
+    />
+    </View>
   );
 }
 

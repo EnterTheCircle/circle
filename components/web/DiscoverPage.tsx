@@ -14,6 +14,7 @@ import { Glyph } from '@/components/Glyph';
 import { OrbitAvatar } from '@/components/OrbitAvatar';
 import { PrimaryButton } from '@/components/ui';
 import { IntroByPicker } from '@/components/IntroByPicker';
+import { IntroNoteSheet } from '@/components/IntroNoteSheet';
 import {
   Person,
   discoverPool,
@@ -39,10 +40,14 @@ import { useIsNarrowWeb } from '@/lib/useWebLayout';
 export default function DiscoverWeb() {
   const router = useRouter();
   const narrow = useIsNarrowWeb();
-  const { requestIntro, showToast, profile, networkFirst, networkSecond, intros, notes } = useApp();
+  const { requestIntro, showToast, networkFirst, networkSecond, intros, notes } = useApp();
   const [query, setQuery] = useState('');
   const [submitted, setSubmitted] = useState('');
   const [selected, setSelected] = useState<Person | null>(null);
+  const [introAsk, setIntroAsk] = useState<{
+    person: Person;
+    bridge?: { id?: string; name?: string };
+  } | null>(null);
 
   const reach = useMemo(
     () =>
@@ -74,9 +79,13 @@ export default function DiscoverWeb() {
       return;
     }
     if (!canRequestIntroTo(person.id, notes, intros)) return;
-    const from = profile.name.split(' ')[0] || 'You';
-    const target = isGhostToSecond(person) ? 'someone' : person.name;
-    requestIntro(person.id, `${from} would like an introduction to ${target}.`, bridge);
+    setIntroAsk({ person, bridge });
+  };
+
+  const sendIntroAsk = (note: string) => {
+    if (!introAsk) return;
+    requestIntro(introAsk.person.id, note, introAsk.bridge);
+    setIntroAsk(null);
     router.push('/(tabs)/introductions');
   };
 
@@ -205,6 +214,19 @@ export default function DiscoverWeb() {
           />
         ) : null}
       </View>
+      <IntroNoteSheet
+        visible={!!introAsk}
+        title={`Get introduced to ${
+          introAsk?.person.firstName || introAsk?.person.name?.split(/\s+/)[0] || 'them'
+        }`}
+        body="Optional short note for your bridge — or send without one."
+        placeholder="e.g. Looking to learn about their work"
+        confirmLabel="Send with note"
+        skipLabel="Send without a note"
+        onClose={() => setIntroAsk(null)}
+        onConfirm={(note) => sendIntroAsk(note)}
+        onSkip={() => sendIntroAsk('')}
+      />
     </KeyboardAvoidingView>
   );
 }

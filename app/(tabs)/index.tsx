@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { ForceNetworkGraph } from '@/components/ForceNetworkGraph';
 import { ProfilePreview } from '@/components/ProfilePreview';
+import { IntroNoteSheet } from '@/components/IntroNoteSheet';
 import { Logo } from '@/components/Logo';
 import { Avatar } from '@/components/ui';
 import {
@@ -83,6 +84,14 @@ function CircleNative() {
   const [celebrateId, setCelebrateId] = useState<string | null>(null);
   const [pulseHelp, setPulseHelp] = useState(false);
   const [helpPulse] = useState(() => new Animated.Value(1));
+  const [introAsk, setIntroAsk] = useState<{
+    personId: string;
+    personName: string;
+    bridge?: { id?: string; name?: string };
+    mode: 'request' | 'ask_her';
+    bridgePerson?: Person;
+    targetPerson?: Person;
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -384,13 +393,25 @@ function CircleNative() {
               const named = picked || (bridgeId
                 ? { id: bridgeId, name: preview.via || bridge?.name || 'Mutual' }
                 : undefined);
+              const first = preview.firstName || preview.name.split(/\s+/)[0] || 'them';
               if (bridge && named && (named.id === focusId || named.id === preview.viaId)) {
-                void askHerToIntroduce(bridge, preview);
+                setIntroAsk({
+                  personId: preview.id,
+                  personName: first,
+                  bridge: named,
+                  mode: 'ask_her',
+                  bridgePerson: bridge,
+                  targetPerson: preview,
+                });
               } else {
-                requestIntro(preview.id, '', named);
+                setIntroAsk({
+                  personId: preview.id,
+                  personName: first,
+                  bridge: named,
+                  mode: 'request',
+                });
               }
               setPreview(null);
-              router.push('/(tabs)/introductions');
             }}
             onRemove={() => {
               void (async () => {
@@ -408,6 +429,36 @@ function CircleNative() {
           />
         </View>
       ) : null}
+
+      <IntroNoteSheet
+        visible={!!introAsk}
+        title={`Get introduced to ${introAsk?.personName || 'them'}`}
+        body="Optional short note for your bridge — or send without one."
+        placeholder="e.g. Looking to learn about their work"
+        confirmLabel="Send with note"
+        skipLabel="Send without a note"
+        onClose={() => setIntroAsk(null)}
+        onConfirm={(note) => {
+          if (!introAsk) return;
+          if (introAsk.mode === 'ask_her' && introAsk.bridgePerson && introAsk.targetPerson) {
+            void askHerToIntroduce(introAsk.bridgePerson, introAsk.targetPerson);
+          } else {
+            requestIntro(introAsk.personId, note, introAsk.bridge);
+          }
+          setIntroAsk(null);
+          router.push('/(tabs)/introductions');
+        }}
+        onSkip={() => {
+          if (!introAsk) return;
+          if (introAsk.mode === 'ask_her' && introAsk.bridgePerson && introAsk.targetPerson) {
+            void askHerToIntroduce(introAsk.bridgePerson, introAsk.targetPerson);
+          } else {
+            requestIntro(introAsk.personId, '', introAsk.bridge);
+          }
+          setIntroAsk(null);
+          router.push('/(tabs)/introductions');
+        }}
+      />
     </View>
   );
 }

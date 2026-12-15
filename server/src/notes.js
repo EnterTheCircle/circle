@@ -4,7 +4,7 @@
 import { newId } from './auth.js';
 import { query } from './db.js';
 
-export const NOTE_MAX = 240;
+export const NOTE_MAX = 300;
 export const NOTE_STREAK = 2;
 /** Auto-end chats with no activity for this many days. */
 export const NOTE_TTL_DAYS = 5;
@@ -135,6 +135,13 @@ export function heuristicCheck(body, openTo) {
   return { ok: true, code: 'ok', reason: '' };
 }
 
+/** Short clarifying questions that keep a Warm Pulse conversation moving. */
+const NATURAL_FOLLOW_UP =
+  /^(what|how|why|where|when|who|which|do you|did you|are you|have you|can you|could you|would you|tell me|curious|interested)\b[\s\S]{0,160}$/i;
+
+const BACKGROUND_OR_FIT =
+  /\b(background|experience|resume|cv|career|path|journey|qualify|qualified|good fit|a fit|tell me about (you|yourself|your)|what('?s| is) your|how did you|walk me through)\b/i;
+
 /** True when the note fits any selected Open to topic. */
 export function allowedByOpenTo(body, openTo) {
   const text = String(body || '').trim().toLowerCase();
@@ -148,16 +155,20 @@ export function allowedByOpenTo(body, openTo) {
   // Opportunities (+ legacy Intros)
   if (
     has('opportunit', 'intro') &&
-    /\b(opportunit|role|hiring|open role|recruit|job|position|opening|looking for|might be a fit|a fit|intro)\b/.test(
+    (/\b(opportunit|role|hiring|open role|recruit|job|position|opening|looking for|might be a fit|a fit|intro|team|fxsales|sales)\b/.test(
       text
-    )
+    ) ||
+      BACKGROUND_OR_FIT.test(text) ||
+      NATURAL_FOLLOW_UP.test(text))
   ) {
     return true;
   }
   // Work
   if (
     has('work') &&
-    /\b(work|project|collab|meeting|work-related|deadline|ship|client|build)\b/.test(text)
+    (/\b(work|project|collab|meeting|work-related|deadline|ship|client|build|team)\b/.test(text) ||
+      BACKGROUND_OR_FIT.test(text) ||
+      NATURAL_FOLLOW_UP.test(text))
   ) {
     return true;
   }
@@ -173,9 +184,11 @@ export function allowedByOpenTo(body, openTo) {
   // Advice / mentorship
   if (
     has('advice', 'mentor') &&
-    /\b(advice|mentor|mentorship|guidance|quick question|could use|thoughts on|open to a quick)\b/.test(
+    (/\b(advice|mentor|mentorship|guidance|quick question|could use|thoughts on|open to a quick)\b/.test(
       text
-    )
+    ) ||
+      BACKGROUND_OR_FIT.test(text) ||
+      NATURAL_FOLLOW_UP.test(text))
   ) {
     return true;
   }
@@ -198,6 +211,32 @@ export function allowedByOpenTo(body, openTo) {
   return false;
 }
 
+/**
+ * Once a Pulse thread already has messages, allow short natural follow-ups
+ * that continue the conversation — as long as they aren't party/spam.
+ */
+export function allowedAsThreadFollowUp(body, openTo, recent) {
+  if (!Array.isArray(recent) || recent.length === 0) return false;
+  const text = String(body || '').trim();
+  if (!text || text.length > 180) return false;
+  const allow = String(openTo || '').toLowerCase();
+  if (SOCIAL_OFFTOPIC.test(text) && !/\bevent/.test(allow)) return false;
+  // Need at least one professional / social topic open.
+  if (!/\b(opportunit|intro|work|advice|mentor|catch|event)/.test(allow)) return false;
+  if (BACKGROUND_OR_FIT.test(text) || NATURAL_FOLLOW_UP.test(text)) return true;
+  // Prior message already framed a role / work topic — keep the thread moving.
+  const prior = recent
+    .map((m) => String(m?.body || ''))
+    .join(' ')
+    .toLowerCase();
+  const priorTopic =
+    /\b(role|job|hiring|opportunit|team|work|project|fit|background|experience|advice)\b/.test(
+      prior
+    );
+  if (priorTopic && text.length <= 160 && !SOCIAL_OFFTOPIC.test(text)) return true;
+  return false;
+}
+
 function offTopicError(peerName, openTo) {
   const who = String(peerName || '').trim() || 'They';
   const open = String(openTo || '').trim() || 'Catch-up, Opportunities, Work';
@@ -205,13 +244,12 @@ function offTopicError(peerName, openTo) {
 }
 
 /**
- * Same gate for every message — no first-message / continued-chat bypass.
- * Order: hard heuristic → must fit Open to → AI can further block (never widen).
+ * Order: hard heuristic → Open to keywords → short thread follow-ups → AI hard blocks.
  * Open floor: only empty + length (plus send-path streak / closed / access).
- * When keywords clearly match Open to, ignore soft AI "off_topic" (model overreach);
+ * When keywords or thread context match, ignore soft AI "off_topic" (model overreach);
  * still honor AI pitch/spam rejects. When AI is unavailable, keywords decide.
  */
-export function gateNoteBody(body, openTo, ai = null, peerName = null) {
+export function gateNoteBody(body, openTo, ai = null, peerName = null, recent = []) {
   const open =
     String(openTo || '').trim() || 'Catch-up, Opportunities, Work';
   const heur = heuristicCheck(body, open);
@@ -226,7 +264,8 @@ export function gateNoteBody(body, openTo, ai = null, peerName = null) {
   if (isOpenFloor(open)) {
     return { ok: true, code: 'ok', error: '' };
   }
-  const topicOk = allowedByOpenTo(body, open);
+  const topicOk =
+    allowedByOpenTo(body, open) || allowedAsThreadFollowUp(body, open, recent);
   if (!topicOk) {
     return {
       ok: false,
@@ -241,7 +280,7 @@ export function gateNoteBody(body, openTo, ai = null, peerName = null) {
     const oppOpen = /opportunit|intro/.test(allow);
     const looksLikeRoleShare =
       oppOpen &&
-      /\b(role|hiring|job|position|opening|opportunit|might be a fit|a fit|intro)\b/i.test(
+      /\b(role|hiring|job|position|opening|opportunit|might be a fit|a fit|intro|background|experience)\b/i.test(
         String(body || '')
       );
     // Opportunities topic exists to share roles — don't treat that as a cold pitch.
@@ -269,10 +308,11 @@ If Open to includes Open floor, allow any on-topic or off-topic note (caller usu
 
 ALLOW when it fits a selected topic:
 - Catch up: short greetings ("Hey", "Hi", "Hello"), "how are you", checking in, reconnecting.
-- Professional opportunities: sharing a role, open job, intro, or “might be a fit” — this is ALLOWED when Opportunities is selected (not a cold pitch).
-- Work: project / meeting / collab / deadline questions.
+- Professional opportunities: sharing a role, open job, intro, or “might be a fit” — this is ALLOWED when Opportunities is selected (not a cold pitch). Also ALLOW short follow-ups like “what is your background?”, experience questions, or clarifying fit for a role already discussed.
+- Work: project / meeting / collab / deadline questions, plus short clarifying follow-ups in an active thread.
 - Events: meetup / dinner / invite / party / drinks ONLY if Event invitations is selected.
-- Advice: mentorship / guidance questions.
+- Advice: mentorship / guidance questions and short clarifying follow-ups.
+- If recent messages already discuss a role/job/work topic, ALLOW natural conversational follow-ups that continue that thread.
 Sharing email, phone, LinkedIn, or personal links inside the note is ALLOWED.
 
 BLOCK:
@@ -684,8 +724,8 @@ export async function sendMessage(userId, threadId, body) {
         recent,
         peerName: peer.firstName,
       }).catch(() => null);
-  // Every message — first or 50th — runs the same gate. No continued-chat bypass.
-  const gated = gateNoteBody(body, openTo, ai, peer.firstName);
+  // Keywords + short thread follow-ups; AI may still hard-block pitch/spam.
+  const gated = gateNoteBody(body, openTo, ai, peer.firstName, recent);
   if (!gated.ok) {
     return { ok: false, code: gated.code, error: gated.error };
   }

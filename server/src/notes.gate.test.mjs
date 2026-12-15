@@ -38,8 +38,11 @@ const cases = [
   ['Could use a bit of advice — open to a quick question?', adviceOnly, null, true],
   ['Hey', adviceOnly, null, false],
   ['Saw an open role that might be a fit', oppOnly, null, true],
+  ['what is your background', oppOnly, null, true],
+  ['What is your background?', open, null, true],
   ['Want to catch up next week?', oppOnly, null, false],
   ['Quick work question on the project', workOnly, null, true],
+  ['Tell me about your experience', workOnly, null, true],
   ['Hey let’s party', workOnly, null, false],
   // Empty / junk open_to falls back inside gateNoteBody
   ['Hey', '', null, true],

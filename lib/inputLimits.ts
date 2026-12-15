@@ -20,8 +20,8 @@ export const LIMITS = {
   phrase: 48,
   qrCode: 32,
   linkedin: 80,
-  introNote: 50,
-  note: 240,
+  introNote: 100,
+  note: 300,
 } as const;
 
 export function clampField(value: string, max: number) {

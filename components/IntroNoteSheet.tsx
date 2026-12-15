@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -57,6 +58,7 @@ export function IntroNoteSheet({
   }, [visible]);
 
   const submit = (raw: string, required?: boolean) => {
+    Keyboard.dismiss();
     const checked = validateIntroNote(raw, { required: !!required });
     if (!checked.ok) {
       setError(checked.error);
@@ -65,13 +67,20 @@ export function IntroNoteSheet({
     onConfirm(checked.note);
   };
 
+  const close = () => {
+    if (busy) return;
+    Keyboard.dismiss();
+    onClose();
+  };
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
       <KeyboardAvoidingView
         style={styles.layer}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
       >
-        <Pressable style={styles.dim} onPress={busy ? undefined : onClose} />
+        <Pressable style={styles.dim} onPress={busy ? undefined : close} />
         <View style={styles.card}>
           <BlurView intensity={36} tint="dark" style={StyleSheet.absoluteFill} />
           <View style={styles.inner}>
@@ -92,10 +101,15 @@ export function IntroNoteSheet({
               maxLength={INTRO_NOTE_MAX}
               editable={!busy}
               autoFocus={Platform.OS !== 'web'}
+              blurOnSubmit
+              returnKeyType="done"
+              onSubmitEditing={() => Keyboard.dismiss()}
             />
             <View style={styles.metaRow}>
               {error ? <Text style={styles.error}>{error}</Text> : <View />}
-              <Text style={styles.count}>{INTRO_NOTE_MAX - draft.length}</Text>
+              <Text style={styles.count}>
+                {draft.length}/{INTRO_NOTE_MAX}
+              </Text>
             </View>
 
             <Pressable
@@ -113,7 +127,10 @@ export function IntroNoteSheet({
 
             {onSkip ? (
               <Pressable
-                onPress={onSkip}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  onSkip();
+                }}
                 disabled={busy}
                 style={styles.skip}
                 accessibilityRole="button"
@@ -121,7 +138,7 @@ export function IntroNoteSheet({
                 <Text style={styles.skipTxt}>{skipLabel}</Text>
               </Pressable>
             ) : (
-              <Pressable onPress={onClose} disabled={busy} style={styles.skip}>
+              <Pressable onPress={close} disabled={busy} style={styles.skip}>
                 <Text style={styles.skipTxt}>Cancel</Text>
               </Pressable>
             )}

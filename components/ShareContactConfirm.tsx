@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Keyboard,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -53,8 +57,9 @@ export function ShareContactConfirm({
     }
   }, [visible]);
 
-  const submit = () => {
-    const checked = validateIntroNote(note);
+  const submit = (raw: string, required?: boolean) => {
+    Keyboard.dismiss();
+    const checked = validateIntroNote(raw, { required: !!required });
     if (!checked.ok) {
       setError(checked.error);
       return;
@@ -62,13 +67,27 @@ export function ShareContactConfirm({
     onConfirm(checked.note || undefined);
   };
 
+  const close = () => {
+    if (busy) return;
+    Keyboard.dismiss();
+    onBack();
+  };
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onBack}>
-      <View style={styles.layer}>
-        <Pressable style={styles.dim} onPress={busy ? undefined : onBack} accessibilityLabel="Close" />
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
+      <KeyboardAvoidingView
+        style={styles.layer}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
+      >
+        <Pressable style={styles.dim} onPress={busy ? undefined : close} accessibilityLabel="Close" />
         <View style={styles.card}>
           <BlurView intensity={36} tint="dark" style={StyleSheet.absoluteFill} />
-          <View style={styles.inner}>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            bounces={false}
+            contentContainerStyle={styles.inner}
+          >
             <View style={styles.iconWrap}>
               <Ionicons name="chatbubble-ellipses-outline" size={22} color={Colors.accent} />
             </View>
@@ -103,39 +122,47 @@ export function ShareContactConfirm({
               multiline
               maxLength={INTRO_NOTE_MAX}
               editable={!busy}
+              blurOnSubmit
+              returnKeyType="done"
+              onSubmitEditing={() => Keyboard.dismiss()}
             />
             <View style={styles.noteMeta}>
               {error ? <Text style={styles.noteError}>{error}</Text> : <View />}
-              <Text style={styles.noteCount}>{INTRO_NOTE_MAX - note.length}</Text>
+              <Text style={styles.noteCount}>
+                {note.length}/{INTRO_NOTE_MAX}
+              </Text>
             </View>
 
             <Text style={styles.hint}>You can close the chat anytime.</Text>
 
-            <View style={styles.actions}>
-              <Pressable
-                onPress={onBack}
-                disabled={busy}
-                style={({ pressed }) => [styles.backBtn, pressed && { opacity: 0.75 }]}
-                accessibilityRole="button"
-              >
-                <Text style={styles.backTxt}>Not now</Text>
-              </Pressable>
-              <Pressable
-                onPress={submit}
-                disabled={busy}
-                style={({ pressed }) => [
-                  styles.shareBtn,
-                  pressed && { opacity: 0.88 },
-                  busy && { opacity: 0.6 },
-                ]}
-                accessibilityRole="button"
-              >
-                <Text style={styles.shareTxt}>{busy ? 'Opening…' : 'Open Pulse'}</Text>
-              </Pressable>
-            </View>
-          </View>
+            <Pressable
+              onPress={() => submit(note, true)}
+              disabled={busy || !note.trim()}
+              style={({ pressed }) => [
+                styles.primary,
+                pressed && { opacity: 0.88 },
+                (busy || !note.trim()) && { opacity: 0.55 },
+              ]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.primaryTxt}>{busy ? 'Opening…' : 'Open with note'}</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => submit('')}
+              disabled={busy}
+              style={({ pressed }) => [styles.secondary, pressed && { opacity: 0.85 }]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.secondaryTxt}>Open without a note</Text>
+            </Pressable>
+
+            <Pressable onPress={close} disabled={busy} style={styles.skip} accessibilityRole="button">
+              <Text style={styles.skipTxt}>Not now</Text>
+            </Pressable>
+          </ScrollView>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -143,19 +170,21 @@ export function ShareContactConfirm({
 const styles = StyleSheet.create({
   layer: {
     flex: 1,
-    justifyContent: 'center',
-    paddingHorizontal: 18,
+    justifyContent: 'flex-end',
   },
   dim: {
     ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0,0,0,0.55)',
   },
   card: {
+    marginHorizontal: 12,
+    marginBottom: Platform.OS === 'ios' ? 28 : 16,
     borderRadius: Radii.lg,
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(214,180,119,0.28)',
     backgroundColor: Colors.bgCard,
+    maxHeight: '88%',
   },
   inner: {
     padding: 20,
@@ -236,40 +265,43 @@ const styles = StyleSheet.create({
     marginTop: -4,
   },
   noteError: { color: Colors.danger, fontSize: 12, flex: 1, paddingRight: 8 },
-  noteCount: { color: Colors.textMuted, fontSize: 11 },
+  noteCount: { color: Colors.textMuted, fontSize: 11, fontFamily: Fonts.sansMedium },
   hint: {
     color: Colors.textMuted,
     fontSize: 12,
     fontFamily: Fonts.sans,
   },
-  actions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 6,
+  primary: {
+    backgroundColor: Colors.accent,
+    borderRadius: Radii.full,
+    paddingVertical: 13,
+    alignItems: 'center',
+    marginTop: 4,
   },
-  backBtn: {
-    flex: 1,
+  primaryTxt: {
+    color: Colors.bg,
+    fontFamily: Fonts.sansBold,
+    fontSize: 15,
+  },
+  secondary: {
     borderRadius: Radii.full,
     borderWidth: 1,
     borderColor: Colors.borderStrong,
     paddingVertical: 12,
     alignItems: 'center',
   },
-  backTxt: {
-    color: Colors.textSecondary,
+  secondaryTxt: {
+    color: Colors.text,
     fontFamily: Fonts.sansSemi,
     fontSize: 14,
   },
-  shareBtn: {
-    flex: 1.2,
-    borderRadius: Radii.full,
-    backgroundColor: Colors.accent,
-    paddingVertical: 12,
+  skip: {
     alignItems: 'center',
+    paddingVertical: 10,
   },
-  shareTxt: {
-    color: Colors.bg,
-    fontFamily: Fonts.sansBold,
-    fontSize: 14,
+  skipTxt: {
+    color: Colors.textMuted,
+    fontSize: 13,
+    fontFamily: Fonts.sansMedium,
   },
 });

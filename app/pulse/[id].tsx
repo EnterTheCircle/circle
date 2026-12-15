@@ -41,7 +41,7 @@ import {
 import { isDirectCircle } from '@/lib/introGate';
 import { clientPulseSafety } from '@/lib/pulseSafety';
 
-const MAX = 240;
+const MAX = 300;
 const localOpenToKey = (threadId: string) => `circle.pulse.myOpenTo.${threadId}`;
 
 /** Compact sliding toggle with ✓ / ✕ on the track. */
@@ -888,8 +888,10 @@ export default function NoteScreen() {
                 </Pressable>
               </View>
             )}
-            {draft.length > 160 ? (
-              <Text style={styles.count}>{MAX - draft.length}</Text>
+            {draft.length > 0 ? (
+              <Text style={[styles.count, draft.length > MAX - 40 && styles.countWarn]}>
+                {draft.length}/{MAX}
+              </Text>
             ) : null}
           </View>
         </>
@@ -1339,5 +1341,6 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   sendOff: { opacity: 0.35 },
-  count: { color: Colors.textMuted, fontSize: 11, textAlign: 'right' },
+  count: { color: Colors.textMuted, fontSize: 11, textAlign: 'right', fontFamily: Fonts.sansMedium },
+  countWarn: { color: Colors.accent },
 });

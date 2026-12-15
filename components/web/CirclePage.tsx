@@ -13,6 +13,7 @@ import { Glyph } from '@/components/Glyph';
 import { NetworkGlobe, RING_ZOOM, stepRingZoom } from '@/components/NetworkGlobe';
 import { Avatar, PrimaryButton } from '@/components/ui';
 import { IntroByPicker } from '@/components/IntroByPicker';
+import { IntroNoteSheet } from '@/components/IntroNoteSheet';
 import {
   activeCircle,
   reachThroughCircle,
@@ -63,6 +64,11 @@ export default function CircleWeb() {
   const globeSizeRef = useRef(globeSize);
   globeSizeRef.current = globeSize;
   const [helpOpen, setHelpOpen] = useState(false);
+  const [introAsk, setIntroAsk] = useState<{
+    personId: string;
+    personName: string;
+    bridge?: { id?: string; name?: string };
+  } | null>(null);
 
   const handleZoomChange = useCallback((next: number) => setZoom(next), []);
 
@@ -350,8 +356,13 @@ export default function CircleWeb() {
                           )
                         }
                         onRequest={(bridge) => {
-                          requestIntro(preview.id, undefined, bridge);
-                          router.push('/introductions');
+                          setIntroAsk({
+                            personId: preview.id,
+                            personName:
+                              preview.firstName || preview.name.split(/\s+/)[0] || 'them',
+                            bridge,
+                          });
+                          setPreview(null);
                         }}
                       />
                     ) : preview.degree === 1 && !isGhostToSecond(preview) ? (
@@ -461,6 +472,27 @@ export default function CircleWeb() {
           )}
         </View>
       </View>
+      <IntroNoteSheet
+        visible={!!introAsk}
+        title={`Get introduced to ${introAsk?.personName || 'them'}`}
+        body="Optional short note for your bridge — or send without one."
+        placeholder="e.g. Looking to learn about their work"
+        confirmLabel="Send with note"
+        skipLabel="Send without a note"
+        onClose={() => setIntroAsk(null)}
+        onConfirm={(note) => {
+          if (!introAsk) return;
+          requestIntro(introAsk.personId, note, introAsk.bridge);
+          setIntroAsk(null);
+          router.push('/introductions');
+        }}
+        onSkip={() => {
+          if (!introAsk) return;
+          requestIntro(introAsk.personId, '', introAsk.bridge);
+          setIntroAsk(null);
+          router.push('/introductions');
+        }}
+      />
     </View>
   );
 }
