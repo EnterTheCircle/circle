@@ -38,6 +38,7 @@ import {
   promptForChip,
   type OpenToChip,
 } from '@/lib/openTo';
+import { isDirectCircle } from '@/lib/introGate';
 import { clientPulseSafety } from '@/lib/pulseSafety';
 
 const MAX = 240;
@@ -315,12 +316,17 @@ export default function NoteScreen() {
     }
   };
 
+  const livePeer = thread?.peer?.id ? getPerson(thread.peer.id) : undefined;
+  const directPeer = isDirectCircle(livePeer);
+
   const closeChat = () => {
     if (!thread || thread.status === 'closed' || busy) return;
     const name = thread.peer?.firstName || 'them';
     Alert.alert(
       'Close chat?',
-      `This Pulse with ${name} will end. Message won’t be available again unless you open a new intro channel.`,
+      directPeer
+        ? `This Pulse with ${name} will end. You can Message them again anytime from Circle.`
+        : `This Pulse with ${name} will end. Message won’t be available again unless you open a new intro channel.`,
       [
         { text: 'Keep open', style: 'cancel' },
         {
@@ -356,8 +362,6 @@ export default function NoteScreen() {
       ]
     );
   };
-
-  const livePeer = thread?.peer?.id ? getPerson(thread.peer.id) : undefined;
   const peer = thread?.peer;
   const peerPhoto =
     (hasRealPhoto(livePeer?.photo) ? livePeer?.photo : '') ||
@@ -752,7 +756,11 @@ export default function NoteScreen() {
               </View>
             ) : null}
             {closed ? (
-              <Text style={styles.wait}>Chat closed. Open a new Pulse to continue.</Text>
+              <Text style={styles.wait}>
+                {directPeer
+                  ? 'Chat closed. Tap Message on their profile to open a new Pulse.'
+                  : 'Chat closed. A new intro is needed to Pulse again.'}
+              </Text>
             ) : thread?.relationshipEnded ? (
               <Text style={styles.wait}>Pulse isn’t available anymore</Text>
             ) : thread?.waitingOnThem ? (

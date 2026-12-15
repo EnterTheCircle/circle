@@ -542,11 +542,11 @@ export async function openThread(userId, peerId, introId) {
   const { rows: existing } = await query(`SELECT * FROM note_threads WHERE pair_key = $1`, [key]);
   if (existing[0]) {
     const thread = await maybeExpire(existing[0]);
-    // Closed is deliberate — only a *new* intro channel may reopen.
+    // Closed: Direct Circle can reopen anytime. Intro-only peers need a *new* intro.
     if (thread.status === 'closed') {
       const reopenIntroId = gate.intro?.id || introId || null;
       const freshIntro = reopenIntroId && reopenIntroId !== thread.intro_id;
-      if (!freshIntro) {
+      if (!gate.circle && !freshIntro) {
         const fresh = await getThread(userId, thread.id);
         return {
           ok: false,
@@ -557,10 +557,10 @@ export async function openThread(userId, peerId, introId) {
       }
       await query(
         `UPDATE note_threads
-         SET status = 'open', intro_id = $2,
+         SET status = 'open', intro_id = COALESCE($2, intro_id),
              expires_at = NOW() + ($3 || ' days')::interval, updated_at = NOW()
          WHERE id = $1`,
-        [thread.id, reopenIntroId, String(NOTE_TTL_DAYS)]
+        [thread.id, freshIntro ? reopenIntroId : null, String(NOTE_TTL_DAYS)]
       );
     } else if (thread.status === 'expired') {
       await query(

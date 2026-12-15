@@ -49,11 +49,17 @@ export function hasPendingIntroTo(
   );
 }
 
+/** True mutual Circle Direct (not Known soft-add). */
+export function isDirectCircle(person: Messageable | undefined | null): boolean {
+  return !!person?.id && person.degree === 1 && person.layer !== 'known';
+}
+
 /**
  * Who can open Pulse: mutual Circle Direct, or an intro that already opened
  * a channel (`channel_open` / `accepted`). Not mid-approval (`awaiting_target`).
  * Known soft-adds never unlock Pulse without an intro channel.
- * Closed chats never show Message — ask for a fresh intro instead.
+ * Closed chats hide Message only for intro peers (need a fresh intro).
+ * Direct Circle can always Message — closing doesn’t remove that right.
  */
 export function canMessagePerson(
   person: Messageable | undefined | null,
@@ -61,8 +67,8 @@ export function canMessagePerson(
   notes?: NoteLike[] | undefined
 ): boolean {
   if (!person?.id) return false;
+  if (isDirectCircle(person)) return true;
   if (hasClosedMessageLink(person.id, notes)) return false;
-  if (person.degree === 1 && person.layer !== 'known') return true;
   return (intros || []).some(
     (i) =>
       (i.toId === person.id || i.fromId === person.id) &&
