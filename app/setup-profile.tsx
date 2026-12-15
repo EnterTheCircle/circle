@@ -16,13 +16,7 @@ import { formatPhoneMask } from '@/lib/phoneFormat';
 import { pickProfilePhoto } from '@/lib/pickProfilePhoto';
 import { formatOpenTo, OPEN_TO_OPTIONS, parseOpenTo } from '@/lib/openTo';
 import { LIMITS, derivedInitials, nameNeedsInitials } from '@/lib/inputLimits';
-
-function splitList(raw: string) {
-  return raw
-    .split(/[,/|]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
+import { validateProfileFields } from '@/lib/profileFields';
 
 function splitName(full: string) {
   const parts = full.trim().split(/\s+/).filter(Boolean);
@@ -63,49 +57,59 @@ export default function SetupProfileScreen() {
     [firstName, lastName]
   );
 
-  const namesReady = firstName.trim().length > 0 && lastName.trim().length > 0;
-
-  const finish = async (opts?: { skip?: boolean }) => {
+  const finish = async () => {
     if (busy) return;
-    if (!opts?.skip && !namesReady) {
-      showToast('First and last name are required');
+    const shareable = (await toShareablePhoto(photo)) || (photo || '');
+    const checked = validateProfileFields({
+      firstName,
+      lastName,
+      location,
+      profession,
+      company,
+      pronouns,
+      interests,
+      photo: shareable || undefined,
+    });
+    if (!checked.ok) {
+      showToast(checked.error);
       return;
     }
     setBusy(true);
     try {
-      if (!opts?.skip) {
-        const nextAccount = {
-          ...account,
-          phone: phone.trim(),
-          contactChannel: 'mycircle' as const,
-          contactHandle: '',
-        };
-        updateAccount(nextAccount);
-        const shareable = (await toShareablePhoto(photo)) || photo;
-        const ok = await updateProfile({
-          name: displayName,
-          photo: shareable,
-          location: location.trim(),
-          profession: profession.trim(),
-          company: company.trim(),
-          pronouns: pronouns.trim(),
-          interests: splitList(interests),
-          languages: splitList(languages),
-          openTo: formatOpenTo(openChips),
-          orbitInitials: nameNeedsInitials(firstName)
-            ? (orbitInitials || derivedInitials(firstName, lastName)).slice(0, LIMITS.initials)
-            : '',
-          contactChannel: 'mycircle',
-          contactHandle: '',
-        });
-        if (!ok) {
-          showToast('Could not save profile — try again');
-          return;
-        }
-        await completeProfileSetup(nextAccount);
-      } else {
-        await completeProfileSetup();
+      const nextAccount = {
+        ...account,
+        phone: phone.trim(),
+        contactChannel: 'mycircle' as const,
+        contactHandle: '',
+      };
+      updateAccount(nextAccount);
+      const ok = await updateProfile({
+        name: checked.name,
+        photo: checked.photo || shareable || photo,
+        location: checked.location,
+        profession: checked.profession,
+        company: checked.company,
+        pronouns: checked.pronouns,
+        interests: checked.interests,
+        languages: languages
+          .split(/[,/|]/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        openTo: formatOpenTo(openChips),
+        orbitInitials: nameNeedsInitials(checked.firstName)
+          ? (orbitInitials || derivedInitials(checked.firstName, checked.lastName)).slice(
+              0,
+              LIMITS.initials
+            )
+          : '',
+        contactChannel: 'mycircle',
+        contactHandle: '',
+      });
+      if (!ok) {
+        showToast('Could not save profile — try again');
+        return;
       }
+      await completeProfileSetup(nextAccount);
       router.replace('/layers-intro');
     } finally {
       setBusy(false);
@@ -122,13 +126,12 @@ export default function SetupProfileScreen() {
     >
       <View style={styles.topRow}>
         <Logo size={28} />
-        <Pressable onPress={() => void finish({ skip: true })} hitSlop={10}>
-          <Text style={styles.skip}>Skip</Text>
-        </Pressable>
       </View>
 
       <Text style={styles.title}>Make this you</Text>
-      <Text style={styles.subtitle}>Add the basics so people in your circle recognize you.</Text>
+      <Text style={styles.subtitle}>
+        First name, last name, location, and profession are required so people can recognize you.
+      </Text>
 
       <View style={styles.photoRow}>
         <Avatar
@@ -211,13 +214,14 @@ export default function SetupProfileScreen() {
         value={profession}
         onChangeText={setProfession}
         placeholder="e.g. Product designer"
+        required
         maxLength={LIMITS.profession}
         autoComplete="organization-title"
         textContentType="jobTitle"
         autoCapitalize="words"
       />
       <Field
-        label="Company"
+        label="Company (optional)"
         value={company}
         onChangeText={setCompany}
         placeholder="e.g. Stripe"
@@ -226,7 +230,7 @@ export default function SetupProfileScreen() {
         textContentType="organizationName"
         autoCapitalize="words"
       />
-      <LocationPicker value={location} onChange={setLocation} />
+      <LocationPicker value={location} onChange={setLocation} label="Location *" />
       <Field
         label="Phone"
         value={phone}
@@ -247,10 +251,10 @@ export default function SetupProfileScreen() {
         autoCapitalize="words"
       />
       <Field
-        label="Interests"
+        label="Interests (optional)"
         value={interests}
         onChangeText={setInterests}
-        placeholder="Interests"
+        placeholder="Design, hiking, …"
         maxLength={LIMITS.interests}
         autoCapitalize="words"
       />

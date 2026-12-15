@@ -16,6 +16,7 @@ import {
   derivedInitials,
   nameNeedsInitials,
 } from '@/lib/inputLimits';
+import { validateProfileFields } from '@/lib/profileFields';
 
 function splitName(full: string) {
   const parts = full.trim().split(/\s+/).filter(Boolean);
@@ -70,7 +71,7 @@ export default function EditProfile() {
       </View>
 
       <Field
-        label="First name"
+        label="First name *"
         value={firstName}
         onChangeText={(t) => {
           setFirstName(t);
@@ -82,7 +83,7 @@ export default function EditProfile() {
         autoCapitalize="words"
       />
       <Field
-        label="Last name"
+        label="Last name *"
         value={lastName}
         onChangeText={(t) => {
           setLastName(t);
@@ -104,9 +105,9 @@ export default function EditProfile() {
           autoCorrect={false}
         />
       ) : null}
-      <LocationPicker value={location} onChange={setLocation} />
+      <LocationPicker value={location} onChange={setLocation} label="Location *" />
       <Field
-        label="Profession"
+        label="Profession *"
         value={profession}
         onChangeText={setProfession}
         placeholder="Role"
@@ -116,7 +117,7 @@ export default function EditProfile() {
         autoCapitalize="words"
       />
       <Field
-        label="Company"
+        label="Company (optional)"
         value={company}
         onChangeText={setCompany}
         placeholder="Company"
@@ -126,7 +127,7 @@ export default function EditProfile() {
         autoCapitalize="words"
       />
       <Field
-        label="Pronouns"
+        label="Pronouns (optional)"
         value={pronouns}
         onChangeText={setPronouns}
         placeholder="she/her"
@@ -134,7 +135,7 @@ export default function EditProfile() {
         autoCapitalize="none"
       />
       <Field
-        label="Interests"
+        label="Interests (optional)"
         value={interests}
         onChangeText={setInterests}
         maxLength={LIMITS.interests}
@@ -167,28 +168,42 @@ export default function EditProfile() {
         onPress={() => {
           void (async () => {
             if (busy) return;
+            const sharePhoto = (await toShareablePhoto(photo)) || photo;
+            const checked = validateProfileFields({
+              firstName,
+              lastName,
+              location,
+              profession,
+              company,
+              pronouns,
+              interests,
+              photo: sharePhoto || undefined,
+            });
+            if (!checked.ok) {
+              showToast(checked.error);
+              return;
+            }
             setBusy(true);
             try {
               const openTo = formatOpenTo(openChips);
-              const sharePhoto = (await toShareablePhoto(photo)) || photo;
               updateAccount({
                 contactChannel: 'mycircle',
                 contactHandle: '',
               });
               const ok = await updateProfile({
-                name: name || profile.name,
-                location,
-                profession: profession.trim(),
-                company: company.trim(),
-                pronouns: pronouns.trim(),
-                photo: sharePhoto,
-                interests: interests
-                  .split(',')
-                  .map((s) => s.trim())
-                  .filter(Boolean),
+                name: checked.name,
+                location: checked.location,
+                profession: checked.profession,
+                company: checked.company,
+                pronouns: checked.pronouns,
+                photo: checked.photo || sharePhoto,
+                interests: checked.interests,
                 openTo,
-                orbitInitials: nameNeedsInitials(firstName)
-                  ? (orbitInitials || derivedInitials(firstName, lastName)).slice(0, LIMITS.initials)
+                orbitInitials: nameNeedsInitials(checked.firstName)
+                  ? (orbitInitials || derivedInitials(checked.firstName, checked.lastName)).slice(
+                      0,
+                      LIMITS.initials
+                    )
                   : '',
                 contactChannel: 'mycircle',
                 contactHandle: '',

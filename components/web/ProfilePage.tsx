@@ -64,8 +64,10 @@ export default function ProfileWeb() {
               void (async () => {
                 const uri = await pickProfilePhoto();
                 if (!uri) return;
-                updateProfile({ photo: uri });
-                showToast('Photo updated');
+                const { toShareablePhoto } = await import('@/lib/avatars');
+                const share = (await toShareablePhoto(uri)) || uri;
+                const ok = await updateProfile({ photo: share });
+                showToast(ok ? 'Photo updated' : 'Could not save photo');
               })();
             }}
             style={styles.avatarWrap}
