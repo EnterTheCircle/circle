@@ -311,6 +311,19 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, status, data);
     }
 
+    if (req.method === 'GET' && pathname === '/api/accounts') {
+      const { status, data } = await apiFetch('/founder/accounts', { token: session.token });
+      if (status === 404 || data.undeployed) {
+        return sendJson(res, 200, {
+          ok: true,
+          accounts: [],
+          undeployed: true,
+          warning: 'Accounts list is not on the live API yet. Deploy circle-api, then refresh.',
+        });
+      }
+      return sendJson(res, status, data);
+    }
+
     if (req.method === 'GET' && pathname === '/api/activity') {
       const limit = url.searchParams.get('limit') || '80';
       const { status, data } = await apiFetch(

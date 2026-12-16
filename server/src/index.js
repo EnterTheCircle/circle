@@ -74,7 +74,7 @@ import {
   sendMessage,
   updateThreadOpenTo,
 } from './notes.js';
-import { activityLog, productKpis } from './founderOps.js';
+import { activityLog, listAccounts, productKpis } from './founderOps.js';
 import { validateIntroNote } from './introNotes.js';
 import {
   agentInvestigateBug,
@@ -291,6 +291,18 @@ app.get('/founder/stats', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ ok: false, error: 'Stats failed.' });
+  }
+});
+
+app.get('/founder/accounts', async (req, res) => {
+  try {
+    const founder = await requireFounder(req, res);
+    if (!founder) return;
+    const accounts = await listAccounts();
+    res.json({ ok: true, accounts });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Accounts failed.' });
   }
 });
 

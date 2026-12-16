@@ -286,6 +286,16 @@
     }
     .table tr:last-child td { border-bottom: 0; }
     .mono { font-family: var(--mono); font-size: 12px; color: var(--ink-2); }
+    .account-search {
+      width: min(360px, 100%);
+      margin-bottom: 14px;
+      background: var(--bg);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      padding: 10px 12px;
+      font: 13px var(--sans);
+    }
+    .table td.phone { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
     .funnel { display: grid; gap: 14px; }
     .funnel-step { display: grid; gap: 6px; }
     .funnel-top {
@@ -532,6 +542,10 @@
           Circle health
           <small>People & chats</small>
         </button>
+        <button data-tab="accounts" type="button" id="accountsNav">
+          Accounts
+          <small>Name, place, work, phone</small>
+        </button>
         <button data-tab="activity" type="button">
           Activity
           <small>Connections & chats</small>
@@ -565,6 +579,7 @@
       <div id="err" class="warn hidden"></div>
       <div id="panel-overview"></div>
       <div id="panel-product" class="hidden"></div>
+      <div id="panel-accounts" class="hidden"></div>
       <div id="panel-activity" class="hidden"></div>
       <div id="panel-reports" class="hidden"></div>
       <div id="panel-bugs" class="hidden"></div>
@@ -575,6 +590,9 @@
     const $ = (id) => document.getElementById(id);
     let tab = 'overview';
     let stats = null;
+    let accounts = [];
+    let accountsWarning = '';
+    let accountQuery = '';
     let reports = [];
     let reportFilter = 'open';
     let bugs = [];
@@ -585,6 +603,7 @@
     const titles = {
       overview: ['Today', 'Simple read on whether Circle is growing.'],
       product: ['Circle health', 'How full the network is, and whether people are talking.'],
+      accounts: ['Accounts', 'Every registered account, with name, location, profession, and phone.'],
       activity: ['Activity', 'Live log of Circle bonds, Known links, intros, and chats.'],
       reports: ['Message blocks', 'Notes we blocked that people say were fine — you decide.'],
       bugs: ['Bugs', 'In-app reports — investigate, queue a fix, then mark shipped after deploy.'],
@@ -625,11 +644,13 @@
       $('pageSub').textContent = titles[tab][1];
       show($('panel-overview'), tab === 'overview');
       show($('panel-product'), tab === 'product');
+      show($('panel-accounts'), tab === 'accounts');
       show($('panel-activity'), tab === 'activity');
       show($('panel-reports'), tab === 'reports');
       show($('panel-bugs'), tab === 'bugs');
       if (tab === 'overview') paintOverviewCharts();
       if (tab === 'product') paintProductCharts();
+      if (tab === 'accounts') renderAccounts();
       if (tab === 'activity') renderActivity();
       if (tab === 'bugs') renderBugs();
     }
@@ -1192,6 +1213,82 @@
       return res;
     }
 
+    function professionLine(account) {
+      const role = String(account.profession || '').trim();
+      const company = String(account.company || '').trim();
+      if (role && company) return `${role} · ${company}`;
+      return role || company || '—';
+    }
+
+    function renderAccounts() {
+      const q = accountQuery.trim().toLowerCase();
+      const rows = accounts.filter((a) => {
+        if (!q) return true;
+        return [a.name, a.location, a.profession, a.company, a.phone, a.username]
+          .join(' ')
+          .toLowerCase()
+          .includes(q);
+      });
+      const body = rows.length
+        ? rows.map((a) => `
+            <tr>
+              <td>
+                <strong>${escapeHtml(a.name || 'Member')}</strong>
+                <div class="mono">${escapeHtml(a.username || '')}</div>
+              </td>
+              <td>${escapeHtml(a.location || '—')}</td>
+              <td>${escapeHtml(professionLine(a))}</td>
+              <td class="phone">${escapeHtml(a.phone || '—')}</td>
+              <td class="mono">${a.createdAt ? fmtWhen(a.createdAt) : '—'}</td>
+            </tr>`).join('')
+        : `<tr><td colspan="5">${accountsWarning ? escapeHtml(accountsWarning) : 'No accounts match.'}</td></tr>`;
+      $('panel-accounts').innerHTML = `
+        <div class="panel">
+          <div class="panel-h">
+            <h3>Registered accounts</h3>
+            <span>${num(rows.length)} shown · ${num(accounts.length)} total</span>
+          </div>
+          <div class="panel-b">
+            <input class="account-search" id="accountSearch" type="search" placeholder="Search name, phone, location, or profession" value="${escapeAttr(accountQuery)}" />
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Location</th>
+                  <th>Profession</th>
+                  <th>Phone</th>
+                  <th>Joined</th>
+                </tr>
+              </thead>
+              <tbody>${body}</tbody>
+            </table>
+          </div>
+        </div>`;
+      const search = $('accountSearch');
+      if (search) {
+        search.oninput = () => {
+          accountQuery = search.value;
+          renderAccounts();
+          const again = $('accountSearch');
+          if (again) {
+            again.focus();
+            again.setSelectionRange(again.value.length, again.value.length);
+          }
+        };
+      }
+      const nav = $('accountsNav');
+      if (nav) nav.innerHTML = `Accounts<small>${accounts.length ? accounts.length + ' registered' : 'Name, place, work, phone'}</small>`;
+    }
+
+    async function loadAccounts() {
+      const res = await api('/api/accounts');
+      if (!res.ok) throw new Error(res.error || 'Accounts failed');
+      accounts = res.accounts || [];
+      accountsWarning = res.warning || '';
+      renderAccounts();
+      return res;
+    }
+
     async function loadReports() {
       const res = await api(`/api/gate-reports?status=${encodeURIComponent(reportFilter)}`);
       if (!res.ok) throw new Error(res.error || 'Reports failed');
@@ -1298,8 +1395,8 @@
       show($('loading'), true);
       show($('err'), false);
       try {
-        const [s, r, b] = await Promise.all([loadStats(), loadReports(), loadBugs()]);
-        const warn = s.warning || r.warning || b.warning;
+        const [s, r, b, a] = await Promise.all([loadStats(), loadReports(), loadBugs(), loadAccounts()]);
+        const warn = s.warning || r.warning || b.warning || a.warning;
         if (warn) {
           $('err').textContent = warn;
           show($('err'), true);

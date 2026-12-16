@@ -28,6 +28,8 @@ Or double-click `ops/open.command` in Finder.
 
 ## Activity
 
+**Accounts** lists every registered member: name, location, profession, and phone (`/founder/accounts`).
+
 **Activity** is a live log of Circle bonds, Known links, intros, and chats (`/founder/stats` → `activity`, or `/founder/activity`).
 
 ## Bugs tab
@@ -37,4 +39,4 @@ In-app **Profile → Report a bug** lands here. Use **Investigate** (agent triag
 ## If Reports / Activity / Bugs look empty
 
 Growth KPIs use `/founder/stats` (already on live API).  
-Gate reports, activity, and bug reports need a **Manual Deploy** of circle-api. Until then Ops still loads; those tabs show a deploy notice.
+Gate reports, activity, bug reports, and the accounts list need a **Manual Deploy** of circle-api. Until then Ops still loads; those tabs show a deploy notice.

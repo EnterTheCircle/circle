@@ -3,6 +3,34 @@
  */
 import { query } from './db.js';
 
+/** Registered accounts for the founder KPI console. Never includes password hashes. */
+export async function listAccounts() {
+  const { rows } = await query(
+    `SELECT
+       u.id,
+       COALESCE(NULLIF(p.name, ''), u.name, '') AS name,
+       COALESCE(p.location, '') AS location,
+       COALESCE(p.profession, '') AS profession,
+       COALESCE(p.company, '') AS company,
+       COALESCE(u.phone, '') AS phone,
+       COALESCE(u.username, '') AS username,
+       u.created_at
+     FROM users u
+     LEFT JOIN profiles p ON p.user_id = u.id
+     ORDER BY u.created_at DESC`
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name || '',
+    location: r.location || '',
+    profession: r.profession || '',
+    company: r.company || '',
+    phone: r.phone || '',
+    username: r.username || '',
+    createdAt: r.created_at,
+  }));
+}
+
 const EXCLUDE = `LOWER(username) NOT IN ('founder','suryakanna','suryakhanna')`;
 
 /**
