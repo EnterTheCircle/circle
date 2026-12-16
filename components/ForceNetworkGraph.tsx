@@ -33,8 +33,8 @@ import { avatarSource } from '@/lib/avatars';
 import { orbitFirstLabel } from '@/lib/inputLimits';
 import { layerIsKnown, ORBIT_LAYER_RING } from '@/lib/orbitVisual';
 
-/** Shift orbit optical center upward (px). Raise this to move the constellation higher. */
-const ORBIT_VIEW_LIFT = 40;
+/** Space above the orbit, under the updates line. */
+const ORBIT_TOP_PAD = 14;
 
 function nowMs() {
   return Date.now();
@@ -46,6 +46,8 @@ type Props = {
   height?: number;
   focusId?: string;
   highlightId?: string | null;
+  /** Keep the lowest names above the orbit legend. */
+  bottomReserve?: number;
   /** New Circle bond — pulse the spoke to this person for a few seconds. */
   celebrateId?: string | null;
   mePerson?: Person;
@@ -70,6 +72,10 @@ type SimNode = {
   empty?: boolean;
   /** During re-center: only these move; others stay frozen. */
   active?: boolean;
+  /** Settled orbit radius — Circle, Known rings, invite seats. */
+  ringR?: number;
+  /** How many nodes share this Known ring (label density). */
+  ringCount?: number;
 };
 
 type SimEdge = {
@@ -218,7 +224,46 @@ function emptySeatPerson(i: number): Person {
   };
 }
 
-/** Inner ring: real Circle people + invite seats, evenly spaced. Known stays outer. */
+const R_CIRCLE = 128;
+const R_DRILL = 130;
+const KNOWN_RING_RADII = [208, 268, 328];
+const KNOWN_RING_CAPS = [10, 14, 18];
+const R_YOU = 74;
+const R_CIRCLE_NODE = 60;
+const R_KNOWN_NODE = 46;
+const R_KNOWN_NODE_DENSE = 38;
+const R_EMPTY = 48;
+const R_SECOND = 28;
+/** Warm host ring — their Circle, not your gold. */
+const HOST_RING = '#E4D2A8';
+const RAIL_IVORY = 'rgba(228, 210, 168, 0.72)';
+
+function knownRingPlan(count: number): { r: number; n: number }[] {
+  const plan: { r: number; n: number }[] = [];
+  let left = Math.max(0, count);
+  for (let ring = 0; left > 0; ring++) {
+    const r =
+      ring < KNOWN_RING_RADII.length
+        ? KNOWN_RING_RADII[ring]
+        : KNOWN_RING_RADII[KNOWN_RING_RADII.length - 1] + (ring - KNOWN_RING_RADII.length + 1) * 54;
+    const cap = ring < KNOWN_RING_CAPS.length ? KNOWN_RING_CAPS[ring] : 20;
+    const n = Math.min(left, cap);
+    plan.push({ r, n });
+    left -= n;
+  }
+  return plan;
+}
+
+function emptySeatCount(directs: number, known: number) {
+  if (directs >= 8) return 0;
+  const room = 8 - directs;
+  if (directs === 0 && known === 0) return Math.min(6, room);
+  if (known >= 12) return Math.min(1, room);
+  if (known >= 6) return Math.min(2, room);
+  return Math.max(1, Math.min(room, 6 - directs));
+}
+
+/** Inner ring: Circle people + invite seats. Known fills outer rings as it grows. */
 function placeSettledRoot(
   directs: { id: string }[],
   known: { id: string }[],
@@ -228,8 +273,6 @@ function placeSettledRoot(
 ) {
   const directPos = new Map<string, { x: number; y: number }>();
   const emptyPos: { i: number; x: number; y: number }[] = [];
-  /** Primary Circle ring radius — keep in sync with SVG orbit rails. */
-  const R1 = 118;
   const total = Math.max(directs.length + emptyCount, 1);
   const personAt = new Set<number>();
   if (directs.length) {
@@ -241,49 +284,86 @@ function placeSettledRoot(
   }
   let pi = 0;
   let ei = 0;
+  // Two Circle people otherwise stack into a vertical pole through You.
+  const startAng =
+    directs.length === 2 && emptyCount === 0 ? -Math.PI / 2 + Math.PI / 5 : -Math.PI / 2;
   for (let i = 0; i < total; i++) {
-    const ang = (i / total) * Math.PI * 2 - Math.PI / 2;
-    const x = cx + Math.cos(ang) * R1;
-    const y = cy + Math.sin(ang) * R1;
+    const ang = (i / total) * Math.PI * 2 + startAng;
+    const x = cx + Math.cos(ang) * R_CIRCLE;
+    const y = cy + Math.sin(ang) * R_CIRCLE;
     if (personAt.has(i) && pi < directs.length) {
       directPos.set(directs[pi++].id, { x, y });
     } else {
       emptyPos.push({ i: ei++, x, y });
     }
   }
-  const knownPos = new Map<string, { x: number; y: number }>();
-  const R_KNOWN = 195;
-  const knownBias = Math.PI / Math.max(directs.length * 2, 2);
-  known.forEach((k, i) => {
-    const ang =
-      (i / Math.max(known.length, 1)) * Math.PI * 2 - Math.PI / 2 + knownBias;
-    knownPos.set(k.id, {
-      x: cx + Math.cos(ang) * R_KNOWN,
-      y: cy + Math.sin(ang) * R_KNOWN,
-    });
+  const knownPos = new Map<string, { x: number; y: number; r: number; n: number }>();
+  const plan = knownRingPlan(known.length);
+  const knownBias = Math.PI / Math.max(directs.length * 2, 4);
+  let cursor = 0;
+  plan.forEach((ring, ringIndex) => {
+    const stagger = ringIndex * (Math.PI / Math.max(ring.n, 1));
+    for (let i = 0; i < ring.n; i++) {
+      const person = known[cursor++];
+      if (!person) return;
+      const ang =
+        (i / Math.max(ring.n, 1)) * Math.PI * 2 - Math.PI / 2 + knownBias + stagger;
+      knownPos.set(person.id, {
+        x: cx + Math.cos(ang) * ring.r,
+        y: cy + Math.sin(ang) * ring.r,
+        r: ring.r,
+        n: ring.n,
+      });
+    }
   });
   return { directPos, knownPos, emptyPos };
 }
 
-function fitCam(nodes: SimNode[], vw: number, vh: number, world: number): Cam {
-  if (!nodes.length) return { x: world / 2, y: world / 2, scale: 1 };
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  let maxY = -Infinity;
+/** Vertical center of the open band between the updates line and the legend. */
+function orbitAnchorY(vh: number, bottomReserve: number) {
+  const bottom = Math.max(0, bottomReserve);
+  return ORBIT_TOP_PAD + Math.max(80, vh - ORBIT_TOP_PAD - bottom) / 2;
+}
+
+function orbitHalfHeight(vh: number, bottomReserve: number) {
+  return Math.max(72, (vh - ORBIT_TOP_PAD - Math.max(0, bottomReserve)) / 2);
+}
+
+function orbitReach(nodes: SimNode[], cx: number, cy: number) {
+  let reachX = 96;
+  let reachY = 96;
   for (const n of nodes) {
-    const r = (n.r || 28) + (n.empty ? 4 : 16);
-    minX = Math.min(minX, n.x - r);
-    maxX = Math.max(maxX, n.x + r);
-    minY = Math.min(minY, n.y - r);
-    maxY = Math.max(maxY, n.y + r + 14);
+    const label = n.empty ? 12 : n.degree === 0 ? 22 : 28;
+    const pad = (n.r || 28) + (n.empty ? 8 : 12);
+    reachX = Math.max(reachX, Math.abs(n.x - cx) + pad);
+    reachY = Math.max(reachY, Math.abs(n.y - cy) + pad + label);
   }
-  const cx = (minX + maxX) / 2;
-  const cy = (minY + maxY) / 2;
-  const w = Math.max(120, maxX - minX);
-  const h = Math.max(120, maxY - minY);
-  const scale = Math.min(1.08, (vw - 28) / w, (vh - 40) / h);
-  return { x: cx, y: cy, scale: Math.max(0.78, scale) };
+  return { reachX, reachY };
+}
+
+function snapToRing(x: number, y: number, cx: number, cy: number, ring: number) {
+  const dx = x - cx;
+  const dy = y - cy;
+  const dist = Math.hypot(dx, dy) || 1;
+  return { x: cx + (dx / dist) * ring, y: cy + (dy / dist) * ring };
+}
+
+function fitCam(
+  nodes: SimNode[],
+  vw: number,
+  vh: number,
+  world: number,
+  bottomReserve: number
+): Cam {
+  if (!nodes.length) return { x: world / 2, y: world / 2, scale: 1 };
+  const ego = nodes.find((n) => n.degree === 0) || nodes[0];
+  const cx = ego.x;
+  const cy = ego.y;
+  const { reachX, reachY } = orbitReach(nodes, cx, cy);
+  const halfW = Math.max(88, vw / 2 - 12);
+  const halfH = orbitHalfHeight(vh, bottomReserve);
+  const scale = Math.min(2.15, halfW / reachX, halfH / reachY);
+  return { x: cx, y: cy, scale: Math.max(0.42, scale) };
 }
 
 function buildStars(world: number, count = 110) {
@@ -344,7 +424,7 @@ function buildGraph(
       z: degree === 0 ? 1 : degree === 1 ? 0.8 : 0.28,
       vx: 0,
       vy: 0,
-      r: degree === 0 ? 48 : degree === 1 ? 34 : 19,
+      r: degree === 0 ? R_YOU : degree === 1 ? R_CIRCLE_NODE : R_SECOND,
       viaName: opts?.viaName,
       active: true,
     };
@@ -383,19 +463,21 @@ function buildGraph(
     );
     const ring: { kind: 'me' | 'person'; person?: Person }[] = [{ kind: 'me' }];
     theirs.forEach((p) => ring.push({ kind: 'person', person: p }));
-    const emptyCount = Math.max(0, 8 - ring.length);
-    const total = ring.length + emptyCount;
+    // Their orbit is theirs — invite seats belong on your own Circle only.
+    const total = Math.max(ring.length, 1);
+    core.ringR = 0;
     ring.forEach((slot, i) => {
-      const ang = (i / Math.max(total, 1)) * Math.PI * 2 - Math.PI / 2;
-      const x = cx + Math.cos(ang) * 120;
-      const y = cy + Math.sin(ang) * 120;
+      const ang = (i / total) * Math.PI * 2 - Math.PI / 2;
+      const x = cx + Math.cos(ang) * R_DRILL;
+      const y = cy + Math.sin(ang) * R_DRILL;
       if (slot.kind === 'me') {
-        addNode({ ...you, id: 'me', degree: 1, layer: 'circle' }, 1, { x, y });
+        const me = addNode({ ...you, id: 'me', degree: 1, layer: 'circle' }, 1, { x, y });
+        me.ringR = R_DRILL;
         pushEdge({ a: core.id, b: 'me', strength: 1, kind: 1 });
         return;
       }
       const p = slot.person!;
-      addNode(
+      const n = addNode(
         {
           ...p,
           degree: 2,
@@ -406,38 +488,26 @@ function buildGraph(
         1,
         { viaName: egoPerson.firstName, x, y }
       );
+      n.ringR = R_DRILL;
       pushEdge({ a: core.id, b: p.id, strength: 1, kind: 1 });
     });
-    for (let i = 0; i < emptyCount; i++) {
-      const idx = ring.length + i;
-      const ang = (idx / Math.max(total, 1)) * Math.PI * 2 - Math.PI / 2;
-      const seat = emptySeatPerson(i);
-      const n = addNode(seat, 1, {
-        x: cx + Math.cos(ang) * 120,
-        y: cy + Math.sin(ang) * 120,
-      });
-      n.empty = true;
-      n.r = 28;
-      n.z = 0.2;
-      n.vx = 0;
-      n.vy = 0;
-      pushEdge({ a: core.id, b: seat.id, strength: 0.2, kind: 3 });
-    }
 
     return { nodes, edges, egoName: egoPerson.firstName };
   }
 
-  // —— Root: live Circle + Known, plus invite seats so the ring isn’t a thin line ——
-  const emptyCount = Math.max(1, 8 - rootDirects.length);
+  // —— Root: live Circle + Known, plus invite seats on your own orbit. ——
+  const emptyCount = emptySeatCount(rootDirects.length, rootKnown.length);
   const settled = placeSettledRoot(rootDirects, rootKnown, emptyCount, cx, cy);
   const core = addNode({ ...you, id: 'me' }, 0, { x: cx, y: cy });
+  core.ringR = 0;
   rootDirects.forEach((p) => {
     const pos = settled.directPos.get(p.id);
-    addNode(
+    const n = addNode(
       { ...p, degree: 1, layer: 'circle' },
       1,
       pos ? { x: pos.x, y: pos.y } : undefined
     );
+    n.ringR = R_CIRCLE;
     pushEdge({ a: core.id, b: p.id, strength: 1, kind: 1 });
   });
   rootKnown.forEach((p) => {
@@ -447,16 +517,19 @@ function buildGraph(
       1,
       pos ? { x: pos.x, y: pos.y } : undefined
     );
-    n.r = 26;
+    n.r = (pos?.n || 1) > 10 ? R_KNOWN_NODE_DENSE : R_KNOWN_NODE;
     n.z = 0.45;
+    n.ringR = pos?.r || KNOWN_RING_RADII[0];
+    n.ringCount = pos?.n || rootKnown.length;
     pushEdge({ a: core.id, b: p.id, strength: 0.55, kind: 2 });
   });
   settled.emptyPos.forEach((pos) => {
     const seat = emptySeatPerson(pos.i);
     const n = addNode(seat, 1, { x: pos.x, y: pos.y });
     n.empty = true;
-    n.r = 28;
+    n.r = R_EMPTY;
     n.z = 0.2;
+    n.ringR = R_CIRCLE;
     n.vx = 0;
     n.vy = 0;
     pushEdge({ a: core.id, b: seat.id, strength: 0.2, kind: 3 });
@@ -477,6 +550,7 @@ export function ForceNetworkGraph({
   onOpenProfile,
   onInvite,
   includeReach = true,
+  bottomReserve = 0,
 }: Props) {
   // Subscribe so orbit rebuilds when /me/network lands (Discover already did).
   const { networkFirst, networkSecond, knownPeople, fetchPersonCircle } = useApp();
@@ -558,7 +632,7 @@ export function ForceNetworkGraph({
     return ids.join(',');
   }, [networkFirst, networkSecond, knownPeople, drillExtra]);
 
-  const graphKey = `galaxy-drill|${drillId || 'root'}|${includeReach}|${world}|${vw}x${vh}|${mePerson?.name || ''}|${networkSig}`;
+  const graphKey = `galaxy-drill|${drillId || 'root'}|${includeReach}|${world}|${vw}x${vh}|${bottomReserve}|${mePerson?.name || ''}|${networkSig}`;
   const stars = useMemo(() => buildStars(world), [world]);
   /** After load/drill, keep forces asleep until user pans or taps. */
   const asleepRef = useRef(true);
@@ -584,7 +658,7 @@ export function ForceNetworkGraph({
       n.active = true;
     });
     setGraph({ key: graphKey, nodes: built.nodes, edges: built.edges });
-    setCam(fitCam(built.nodes, vw, vh, world));
+    setCam(fitCam(built.nodes, vw, vh, world, bottomReserve));
     setSelectedId(null);
     setFrozenIds(null);
   }
@@ -826,18 +900,13 @@ export function ForceNetworkGraph({
       // Root orbit: keep Circle + seats locked to the visual ring (mockup geometry).
       // Dragged bubbles keep their new angle; radius eases back onto the rail.
       if (!drillId) {
-        const RING = 118;
         nodes.forEach((n) => {
           if (n.degree !== 1) return;
-          if (!(n.empty || n.person.layer === 'circle')) return;
           if (n.id === draggingId) return;
-          const dx = n.x - cx;
-          const dy = n.y - cy;
-          const dist = Math.hypot(dx, dy) || 1;
-          const tx = cx + (dx / dist) * RING;
-          const ty = cy + (dy / dist) * RING;
-          n.x += (tx - n.x) * 0.35;
-          n.y += (ty - n.y) * 0.35;
+          const RING = n.ringR || (n.person.layer === 'known' ? KNOWN_RING_RADII[0] : R_CIRCLE);
+          const snapped = snapToRing(n.x, n.y, cx, cy, RING);
+          n.x += (snapped.x - n.x) * 0.35;
+          n.y += (snapped.y - n.y) * 0.35;
           n.vx *= 0.5;
           n.vy *= 0.5;
         });
@@ -924,8 +993,8 @@ export function ForceNetworkGraph({
         return;
       }
       const PINCH_SENSITIVITY = 0.3;
-      const SCALE_MIN = 0.55;
-      const SCALE_MAX = 1.85;
+      const SCALE_MIN = 0.42;
+      const SCALE_MAX = 2.45;
       const MAX_STEP = 0.06;
       const rawRatio = d / pinch0.current;
       const eased = 1 + (rawRatio - 1) * PINCH_SENSITIVITY;
@@ -1028,21 +1097,17 @@ export function ForceNetworkGraph({
       if (onRoot && live.degree === 1 && !isKnown) {
         const cx = world / 2;
         const cy = world / 2;
-        const RING = 118;
-        const dx = x - cx;
-        const dy = y - cy;
-        const dist = Math.hypot(dx, dy) || 1;
-        x = cx + (dx / dist) * RING;
-        y = cy + (dy / dist) * RING;
+        const RING = live.ringR || R_CIRCLE;
+        const snapped = snapToRing(x, y, cx, cy, RING);
+        x = snapped.x;
+        y = snapped.y;
       } else if (onRoot && isKnown) {
         const cx = world / 2;
         const cy = world / 2;
-        const R_KNOWN = 195;
-        const dx = x - cx;
-        const dy = y - cy;
-        const dist = Math.hypot(dx, dy) || 1;
-        x = cx + (dx / dist) * R_KNOWN;
-        y = cy + (dy / dist) * R_KNOWN;
+        const RING = live.ringR || KNOWN_RING_RADII[0];
+        const snapped = snapToRing(x, y, cx, cy, RING);
+        x = snapped.x;
+        y = snapped.y;
       } else {
         const pad = 48;
         x = Math.min(world - pad, Math.max(pad, x));
@@ -1120,7 +1185,7 @@ export function ForceNetworkGraph({
           transformOrigin: 'top left',
           transform: [
             { translateX: vw / 2 - cam.x * cam.scale },
-            { translateY: vh / 2 - ORBIT_VIEW_LIFT - cam.y * cam.scale },
+            { translateY: orbitAnchorY(vh, bottomReserve) - cam.y * cam.scale },
             { scale: cam.scale },
           ],
         }}
@@ -1133,9 +1198,9 @@ export function ForceNetworkGraph({
               <Stop offset="100%" stopColor={Colors.accent} stopOpacity="0" />
             </RadialGradient>
             <RadialGradient id="hostGlow" cx="50%" cy="50%" r="50%">
-              <Stop offset="0%" stopColor={ORBIT_LAYER_RING.circle} stopOpacity="0.26" />
-              <Stop offset="45%" stopColor={ORBIT_LAYER_RING.circle} stopOpacity="0.08" />
-              <Stop offset="100%" stopColor={ORBIT_LAYER_RING.circle} stopOpacity="0" />
+              <Stop offset="0%" stopColor={HOST_RING} stopOpacity="0.28" />
+              <Stop offset="45%" stopColor={HOST_RING} stopOpacity="0.08" />
+              <Stop offset="100%" stopColor={HOST_RING} stopOpacity="0" />
             </RadialGradient>
           </Defs>
           {/* Sparse starfield — quiet constellation. */}
@@ -1150,26 +1215,41 @@ export function ForceNetworkGraph({
             />
           ))}
 
-          {/* At most two subtle rails — never compete with nodes. */}
+          {/* Rails sit inside the faces so the ring never cuts through people. */}
           {egoNode
-            ? (drillId ? [120] : [118, 188]).map((r) => (
-                <Circle
-                  key={`ring-${r}`}
-                  cx={egoNode.x}
-                  cy={egoNode.y}
-                  r={r}
-                  fill="none"
-                  stroke={drillId ? ORBIT_LAYER_RING.circle : 'rgba(244,240,232,0.55)'}
-                  strokeWidth={drillId ? 1.15 : 0.6}
-                  opacity={drillId ? 0.34 : r === 118 ? 0.12 : 0.07}
-                />
-              ))
+            ? (drillId
+                ? [R_DRILL]
+                : Array.from(
+                    new Set(
+                      nodes
+                        .map((n) => n.ringR)
+                        .filter((r): r is number => typeof r === 'number' && r > 0)
+                    )
+                  ).sort((a, b) => a - b)
+              ).map((ringR) => {
+                const r = Math.max(
+                  58,
+                  ringR - (ringR === R_CIRCLE || ringR === R_DRILL ? 28 : 22)
+                );
+                return (
+                  <Circle
+                    key={`ring-${ringR}`}
+                    cx={egoNode.x}
+                    cy={egoNode.y}
+                    r={r}
+                    fill="none"
+                    stroke={drillId ? RAIL_IVORY : ringR === R_CIRCLE ? RAIL_IVORY : ORBIT_LAYER_RING.known}
+                    strokeWidth={drillId ? 1.05 : ringR === R_CIRCLE ? 0.95 : 0.6}
+                    opacity={drillId ? 0.42 : ringR === R_CIRCLE ? 0.26 : 0.12}
+                  />
+                );
+              })
             : null}
           {egoNode ? (
             <Circle
               cx={egoNode.x}
               cy={egoNode.y}
-              r={64}
+              r={84}
               fill={drillId ? 'url(#hostGlow)' : 'url(#egoGlow)'}
               opacity={1}
             />
@@ -1229,7 +1309,7 @@ export function ForceNetworkGraph({
                         : isEmptySpoke
                           ? 0.9
                           : isDirect
-                            ? 1.85
+                            ? 1.35
                             : 0.85
                 }
                 // Circle = solid. Known + empty seats = dashed grey.
@@ -1247,8 +1327,8 @@ export function ForceNetworkGraph({
                         : isEmptySpoke
                           ? 0.28
                           : isDirect
-                            ? 0.82
-                            : 0.28
+                            ? 0.58
+                            : Math.max(0.14, 0.32 - knownPeople.length * 0.006)
                 }
                 strokeLinecap="round"
               />
@@ -1258,9 +1338,9 @@ export function ForceNetworkGraph({
 
         {sorted.map((n) => {
           if (n.empty) {
-            const draw = 36;
-            const hit = 48;
-            const glowSize = 52;
+            const draw = 60;
+            const hit = 72;
+            const glowSize = 68;
             const glowSeat = promptKnown && n.id === 'empty-seat-0';
             return (
               <Pressable
@@ -1307,13 +1387,13 @@ export function ForceNetworkGraph({
                           borderRadius: glowSize / 2,
                           opacity: knownPulse.interpolate({
                             inputRange: [0, 1],
-                            outputRange: [0.45, 1],
+                            outputRange: [0.35, 0.85],
                           }),
                           transform: [
                             {
                               scale: knownPulse.interpolate({
                                 inputRange: [0, 1],
-                                outputRange: [1, 1.28],
+                                outputRange: [1, 1.08],
                               }),
                             },
                           ],
@@ -1339,7 +1419,7 @@ export function ForceNetworkGraph({
                 </View>
                 {glowSeat ? (
                   <Text pointerEvents="none" style={styles.knownPrompt}>
-                    Add Known
+                    Add
                   </Text>
                 ) : null}
               </Pressable>
@@ -1352,27 +1432,29 @@ export function ForceNetworkGraph({
           const isCircleDirect = n.degree === 1 && !isKnown && !isDrilledYou;
           const isSecond = n.degree === 2;
           const draw = n.r * (isKnown || isSecond ? 0.92 : 0.88 + n.z * 0.22);
-          const hit = Math.max(draw, isKnown || isSecond ? 40 : 48);
+          const hit = Math.max(draw, isKnown || isSecond ? 46 : 54);
           const celebrating = !!celebrateId && n.id === celebrateId;
           const hot =
             celebrating || highlightId === n.id || selectedId === n.id;
           const hidden = isIdentityHidden(n.person);
           const isFrozen = !!(frozen && !frozen.has(n.id));
-          // Gold only on You. Someone else’s circle center stays emerald.
+          // Gold = You. Champagne = their Circle center. Emerald = your Circle people.
           const ring =
             (!drillId && n.degree === 0) || isDrilledYou
               ? Colors.accent
-              : isHost || isCircleDirect
-                ? ORBIT_LAYER_RING.circle
-                : isKnown
-                  ? ORBIT_LAYER_RING.known
-                  : ORBIT_LAYER_RING.known;
+              : isHost
+                ? HOST_RING
+                : isCircleDirect
+                  ? ORBIT_LAYER_RING.circle
+                  : isKnown
+                    ? ORBIT_LAYER_RING.known
+                    : ORBIT_LAYER_RING.known;
           const celebrateScale = celebrating
             ? 1 + 0.06 * (0.5 + 0.5 * Math.sin(t * 7.5))
             : 1;
 
           const isYou = n.degree === 0 || n.id === 'me';
-          const touch = Math.max(hit, isDrilledYou ? 64 : 56);
+          const touch = Math.max(hit, isDrilledYou ? 70 : 62);
           const a11y = isDrilledYou
             ? 'You · in their Circle'
             : hidden
@@ -1400,18 +1482,19 @@ export function ForceNetworkGraph({
                   : isCircleDirect
                     ? 0.95
                     : isKnown
-                      ? 0.62
+                      ? 0.78
                       : 0.42,
             transform: celebrating ? [{ scale: celebrateScale }] : undefined,
           };
 
           let labelLx = 0;
           let labelLy = draw / 2 + 10;
+          const knownDense = isKnown && (n.ringCount || 0) > 8;
           const showMain =
             n.degree === 0 ||
             isDrilledYou ||
             isCircleDirect ||
-            (isKnown && !isFrozen) ||
+            (isKnown && !isFrozen && (!knownDense || hot)) ||
             hot;
           const showSecond = !showMain && isSecond && (hot || n.z > 0.4) && !isFrozen;
           if (showMain || showSecond) {
@@ -1420,8 +1503,14 @@ export function ForceNetworkGraph({
               const dy = n.y - egoNode.y;
               const len = Math.hypot(dx, dy) || 1;
               const dist = draw / 2 + 14;
-              labelLx = (dx / len) * dist;
-              labelLy = (dy / len) * dist;
+              // Side names sit under the face so a wider orbit keeps them on screen.
+              if (Math.abs(dx) > Math.abs(dy) * 0.72) {
+                labelLx = 0;
+                labelLy = draw / 2 + 12;
+              } else {
+                labelLx = (dx / len) * dist;
+                labelLy = (dy / len) * dist;
+              }
             }
           }
           const caption = isDrilledYou
@@ -1457,16 +1546,20 @@ export function ForceNetworkGraph({
                     shadowColor:
                       (!drillId && n.degree === 0) || isDrilledYou
                         ? Colors.accent
-                        : isHost || isCircleDirect
-                          ? ORBIT_LAYER_RING.circle
-                          : 'transparent',
+                        : isHost
+                          ? HOST_RING
+                          : isCircleDirect
+                            ? ORBIT_LAYER_RING.circle
+                            : 'transparent',
                     shadowOpacity: isFrozen
                       ? 0
                       : (!drillId && n.degree === 0) || isDrilledYou
                         ? 0.45
-                        : isHost || isCircleDirect
-                          ? 0.32
-                          : 0,
+                        : isHost
+                          ? 0.34
+                          : isCircleDirect
+                            ? 0.28
+                            : 0,
                     shadowRadius:
                       (!drillId && n.degree === 0) || isDrilledYou
                         ? 14
@@ -1478,17 +1571,22 @@ export function ForceNetworkGraph({
                           borderColor: Colors.accent,
                           borderWidth: 2.4,
                         }
-                      : isHost || isCircleDirect
+                      : isHost
                         ? {
-                            borderColor: ORBIT_LAYER_RING.circle,
-                            borderWidth: 2,
+                            borderColor: HOST_RING,
+                            borderWidth: 2.2,
                           }
-                        : isKnown
+                        : isCircleDirect
                           ? {
-                              borderColor: ORBIT_LAYER_RING.known,
-                              borderWidth: 1.15,
+                              borderColor: ORBIT_LAYER_RING.circle,
+                              borderWidth: 2,
                             }
-                          : null),
+                          : isKnown
+                            ? {
+                                borderColor: ORBIT_LAYER_RING.known,
+                                borderWidth: 1.15,
+                              }
+                            : null),
                   },
                 ]}
               >
@@ -1512,8 +1610,8 @@ export function ForceNetworkGraph({
                     isKnown || showSecond ? styles.labelDim : styles.label,
                     styles.labelOut,
                     {
-                      left: touch / 2 + labelLx - 54,
-                      top: touch / 2 + labelLy - 7,
+                      left: touch / 2 + labelLx - 66,
+                      top: touch / 2 + labelLy - 8,
                     },
                   ]}
                   numberOfLines={1}
@@ -1590,7 +1688,7 @@ const styles = StyleSheet.create({
   },
   emptyPlus: {
     color: 'rgba(119,115,109,0.9)',
-    fontSize: 20,
+    fontSize: 28,
     fontWeight: '300',
     marginTop: -1,
   },
@@ -1604,43 +1702,43 @@ const styles = StyleSheet.create({
   },
   knownGlow: {
     position: 'absolute',
-    borderWidth: 2,
-    borderColor: Colors.accent,
-    backgroundColor: 'rgba(214,180,119,0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.7)',
+    backgroundColor: 'rgba(214,180,119,0.08)',
     shadowColor: Colors.accent,
-    shadowOpacity: 0.9,
-    shadowRadius: 12,
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
     shadowOffset: { width: 0, height: 0 },
-    elevation: 8,
+    elevation: 3,
   },
   knownPrompt: {
     position: 'absolute',
-    top: 58,
-    width: 88,
-    left: -20,
+    top: 62,
+    width: 64,
+    left: -8,
     textAlign: 'center',
     color: Colors.accent,
     fontFamily: Fonts.sansSemi,
-    fontSize: 10,
+    fontSize: 11,
   },
   photo: { width: '100%', height: '100%', borderRadius: 999 },
-  photoDim: { opacity: 0.72 },
+  photoDim: { opacity: 0.9 },
   q: { color: '#F8FAFC', fontWeight: '700', fontSize: 16 },
   label: {
     color: 'rgba(245,236,220,0.95)',
     fontFamily: Fonts.sansSemi,
-    fontSize: 10,
-    width: 108,
+    fontSize: 13,
+    width: 132,
     textAlign: 'center',
     textShadowColor: 'rgba(2,6,23,0.95)',
     textShadowRadius: 6,
     textShadowOffset: { width: 0, height: 1 },
   },
   labelDim: {
-    color: 'rgba(168,162,158,0.8)',
+    color: 'rgba(228, 220, 208, 0.96)',
     fontFamily: Fonts.sansMedium,
-    fontSize: 9,
-    width: 108,
+    fontSize: 12,
+    width: 132,
     textAlign: 'center',
     textShadowColor: 'rgba(2,6,23,0.9)',
     textShadowRadius: 5,

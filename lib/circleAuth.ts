@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, apiEnabled } from './api';
+import { toE164 } from './phoneFormat';
 
 /**
  * Circle auth — uses Render API when EXPO_PUBLIC_API_URL is set,
@@ -149,9 +150,13 @@ export function normalizePhoneDigits(raw: string): string {
 }
 
 export function checkPhone(raw: string): string | null {
-  const digits = normalizePhoneDigits(raw);
-  if (digits.length < 10 || digits.length > 15) {
-    return 'Enter a valid phone number (10–15 digits).';
+  const e164 = toE164(raw);
+  const digits = normalizePhoneDigits(e164 || raw);
+  if (!e164 || digits.length < 10 || digits.length > 15) {
+    return 'Enter a valid phone number.';
+  }
+  if (e164.startsWith('+91') && !/^\+91[6-9]\d{9}$/.test(e164)) {
+    return 'Enter a valid Indian mobile number.';
   }
   return null;
 }
@@ -221,7 +226,7 @@ export async function signUp(input: {
 }): Promise<{ ok: true; session: CircleSession } | { ok: false; error: string }> {
   const firstName = input.firstName.trim();
   const lastName = input.lastName.trim();
-  const phoneRaw = input.phone.trim();
+  const phoneRaw = toE164(input.phone) || input.phone.trim();
   const phoneDigits = normalizePhoneDigits(phoneRaw);
   const password = input.password;
   // Product: Circle Pulse only — ignore any off-app channel from the client.
@@ -343,15 +348,8 @@ export async function signIn(input: {
   const keyDigits = normalizePhoneDigits(raw);
 
   if (apiEnabled) {
-    // Prefer E.164 so server lookup matches signup-stored phones (+1…), not bare 10-digit.
-    const e164 =
-      keyDigits.length === 10
-        ? `+1${keyDigits}`
-        : keyDigits.length === 11 && keyDigits.startsWith('1')
-          ? `+${keyDigits}`
-          : keyDigits.length >= 10
-            ? `+${keyDigits}`
-            : key;
+    // Prefer E.164 so server lookup matches the stored phone, including +91.
+    const e164 = keyDigits.length >= 10 ? toE164(raw) || key : key;
     const res = await api.signin({
       username: keyDigits.length >= 10 ? e164 : key,
       password: input.password,

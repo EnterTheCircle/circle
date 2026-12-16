@@ -29,8 +29,6 @@ import {
 import { Colors, Fonts, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import CircleWeb from '@/components/web/CirclePage';
-import { EmptyStateCoach } from '@/components/EmptyStateCoach';
-import { FirstSessionQuest } from '@/components/FirstSessionQuest';
 import { PremiumBackdrop } from '@/components/PremiumBackdrop';
 import {
   allowsIntroRequests,
@@ -119,13 +117,13 @@ function CircleNative() {
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(helpPulse, {
-          toValue: 1.22,
-          duration: 700,
+          toValue: 1.08,
+          duration: 900,
           useNativeDriver: NATIVE,
         }),
         Animated.timing(helpPulse, {
           toValue: 1,
-          duration: 700,
+          duration: 900,
           useNativeDriver: NATIVE,
         }),
       ])
@@ -181,7 +179,12 @@ function CircleNative() {
 
   const bottomClear = Math.max(insets.bottom, 8) + TAB_CLEARANCE;
   const globePadBottom = preview ? 0 : bottomClear - 48;
-  // Size the orbit to the space left under the first-session cards.
+  const legendBottom = Math.max(insets.bottom, 8) + 124;
+  const legendHeight = 58;
+  // Legend sits over the lower graph. Keep the orbit in the open band above it.
+  const orbitBottomReserve = preview
+    ? 16
+    : Math.max(24, legendBottom + legendHeight - globePadBottom);
   // A full-window height pushes You down onto the tab bar.
   const forceGraphW = globeBox.w > 0 ? globeBox.w : Math.floor(winW);
   const forceGraphH = Math.max(
@@ -292,9 +295,6 @@ function CircleNative() {
         </View>
       </View>
 
-      {focusId === 'me' && !preview ? <FirstSessionQuest /> : null}
-      {focusId === 'me' && !preview ? <EmptyStateCoach /> : null}
-
       <View
         style={[styles.globeArea, { paddingBottom: globePadBottom }]}
         onLayout={(e) => {
@@ -306,6 +306,7 @@ function CircleNative() {
         <ForceNetworkGraph
           width={forceGraphW}
           height={forceGraphH}
+          bottomReserve={orbitBottomReserve}
           focusId={focusId}
           highlightId={celebrateId || preview?.id}
           celebrateId={celebrateId}
@@ -546,10 +547,10 @@ const styles = StyleSheet.create({
   },
   iconBtnPulse: {
     borderWidth: 1,
-    borderColor: 'rgba(214,180,119,0.55)',
-    backgroundColor: 'rgba(214,180,119,0.16)',
+    borderColor: 'rgba(214,180,119,0.7)',
+    backgroundColor: 'rgba(214,180,119,0.12)',
   },
-  tourMark: { color: Colors.accent, fontSize: 15, fontWeight: '700' },
+  tourMark: { color: Colors.accent, fontSize: 16, fontWeight: '600' },
   bell: {
     width: 34,
     height: 34,

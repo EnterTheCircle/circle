@@ -12,7 +12,7 @@ import { defaultAvatar, initialsFromName } from '@/constants/mockData';
 import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { hasRealPhoto, toShareablePhoto } from '@/lib/avatars';
-import { formatPhoneMask } from '@/lib/phoneFormat';
+import { PhoneField } from '@/components/PhoneField';
 import { pickProfilePhoto } from '@/lib/pickProfilePhoto';
 import {
   formatOpenTo,
@@ -245,17 +245,10 @@ export default function SetupProfileScreen() {
         autoCapitalize="words"
       />
       <LocationPicker value={location} onChange={setLocation} label="Location *" />
-      <Field
-        label="Phone"
-        value={phone}
-        onChangeText={(t) => setPhone(formatPhoneMask(t))}
-        placeholder="(555) 000-0000"
-        keyboardType="phone-pad"
-        maxLength={LIMITS.phone}
-        autoComplete="tel"
-        textContentType="telephoneNumber"
-        autoCapitalize="none"
-      />
+      <View style={styles.field}>
+        <Text style={styles.label}>Phone</Text>
+        <PhoneField value={phone} onChange={setPhone} />
+      </View>
       <Field
         label="Languages"
         value={languages}

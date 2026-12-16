@@ -44,14 +44,25 @@ export function phoneDigits(raw) {
   return String(raw || '').replace(/\D/g, '');
 }
 
-/** E.164 — assumes US (+1) when 10 digits. */
+/**
+ * E.164. A leading + keeps the country the person chose, including India +91.
+ * Bare 10-digit numbers stay US so existing accounts still match.
+ */
 export function toE164(raw) {
-  const d = phoneDigits(raw);
+  const trimmed = String(raw || '').trim();
+  const d = phoneDigits(trimmed);
   if (!d) return '';
+  if (trimmed.startsWith('+')) return d.length >= 8 && d.length <= 15 ? `+${d}` : '';
+  if (d.startsWith('00') && d.length > 10) {
+    const rest = d.slice(2);
+    return rest.length >= 8 && rest.length <= 15 ? `+${rest}` : '';
+  }
   if (d.length === 10) return `+1${d}`;
   if (d.startsWith('1') && d.length === 11) return `+${d}`;
-  if (String(raw).trim().startsWith('+')) return `+${d}`;
-  return `+${d}`;
+  if (d.length === 11 && d.startsWith('0') && /^[6-9]/.test(d.slice(1))) return `+91${d.slice(1)}`;
+  if (d.length === 12 && d.startsWith('91') && /^[6-9]/.test(d.slice(2))) return `+${d}`;
+  if (d.length >= 8 && d.length <= 15) return `+${d}`;
+  return '';
 }
 
 function basicAuthHeader() {
@@ -111,6 +122,9 @@ function friendlyTwilioError(data, fallback) {
     /invalid parameter\s*[`'"]?to/i.test(String(fallback || data?.message || ''))
   ) {
     return 'That phone number cannot receive a text. Use a mobile number that can get SMS.';
+  }
+  if (code === 60605) {
+    return 'Texts to that country are turned off right now.';
   }
   if (code === 20003) {
     return 'Twilio rejected the request (auth or compliance). Check account credentials.';

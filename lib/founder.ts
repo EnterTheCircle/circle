@@ -20,7 +20,8 @@ export const FOUNDER = {
 } as const;
 
 export function isFounderPhone(phone: string | null | undefined) {
-  return normalizePhone(phone || '') === FOUNDER.phone;
+  const digits = normalizePhone(phone || '');
+  return digits === FOUNDER.phone || digits === `1${FOUNDER.phone}`;
 }
 
 export function isFounderUsername(username: string | null | undefined) {

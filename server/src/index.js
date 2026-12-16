@@ -553,16 +553,11 @@ app.post('/auth/signup', async (req, res) => {
   }
 });
 
-/** Phone variants for lookup: E.164, full digits, and US national 10-digit. */
+/** Phone variants for lookup: E.164, full digits, and US national 10-digit only. */
 function phoneLookupKeys(raw) {
   const keyE164 = toE164(raw);
   const keyD = phoneDigits(keyE164);
-  const national10 =
-    keyD.length === 11 && keyD.startsWith('1')
-      ? keyD.slice(1)
-      : keyD.length === 10
-        ? keyD
-        : '';
+  const national10 = keyE164.startsWith('+1') && keyD.length === 11 ? keyD.slice(1) : '';
   return { keyE164, keyD, national10 };
 }
 
@@ -1752,7 +1747,7 @@ async function handleOtpSend(req, res) {
     const email = String(req.body.email || '').trim().toLowerCase();
 
     if (purpose === 'login' || purpose === 'recovery') {
-      const national10 = d.length === 11 && d.startsWith('1') ? d.slice(1) : d.length === 10 ? d : '';
+      const national10 = phoneE164.startsWith('+1') && d.length === 11 ? d.slice(1) : '';
       const { rows } = await query(
         `SELECT id FROM users
          WHERE phone = $1 OR phone = $2 OR phone = $3
@@ -1860,7 +1855,7 @@ async function handleOtpVerify(req, res) {
     }
 
     const d = phoneDigits(phoneE164);
-    const national10 = d.length === 11 && d.startsWith('1') ? d.slice(1) : d.length === 10 ? d : '';
+    const national10 = phoneE164.startsWith('+1') && d.length === 11 ? d.slice(1) : '';
     const users = await query(
       `SELECT * FROM users
        WHERE phone = $1 OR phone = $2 OR phone = $3

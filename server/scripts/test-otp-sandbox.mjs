@@ -15,6 +15,9 @@ import {
 assert.equal(phoneDigits('(929) 786-1716'), '9297861716');
 assert.equal(toE164('(929) 786-1716'), '+19297861716');
 assert.equal(toE164('+1 929 786 1716'), '+19297861716');
+assert.equal(toE164('+91 98765 43210'), '+919876543210');
+assert.equal(toE164('09876543210'), '+919876543210');
+assert.equal(toE164('919876543210'), '+919876543210');
 
 const phone = '+19297861716';
 const code = generateOtpCode();

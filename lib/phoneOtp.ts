@@ -6,7 +6,7 @@
  */
 
 import { api, apiEnabled } from '@/lib/api';
-import { formatPhoneMask, normalizePhone, phoneDigits } from '@/lib/phoneFormat';
+import { formatPhoneMask, normalizePhone, phoneDigits, toE164 } from '@/lib/phoneFormat';
 
 export const OTP_LENGTH = 6;
 export const OTP_RESEND_COOLDOWN_SEC = 45;
@@ -37,7 +37,7 @@ export async function sendPhoneOtp(
     }
   | { ok: false; error: string }
 > {
-  const trimmed = phone.trim();
+  const trimmed = toE164(phone) || phone.trim();
   const d = phoneDigits(trimmed);
   if (d.length < 10 || d.length > 15) {
     return { ok: false, error: 'Enter a valid phone number before verifying.' };
@@ -77,7 +77,7 @@ export async function verifyPhoneOtp(
   | { ok: true; purpose: OtpPurpose; token?: string; user?: Record<string, string> }
   | { ok: false; error: string }
 > {
-  const entered = phoneDigits(code);
+  const entered = String(code || '').replace(/\D/g, '');
   if (entered.length !== OTP_LENGTH) {
     return { ok: false, error: `Enter the ${OTP_LENGTH}-digit code.` };
   }
@@ -86,7 +86,7 @@ export async function verifyPhoneOtp(
     return { ok: false, error: 'Circle servers are not configured. Cannot verify.' };
   }
 
-  const res = await api.verifyOtp({ phone, code: entered });
+  const res = await api.verifyOtp({ phone: toE164(phone) || phone, code: entered });
   if (!res.ok) {
     return { ok: false, error: res.error || 'Incorrect code. Try again.' };
   }
@@ -114,10 +114,14 @@ export function clearPhoneOtp() {
 }
 
 export function maskPhone(phone: string): string {
-  const d = phoneDigits(phone);
+  const e164 = toE164(phone) || phone.trim();
+  const d = phoneDigits(e164);
   if (d.length < 4) return phone.trim() || '•••';
-  if (d.length === 10) return formatPhoneMask(d).replace(/\d(?=\d{4})/g, '•');
-  return `••• ••• ${d.slice(-4)}`;
+  if (e164.startsWith('+1') && d.length === 11) {
+    return formatPhoneMask(d.slice(1)).replace(/\d(?=\d{4})/g, '•');
+  }
+  const parsed = e164.startsWith('+91') ? '+91' : e164.slice(0, Math.max(2, e164.length - 10));
+  return `${parsed} •••••• ${d.slice(-4)}`;
 }
 
 /** Normalize for compare — re-export. */

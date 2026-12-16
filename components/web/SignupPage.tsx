@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Logo } from '@/components/Logo';
@@ -7,6 +7,8 @@ import { PrimaryButton } from '@/components/ui';
 import { ContactPreference } from '@/components/ContactPreference';
 import { Colors, Radii } from '@/constants/theme';
 import { AccountState, ContactsPermissionState, useApp } from '@/context/AppContext';
+import { PhoneField } from '@/components/PhoneField';
+import { phoneLooksComplete } from '@/lib/phoneFormat';
 
 export default function SignupWeb() {
   const { completeSignup, showToast } = useApp();
@@ -15,7 +17,7 @@ export default function SignupWeb() {
     useState<ContactsPermissionState>('undetermined');
   const [busy, setBusy] = useState(false);
 
-  const canContinue = useMemo(() => phone.replace(/\D/g, '').length >= 10, [phone]);
+  const canContinue = useMemo(() => phoneLooksComplete(phone), [phone]);
 
   const requestContacts = () => {
     setContactsPermission('granted');
@@ -70,17 +72,7 @@ export default function SignupWeb() {
         <Text style={styles.formSub}>Phone · contacts · Circle Pulse after an intro.</Text>
 
         <Text style={styles.label}>Phone number</Text>
-        <TextInput
-          value={phone}
-          onChangeText={setPhone}
-          placeholder="+1 555 000 0000"
-          placeholderTextColor={Colors.textMuted}
-          keyboardType="phone-pad"
-          autoComplete="tel"
-          textContentType="telephoneNumber"
-          maxLength={16}
-          style={styles.input}
-        />
+        <PhoneField value={phone} onChange={setPhone} />
 
         <Text style={styles.label}>Contact list</Text>
         <Pressable style={styles.permCard} onPress={requestContacts}>

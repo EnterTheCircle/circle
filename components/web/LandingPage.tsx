@@ -17,6 +17,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AccountState, useApp } from '@/context/AppContext';
 import { LocationPicker } from '@/components/LocationPicker';
+import { PhoneField } from '@/components/PhoneField';
 import { ContactPreference } from '@/components/ContactPreference';
 import { Colors, Fonts, Radii } from '@/constants/theme';
 import {
@@ -32,7 +33,6 @@ import {
   OTP_LENGTH,
   OTP_RESEND_COOLDOWN_SEC,
   clearPhoneOtp,
-  formatPhoneMask,
   maskPhone,
   sendPhoneOtp,
   verifyPhoneOtp,
@@ -127,9 +127,6 @@ export default function LandingPage() {
   const [resendIn, setResendIn] = useState(0);
   const [busy, setBusy] = useState(false);
   const entering = useRef(false);
-
-  const setPhoneMasked = (raw: string) => setPhone(formatPhoneMask(raw));
-  const setSignInPhoneMasked = (raw: string) => setEmail(formatPhoneMask(raw));
 
   // Capture in-app invite query: ?join=<code>
   useEffect(() => {
@@ -339,6 +336,11 @@ export default function LandingPage() {
     setBusy(true);
     try {
       if (authMode === 'signin') {
+        const phoneError = checkPhone(email);
+        if (phoneError) {
+          setAuthError(phoneError);
+          return;
+        }
         const res = await signIn({ phone: email, password });
         if (!res.ok) {
           setAuthError(res.error);
@@ -791,18 +793,7 @@ export default function LandingPage() {
                   style={[styles.input, styles.nameInput]}
                 />
               </View>
-              <TextInput
-                value={phone}
-                onChangeText={setPhoneMasked}
-                placeholder="(555) 000-0000"
-                placeholderTextColor={Colors.textMuted}
-                autoCapitalize="none"
-                keyboardType="phone-pad"
-                autoComplete="tel"
-                textContentType="telephoneNumber"
-                maxLength={LIMITS.phone}
-                style={[styles.input, styles.phoneInput]}
-              />
+              <PhoneField value={phone} onChange={setPhone} />
               <LocationPicker
                 value={city}
                 onChange={setCity}
@@ -828,18 +819,7 @@ export default function LandingPage() {
           ) : null}
 
           {authMode === 'signin' || authMode === 'forgot' || authMode === 'otp_login' ? (
-            <TextInput
-              value={email}
-              onChangeText={setSignInPhoneMasked}
-              placeholder="(555) 000-0000"
-              placeholderTextColor={Colors.textMuted}
-              autoCapitalize="none"
-              keyboardType="phone-pad"
-              autoComplete="tel"
-              textContentType="telephoneNumber"
-              maxLength={LIMITS.phone}
-              style={[styles.input, styles.phoneInput]}
-            />
+            <PhoneField value={email} onChange={setEmail} />
           ) : null}
 
           {(authMode === 'signin' || authMode === 'signup') ? (
