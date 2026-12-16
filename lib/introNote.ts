@@ -54,7 +54,7 @@ function firstName(full?: string | null): string {
 
 /**
  * Notes visible to the current viewer.
- * Ask → everyone on the intro · Bridge vouch → requester + target (+ bridge) · Target reply → bridge only.
+ * Ask → everyone on the intro · Bridge vouch → requester + target (+ bridge) · Target reply → requester + target + bridge.
  */
 export function introNoteLines(
   item: {
@@ -95,6 +95,9 @@ export function introNoteLines(
   }
   if (targetNote && role === 'target') {
     lines.push({ label: 'Your note', text: targetNote });
+  }
+  if (targetNote && (role === 'requester' || tab === 'sent')) {
+    lines.push({ label: target, text: targetNote });
   }
   return lines;
 }

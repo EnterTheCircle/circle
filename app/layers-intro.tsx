@@ -56,7 +56,7 @@ export default function LayersIntroScreen() {
     if (busy || !preview?.length) return;
     setBusy(true);
     try {
-      const n = confirmAddKnownPeople(preview);
+      const n = await confirmAddKnownPeople(preview);
       showToast(n > 0 ? `Added ${n} to Known` : 'Those contacts are already Known');
       await goHome();
     } finally {
@@ -84,7 +84,7 @@ export default function LayersIntroScreen() {
 
       <Text style={styles.title}>Known, then Circle</Text>
       <Text style={styles.lead}>
-        Soft-add by phone first. If you’re both Known, one phrase or QR finishes Circle. No feed —
+        Soft-add by phone first. If you both save each other as Known, Circle lands automatically. No feed —
         just your people.
       </Text>
 

@@ -7,7 +7,6 @@ import {
   Linking,
   Platform,
   Pressable,
-  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -28,8 +27,6 @@ import {
   type ContactsAccessPrivileges,
   type DeviceContact,
 } from '@/lib/deviceContacts';
-import { referralShareMessage } from '@/lib/joinUrl';
-
 type MatchInfo = { userId: string; name: string; email?: string; phoneKey?: string };
 
 /**
@@ -39,8 +36,7 @@ type MatchInfo = { userId: string; name: string; email?: string; phoneKey?: stri
 export default function ConnectContactsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { confirmAddKnownPeople, isKnown, registerInvite, showToast, updateAccount, refreshNetwork } =
-    useApp();
+  const { confirmAddKnownPeople, isKnown, showToast, updateAccount } = useApp();
 
   const [loading, setLoading] = useState(true);
   const [permission, setPermission] = useState<'granted' | 'denied' | 'undetermined'>('undetermined');
@@ -51,6 +47,7 @@ export default function ConnectContactsScreen() {
   const [matches, setMatches] = useState<Record<string, MatchInfo>>({});
   const [selected, setSelected] = useState<Record<string, true>>({});
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -114,7 +111,9 @@ export default function ConnectContactsScreen() {
   }, [showToast, updateAccount]);
 
   useEffect(() => {
-    void refresh();
+    queueMicrotask(() => {
+      void refresh();
+    });
   }, [refresh]);
 
   useEffect(() => {
@@ -185,7 +184,7 @@ export default function ConnectContactsScreen() {
       return contactToPerson(c, match?.userId);
     });
 
-  const onAddKnown = () => {
+  const onAddKnown = async () => {
     if (!selectedList.length || busy) return;
     const withPhoneOrMatch = selectedList.filter((c) => {
       if (matches[c.id]) return true;
@@ -193,63 +192,22 @@ export default function ConnectContactsScreen() {
     });
     if (!withPhoneOrMatch.length) {
       showToast('Need a phone number to save as Known');
+      setNotice('Need a phone number to save as Known');
       return;
     }
-    const n = confirmAddKnownPeople(peopleFromContacts(withPhoneOrMatch));
-    setSelected({});
-    void refreshNetwork();
-    showToast(n > 0 ? `Added ${n} to Known` : 'Already in Known');
-  };
-
-  const onInvite = async () => {
-    if (!selectedList.length || busy) return;
     setBusy(true);
+    setNotice('');
     try {
-      // Soft-add first (phone pending / match) so join notify + mutual path work.
-      confirmAddKnownPeople(peopleFromContacts(selectedList));
-
-      let referralCode = '';
-      if (apiEnabled) {
-        const auth = await getApiToken();
-        if (auth) {
-          const ref = await api.referralGet(auth);
-          if (ref.ok && ref.code) referralCode = ref.code;
-          for (const c of selectedList) {
-            const inviteId = `invite:${c.id}`;
-            registerInvite(inviteId, c.name);
-            void api.createInvite(
-              {
-                inviteeId: inviteId,
-                inviteeName: c.name,
-                joinUrl: referralCode ? `mycircle://join/${referralCode}` : undefined,
-              },
-              auth
-            );
-          }
-        }
+      const n = await confirmAddKnownPeople(peopleFromContacts(withPhoneOrMatch));
+      if (n > 0) {
+        setSelected({});
+        showToast(`Added ${n} to Known`);
+        router.dismissTo('/(tabs)');
+        return;
       }
-
-      const first = selectedList[0]?.firstName;
-      const message = referralShareMessage(
-        referralCode,
-        selectedList.length === 1 ? first : undefined
-      );
-      try {
-        if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.share) {
-          await navigator.share({ title: 'Circle', text: message });
-        } else {
-          await Share.share({ message });
-        }
-      } catch {
-        /* cancelled */
-      }
-      setSelected({});
-      void refreshNetwork();
-      showToast(
-        selectedList.length === 1
-          ? `Invite ready · ${first} saved as Known`
-          : `Invite ready · ${selectedList.length} saved as Known`
-      );
+      const message = 'Could not add to Known';
+      showToast(message);
+      setNotice(message);
     } finally {
       setBusy(false);
     }
@@ -387,21 +345,15 @@ export default function ConnectContactsScreen() {
 
           {selectedCount > 0 ? (
             <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-              <Text style={styles.barCount}>{selectedCount} selected</Text>
+              {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+              <Text style={styles.barCount}>{busy ? 'Saving…' : `${selectedCount} selected`}</Text>
               <View style={styles.barActions}>
                 <Pressable
-                  style={[styles.barBtn, styles.barBtnGhost]}
-                  onPress={() => void onInvite()}
-                  disabled={busy}
-                >
-                  <Text style={styles.barBtnGhostTxt}>Invite</Text>
-                </Pressable>
-                <Pressable
                   style={[styles.barBtn, styles.barBtnPrimary]}
-                  onPress={onAddKnown}
+                  onPress={() => void onAddKnown()}
                   disabled={busy}
                 >
-                  <Text style={styles.barBtnPrimaryTxt}>Add to Known</Text>
+                  <Text style={styles.barBtnPrimaryTxt}>{busy ? 'Saving…' : 'Add to Known'}</Text>
                 </Pressable>
               </View>
             </View>
@@ -501,6 +453,11 @@ const styles = StyleSheet.create({
   barCount: {
     color: Colors.textMuted,
     fontSize: 12,
+    fontFamily: Fonts.sansSemi,
+  },
+  notice: {
+    color: Colors.accent,
+    fontSize: 13,
     fontFamily: Fonts.sansSemi,
   },
   barActions: { flexDirection: 'row', gap: 10 },

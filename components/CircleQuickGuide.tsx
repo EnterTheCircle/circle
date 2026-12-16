@@ -122,28 +122,28 @@ function OrbitExplain() {
 }
 
 /**
- * Visual: mutual Known → either person finishes (one-sided proof).
- * Otherwise both must act. Avoid jargon like "1× phrase".
+ * Visual: mutual Known lands Circle automatically.
+ * One-way Known still uses phrase / QR / invite.
  */
 function ConnectExplain() {
   return (
     <View>
       <Text style={styles.title}>Known → Circle</Text>
-      <Text style={styles.sub}>Same tools — different effort</Text>
+      <Text style={styles.sub}>Add people you know — that’s how Circle starts</Text>
 
       <View style={[styles.scene, styles.sceneEasy]}>
         <View style={styles.sceneHead}>
           <View style={styles.easePillEasy}>
             <Text style={styles.easePillEasyTxt}>Easier</Text>
           </View>
-          <Text style={styles.sceneLabel}>You’re both already Known</Text>
+          <Text style={styles.sceneLabel}>You both add each other to Known</Text>
         </View>
         <View style={styles.sceneRow}>
           <MiniNode kind="known" label="You" />
           <View style={styles.sceneMid}>
             <Ionicons name="person-outline" size={15} color={Colors.accent} />
-            <Text style={styles.sceneChip}>Either of you finishes</Text>
-            <Text style={styles.sceneHint}>phrase · QR · invite</Text>
+            <Text style={styles.sceneChip}>Circle lands</Text>
+            <Text style={styles.sceneHint}>automatic</Text>
           </View>
           <MiniNode kind="known" label="Them" />
         </View>
@@ -202,7 +202,7 @@ function TabsExplain() {
       <TabRow
         icon="person-add-outline"
         title="Add +"
-        body="Phrase, QR, or link. If you’re both Known, either of you can finish."
+        body="If you both save each other as Known, Circle lands. Otherwise phrase, QR, or link."
         accent
       />
     </View>

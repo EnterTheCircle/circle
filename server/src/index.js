@@ -28,11 +28,15 @@ import {
   healConnectionSymmetry,
   healEdgesForUser,
   linkUsers,
+  promoteMutualKnown,
   introRevealedPeerIds,
   networkForUser,
+  parsePrivacy,
   resolveKnownPendingOnSignup,
   rowToPerson,
   unlinkUsers,
+  allowsIntroRequests,
+  allowsMakingIntros,
 } from './people.js';
 import { lookupLinkedInMatches } from './linkedin.js';
 import {
@@ -80,7 +84,13 @@ import {
   queueBugFix,
   submitBugReport,
 } from './bugs.js';
-import { ensurePushTables, removePushToken, upsertPushToken } from './push.js';
+import {
+  ensurePushTables,
+  notificationPrefsForUser,
+  removePushToken,
+  saveNotificationPrefs,
+  upsertPushToken,
+} from './push.js';
 import { LEGAL_PRIVACY_URL, LEGAL_TERMS_URL, PRIVACY_HTML, TERMS_HTML } from './legalPages.js';
 
 /** App deep link only — no public website. */
@@ -596,7 +606,11 @@ app.get('/me', async (req, res) => {
   const user = await userFromAuth(req);
   if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
   const profile = await query(`SELECT * FROM profiles WHERE user_id = $1`, [user.id]);
-  res.json({ ok: true, user: publicUser(user), profile: profile.rows[0] || null });
+  const row = profile.rows[0] || null;
+  if (row) {
+    row.notification_prefs = await notificationPrefsForUser(user.id);
+  }
+  res.json({ ok: true, user: publicUser(user), profile: row });
 });
 
 app.get('/me/network', async (req, res) => {
@@ -814,6 +828,7 @@ app.get('/people/:id/circle', async (req, res) => {
       `SELECT u.id, u.username, u.name, u.first_name, u.last_name, u.channel, u.credential,
               COALESCE(p.location, '') AS location,
               COALESCE(p.profession, 'Member') AS profession,
+              COALESCE(p.company, '') AS company,
               COALESCE(p.bio, '') AS bio,
               COALESCE(p.photo, '') AS photo,
               COALESCE(p.interests, '[]'::jsonb) AS interests,
@@ -835,7 +850,6 @@ app.get('/people/:id/circle', async (req, res) => {
       people: rows
         .map((r) =>
           rowToPerson(r, 2, viaName, personId, {
-            keepFoF: true,
             revealIdentity: revealed.has(r.id),
           })
         )
@@ -853,40 +867,70 @@ app.post('/intros', async (req, res) => {
     if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
     const kind = String(req.body.kind || 'ask_bridge');
     const toId = String(req.body.toId || '');
-    const toName = String(req.body.toName || 'Someone');
+    let toName = String(req.body.toName || 'Someone');
     const bridgeId = req.body.bridgeId ? String(req.body.bridgeId) : null;
-    const bridgeName = String(req.body.bridgeName || '');
+    let bridgeName = String(req.body.bridgeName || '');
     const reasonCheck = validateIntroNote(req.body.reason || '');
     if (!reasonCheck.ok) return res.status(400).json({ ok: false, error: reasonCheck.error });
     const reason = reasonCheck.note;
-    const targetConfidential = !!req.body.targetConfidential;
 
-    // Respect recipient / bridge privacy: allowIntroRequests === false blocks asks.
     const gateIds = [toId, bridgeId].filter(Boolean);
+    const privacyById = new Map();
     if (gateIds.length) {
       const { rows: privRows } = await query(
         `SELECT user_id, privacy FROM profiles WHERE user_id = ANY($1::text[])`,
         [gateIds]
       );
-      for (const row of privRows) {
-        const priv =
-          row.privacy && typeof row.privacy === 'object'
-            ? row.privacy
-            : (() => {
-                try {
-                  return JSON.parse(row.privacy || '{}');
-                } catch {
-                  return {};
-                }
-              })();
-        if (priv.allowIntroRequests === false) {
-          return res.status(403).json({
-            ok: false,
-            code: 'INTROS_DISABLED',
-            error: 'This person is not accepting introduction requests.',
-          });
-        }
+      for (const row of privRows) privacyById.set(row.user_id, parsePrivacy(row.privacy));
+    }
+
+    // Target opted out of being introduced. introduce_her notifies the bridge person.
+    if ((kind === 'ask_bridge' || kind === 'ask_her_circle') && toId) {
+      if (!allowsIntroRequests(privacyById.get(toId))) {
+        return res.status(403).json({
+          ok: false,
+          code: 'INTROS_DISABLED',
+          error: 'This person is not accepting introduction requests.',
+        });
       }
+    }
+    if (kind === 'introduce_her' && (bridgeId || toId)) {
+      const recipientId = bridgeId || toId;
+      if (!allowsIntroRequests(privacyById.get(recipientId))) {
+        return res.status(403).json({
+          ok: false,
+          code: 'INTROS_DISABLED',
+          error: 'This person is not accepting introduction requests.',
+        });
+      }
+    }
+    // Bridge opted out of being asked to introduce someone.
+    if ((kind === 'ask_bridge' || kind === 'ask_her_circle') && bridgeId) {
+      if (!allowsMakingIntros(privacyById.get(bridgeId))) {
+        return res.status(403).json({
+          ok: false,
+          code: 'MAKE_INTROS_DISABLED',
+          error: 'This person is not making introductions.',
+        });
+      }
+    }
+
+    const targetPriv = toId ? privacyById.get(toId) || {} : {};
+    const targetConfidential =
+      kind === 'ask_bridge' || kind === 'ask_her_circle'
+        ? targetPriv.ghostToSecond === true
+        : !!req.body.targetConfidential;
+
+    // Always store real names. Ghost identity is masked per viewer on read.
+    const nameIds = [toId, bridgeId].filter(Boolean);
+    if (nameIds.length) {
+      const { rows: nameRows } = await query(
+        `SELECT id, name, first_name FROM users WHERE id = ANY($1::text[])`,
+        [nameIds]
+      );
+      const names = new Map(nameRows.map((r) => [r.id, r.name || r.first_name || '']));
+      if (toId && names.get(toId)) toName = names.get(toId);
+      if (bridgeId && names.get(bridgeId)) bridgeName = names.get(bridgeId);
     }
 
     // Block duplicate in-flight asks to the same person.
@@ -902,7 +946,9 @@ app.post('/intros', async (req, res) => {
       if (dupRows[0]) {
         const bridge =
           String(dupRows[0].bridge_name || 'them').trim().split(/\s+/)[0] || 'them';
-        const target = String(toName || 'them').trim().split(/\s+/)[0] || 'them';
+        const target = targetConfidential
+          ? 'them'
+          : String(toName || 'them').trim().split(/\s+/)[0] || 'them';
         return res.status(409).json({
           ok: false,
           code: 'INTRO_PENDING',
@@ -956,14 +1002,17 @@ app.post('/intros', async (req, res) => {
       const bodies = {
         ask_her_circle: `${givenName(user.name)} asked you to introduce them to ${givenName(toName)}${reason ? ` — “${reason}”` : '.'}`,
         offer_help: `${givenName(user.name)} offered to help${reason ? `: ${reason}` : '.'}`,
-        introduce_her: `${givenName(user.name)} would like to introduce you to ${givenName(toName)}.`,
+        introduce_her: `${givenName(user.name)} would like to introduce you to ${givenName(toName)}${reason ? ` — “${reason}”` : '.'}`,
         ask_bridge: `${givenName(user.name)} asked you to introduce them to ${givenName(toName)}${reason ? ` — “${reason}”` : '.'}`,
       };
-      await query(
-        `INSERT INTO notifications (id, user_id, title, body, time_label, person_id, unread, action, ask_id)
-         VALUES ($1,$2,$3,$4,'Just now',$5,TRUE,'intro',$6)`,
-        [newId('n'), notifyUserId, titles[kind] || 'Intro', bodies[kind] || '', user.id, id]
-      );
+      await insertNotification({
+        userId: notifyUserId,
+        title: titles[kind] || 'Intro',
+        body: bodies[kind] || '',
+        personId: user.id,
+        action: 'intro',
+        askId: id,
+      });
     }
 
     res.json({ ok: true, id });
@@ -993,13 +1042,17 @@ app.get('/me/intros', async (req, res) => {
 
       let type = 'sent';
       if (viewerRole === 'bridge' || viewerRole === 'target') type = 'received';
+      const revealed =
+        r.status === 'accepted' || r.status === 'channel_open' || !!r.channel_revealed;
+      const hideTarget =
+        viewerRole === 'requester' && !!r.target_confidential && !revealed;
       return {
         id: r.id,
         type,
         kind: r.kind,
         fromName: r.from_name,
         fromId: r.from_id,
-        toName: r.to_name,
+        toName: hideTarget ? 'Confidential' : r.to_name,
         toId: r.to_id,
         bridgeName: r.bridge_name,
         bridgeId: r.bridge_id,
@@ -1054,18 +1107,16 @@ app.post('/intros/:id/respond', async (req, res) => {
         (id) => id && id !== user.id
       );
       for (const nid of [...new Set(notifyIds)]) {
-        await query(
-          `INSERT INTO notifications (id, user_id, title, body, time_label, unread, ask_id)
-           VALUES ($1,$2,'Introduction declined',$3,'Just now',TRUE,$4)`,
-          [
-            newId('n'),
-            nid,
-            isTarget
-              ? `${givenName(user.name)} declined the introduction.`
-              : `${givenName(user.name)} declined to make the introduction.`,
-            intro.id,
-          ]
-        );
+        await insertNotification({
+          userId: nid,
+          title: 'Introduction declined',
+          body: isTarget
+            ? `${givenName(user.name)} declined the introduction.`
+            : `${givenName(user.name)} declined to make the introduction.`,
+          personId: user.id,
+          action: 'intro',
+          askId: intro.id,
+        });
       }
       return res.json({ ok: true, status: 'declined' });
     }
@@ -1082,16 +1133,14 @@ app.post('/intros/:id/respond', async (req, res) => {
           [intro.id, bridgeNote]
         );
         if (intro.from_id) {
-          await query(
-            `INSERT INTO notifications (id, user_id, title, body, time_label, unread, ask_id)
-             VALUES ($1,$2,'Offer accepted',$3,'Just now',TRUE,$4)`,
-            [
-              newId('n'),
-              intro.from_id,
-              `${givenName(user.name)} accepted your offer${noteSuffix}.`,
-              intro.id,
-            ]
-          );
+          await insertNotification({
+            userId: intro.from_id,
+            title: 'Offer accepted',
+            body: `${givenName(user.name)} accepted your offer${noteSuffix}.`,
+            personId: user.id,
+            action: 'intro',
+            askId: intro.id,
+          });
         }
         return res.json({ ok: true, status: 'accepted' });
       }
@@ -1100,27 +1149,25 @@ app.post('/intros/:id/respond', async (req, res) => {
         `UPDATE intro_requests SET status = 'awaiting_target', bridge_note = $2 WHERE id = $1`,
         [intro.id, bridgeNote]
       );
-      await query(
-        `INSERT INTO notifications (id, user_id, title, body, time_label, unread, action, ask_id)
-         VALUES ($1,$2,'Introduction',$3,'Just now',TRUE,'intro',$4)`,
-        [
-          newId('n'),
-          intro.to_id,
-          `${givenName(user.name)} would like to introduce you to ${givenName(intro.from_name)}${noteSuffix}.`,
-          intro.id,
-        ]
-      );
+      await insertNotification({
+        userId: intro.to_id,
+        title: 'Introduction',
+        body: `${givenName(user.name)} would like to introduce you to ${givenName(intro.from_name)}${noteSuffix}.`,
+        personId: intro.from_id,
+        action: 'intro',
+        askId: intro.id,
+      });
       if (intro.from_id) {
-        await query(
-          `INSERT INTO notifications (id, user_id, title, body, time_label, unread, ask_id)
-           VALUES ($1,$2,'Introduction',$3,'Just now',TRUE,$4)`,
-          [
-            newId('n'),
-            intro.from_id,
-            `${givenName(user.name)} agreed to introduce you to ${givenName(intro.to_name)}${noteSuffix}.`,
-            intro.id,
-          ]
-        );
+        await insertNotification({
+          userId: intro.from_id,
+          title: 'Introduction',
+          body: `${givenName(user.name)} agreed to introduce you to ${
+            intro.target_confidential ? 'them' : givenName(intro.to_name)
+          }${noteSuffix}.`,
+          personId: intro.to_id,
+          action: 'intro',
+          askId: intro.id,
+        });
       }
       return res.json({ ok: true, status: 'awaiting_target' });
     }
@@ -1141,29 +1188,30 @@ app.post('/intros/:id/respond', async (req, res) => {
       const asker = givenName(intro.from_name);
       const who = givenName(intro.to_name);
       if (requesterId && requesterId !== user.id) {
-        await query(
-          `INSERT INTO notifications (id, user_id, title, body, time_label, person_id, unread, action, ask_id)
-           VALUES ($1,$2,'Introduction',$3,'Just now',$4,TRUE,'note',$5)`,
-          [newId('n'), requesterId, `${who} accepted your intro.`, intro.to_id, intro.id]
-        );
+        await insertNotification({
+          userId: requesterId,
+          title: 'Introduction',
+          body: `${who} accepted your intro${thanksSuffix}.`,
+          personId: intro.to_id,
+          action: 'note',
+          askId: intro.id,
+        });
       }
       if (
         intro.bridge_id &&
         intro.bridge_id !== user.id &&
         intro.bridge_id !== requesterId
       ) {
-        await query(
-          `INSERT INTO notifications (id, user_id, title, body, time_label, unread, action, ask_id)
-           VALUES ($1,$2,'Introduction',$3,'Just now',TRUE,'intro',$4)`,
-          [
-            newId('n'),
-            intro.bridge_id,
-            targetNote
-              ? `${who} opened Pulse with ${asker}${thanksSuffix}.`
-              : `You linked ${asker} to ${who}.`,
-            intro.id,
-          ]
-        );
+        await insertNotification({
+          userId: intro.bridge_id,
+          title: 'Introduction',
+          body: targetNote
+            ? `${who} opened Pulse with ${asker}${thanksSuffix}.`
+            : `You linked ${asker} to ${who}.`,
+          personId: intro.to_id,
+          action: 'intro',
+          askId: intro.id,
+        });
       }
       return res.json({ ok: true, status: 'channel_open', channelRevealed: true });
     }
@@ -1306,9 +1354,11 @@ app.put('/me/privacy', async (req, res) => {
     const incoming = req.body && typeof req.body === 'object' ? req.body : {};
     const allowed = [
       'showProfession',
+      'showLocation',
       'showInterests',
       'allowFoFDiscovery',
       'allowIntroRequests',
+      'allowMakeIntros',
       'shareProfessionalConnections',
       'ghostToSecond',
       'allowWrites',
@@ -1436,6 +1486,7 @@ app.post('/referral/apply', async (req, res) => {
       ok: true,
       inviter: result.inviter,
       alreadyConnected: !!result.alreadyConnected,
+      connected: !!result.connected || !!result.alreadyConnected,
     });
   } catch (err) {
     console.error(err);
@@ -1459,7 +1510,18 @@ app.post('/known', async (req, res) => {
         return res.json({ ok: true, mode: 'circle', personId, alreadyConnected: true });
       }
       await addKnownLink(user.id, personId);
-      return res.json({ ok: true, mode: 'link', personId });
+      const promo = await promoteMutualKnown(user.id, personId);
+      if (promo.connected) {
+        return res.json({
+          ok: true,
+          mode: 'circle',
+          personId,
+          name: exists.rows[0].name,
+          mutualKnown: !!promo.mutualKnown,
+          alreadyConnected: !!promo.alreadyConnected,
+        });
+      }
+      return res.json({ ok: true, mode: 'link', personId, name: exists.rows[0].name });
     }
     const key = knownPhoneKey(phone);
     if (key.length < 10) {
@@ -1485,6 +1547,17 @@ app.post('/known', async (req, res) => {
         });
       }
       await addKnownLink(user.id, hit.id);
+      const promo = await promoteMutualKnown(user.id, hit.id);
+      if (promo.connected) {
+        return res.json({
+          ok: true,
+          mode: 'circle',
+          personId: hit.id,
+          name: hit.name,
+          mutualKnown: !!promo.mutualKnown,
+          alreadyConnected: !!promo.alreadyConnected,
+        });
+      }
       return res.json({ ok: true, mode: 'link', personId: hit.id, name: hit.name });
     }
     await addKnownPending(user.id, phone, name);
@@ -1606,6 +1679,20 @@ app.post('/me/notifications/read', async (req, res) => {
   }
 });
 
+/** Notification toggles — persisted and honored by remote push. */
+app.put('/me/notification-settings', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const incoming = req.body && typeof req.body === 'object' ? req.body : {};
+    const notificationPrefs = await saveNotificationPrefs(user.id, incoming);
+    res.json({ ok: true, notificationPrefs });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not save notification settings.' });
+  }
+});
+
 /** Register Expo push token for remote Pulse / intro alerts. */
 app.post('/me/push-token', async (req, res) => {
   try {
@@ -1698,7 +1785,9 @@ async function handleOtpSend(req, res) {
     });
   } catch (err) {
     console.error('otp send', err);
-    res.status(500).json({ ok: false, error: err.message || 'Could not send code.' });
+    const message = err.message || 'Could not send code.';
+    const invalidTo = /cannot receive a text|invalid parameter/i.test(message);
+    res.status(invalidTo ? 400 : 500).json({ ok: false, error: message });
   }
 }
 

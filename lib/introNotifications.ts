@@ -1,6 +1,13 @@
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
+
+type PermissionSettings = {
+  status: string;
+  granted?: boolean;
+  ios?: { status?: number };
+};
 
 type NotificationsModule = {
+  IosAuthorizationStatus: { PROVISIONAL: number };
   setNotificationHandler: (handler: {
     handleNotification: () => Promise<{
       shouldShowBanner: boolean;
@@ -9,15 +16,23 @@ type NotificationsModule = {
       shouldSetBadge: boolean;
     }>;
   }) => void;
-  getPermissionsAsync: () => Promise<{ status: string }>;
-  requestPermissionsAsync: () => Promise<{ status: string }>;
+  getPermissionsAsync: () => Promise<PermissionSettings>;
+  requestPermissionsAsync: (permissions?: {
+    ios?: { allowAlert?: boolean; allowBadge?: boolean; allowSound?: boolean };
+  }) => Promise<PermissionSettings>;
   scheduleNotificationAsync: (req: {
     content: { title: string; body: string; data?: Record<string, unknown> };
     trigger: null;
   }) => Promise<string>;
   addNotificationResponseReceivedListener: (
-    listener: (response: { notification: { request: { content: { data?: Record<string, unknown> } } } }) => void
+    listener: (response: {
+      notification: { request: { content: { data?: Record<string, unknown> } } };
+    }) => void
   ) => { remove: () => void };
+  getLastNotificationResponse: () => {
+    notification: { request: { content: { data?: Record<string, unknown> } } };
+  } | null;
+  clearLastNotificationResponse: () => void;
 };
 
 let cached: NotificationsModule | null | undefined;
@@ -39,13 +54,33 @@ function ensureHandler(N: NotificationsModule) {
   if (handlerConfigured) return;
   handlerConfigured = true;
   N.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-    }),
+    handleNotification: async () => {
+      // Foreground inbox polling already raises a local banner. Remote pushes
+      // should alert when the app is backgrounded or closed.
+      const foreground = AppState.currentState === 'active';
+      return {
+        shouldShowBanner: !foreground,
+        shouldShowList: true,
+        shouldPlaySound: !foreground,
+        shouldSetBadge: false,
+      };
+    },
   });
+}
+
+function notificationsAllowed(N: NotificationsModule, settings: PermissionSettings) {
+  return Boolean(
+    settings.granted ||
+      settings.status === 'granted' ||
+      settings.ios?.status === N.IosAuthorizationStatus.PROVISIONAL
+  );
+}
+
+function urlFromResponse(response: {
+  notification: { request: { content: { data?: Record<string, unknown> } } };
+} | null) {
+  const url = response?.notification?.request?.content?.data?.url;
+  return typeof url === 'string' && url.startsWith('/') ? url : null;
 }
 
 export async function requestInboxPermission(): Promise<boolean> {
@@ -54,12 +89,11 @@ export async function requestInboxPermission(): Promise<boolean> {
   try {
     ensureHandler(N);
     const existing = await N.getPermissionsAsync();
-    let status = existing.status;
-    if (status !== 'granted') {
-      const asked = await N.requestPermissionsAsync();
-      status = asked.status;
-    }
-    return status === 'granted';
+    if (notificationsAllowed(N, existing)) return true;
+    const asked = await N.requestPermissionsAsync({
+      ios: { allowAlert: true, allowBadge: true, allowSound: true },
+    });
+    return notificationsAllowed(N, asked);
   } catch {
     return false;
   }
@@ -116,11 +150,17 @@ export function subscribeIntroNotificationTaps(
   if (!N) return () => {};
   try {
     ensureHandler(N);
+    const handle = (response: {
+      notification: { request: { content: { data?: Record<string, unknown> } } };
+    } | null) => {
+      const url = urlFromResponse(response);
+      if (!url) return;
+      onNavigate(url);
+      N.clearLastNotificationResponse();
+    };
+    handle(N.getLastNotificationResponse());
     const sub = N.addNotificationResponseReceivedListener((response) => {
-      const url = response?.notification?.request?.content?.data?.url;
-      if (typeof url === 'string' && url.startsWith('/')) {
-        onNavigate(url);
-      }
+      handle(response);
     });
     return () => sub.remove();
   } catch {

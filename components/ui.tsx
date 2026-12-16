@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -110,21 +110,21 @@ export function PrimaryButton({
   const bg =
     variant === 'primary'
       ? Colors.accent
-      : variant === 'secondary'
-        ? Colors.accentSoft
-        : variant === 'danger'
-          ? 'rgba(201,123,123,0.14)'
-          : 'transparent';
+      : variant === 'danger'
+        ? 'rgba(201,123,123,0.14)'
+        : 'transparent';
   const color =
     variant === 'primary'
       ? Colors.bg
       : variant === 'danger'
         ? Colors.danger
-        : variant === 'ghost'
-          ? Colors.textSecondary
-          : Colors.text;
+        : Colors.accent;
   const border =
-    variant === 'ghost' || variant === 'secondary' ? Colors.borderStrong : 'transparent';
+    variant === 'primary'
+      ? Colors.accent
+      : variant === 'danger'
+        ? 'rgba(201,123,123,0.4)'
+        : Colors.accent;
 
   return (
     <Pressable
@@ -261,8 +261,8 @@ export function Badge({ label, tone = 'accent' }: { label: string; tone?: 'accen
 }
 
 export function Toast({ message }: { message: string }) {
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(10)).current;
+  const [opacity] = useState(() => new Animated.Value(0));
+  const [translateY] = useState(() => new Animated.Value(10));
 
   useEffect(() => {
     opacity.setValue(0);
@@ -332,12 +332,12 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   button: {
-    paddingVertical: 15,
-    paddingHorizontal: 20,
+    paddingVertical: 13,
+    paddingHorizontal: 18,
     borderRadius: Radii.full,
     alignItems: 'center',
-    borderWidth: 1,
-    minHeight: 48,
+    borderWidth: 1.5,
+    minHeight: 46,
     justifyContent: 'center',
   },
   buttonText: {

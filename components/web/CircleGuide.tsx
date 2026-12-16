@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Colors, Fonts, Radii } from '@/constants/theme';
 
@@ -90,9 +90,9 @@ export function WelcomeOverlay({
   onTour: () => void;
   onSkip: () => void;
 }) {
-  const fade = useRef(new Animated.Value(0)).current;
-  const rise = useRef(new Animated.Value(18)).current;
-  const ring = useRef(new Animated.Value(0)).current;
+  const [fade] = useState(() => new Animated.Value(0));
+  const [rise] = useState(() => new Animated.Value(18));
+  const [ring] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
     Animated.parallel([
@@ -156,7 +156,7 @@ export function TourOverlay({
 }) {
   const item = STEPS[step] || STEPS[0];
   const last = step >= STEPS.length - 1;
-  const fade = useRef(new Animated.Value(0)).current;
+  const [fade] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
     fade.setValue(0);

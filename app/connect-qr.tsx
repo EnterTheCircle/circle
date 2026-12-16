@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
@@ -7,9 +7,14 @@ import { KeyboardScreen } from '@/components/KeyboardScreen';
 import { BackArrow, PrimaryButton } from '@/components/ui';
 import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
+import { api, apiEnabled } from '@/lib/api';
+import { getApiToken } from '@/lib/circleAuth';
 import {
+  confirmInvite,
   consumeInvite,
   getActiveInvite,
+  inviteCodeFromInput,
+  inviteDisplayUrl,
   regenerateInvite,
   type InviteToken,
 } from '@/lib/connectMethods';
@@ -17,18 +22,66 @@ import {
 export default function ConnectQrScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { showToast, refreshNetwork } = useApp();
+  const { showToast, refreshNetwork, networkFirst } = useApp();
   const [invite, setInvite] = useState<InviteToken | null>(null);
   const [entered, setEntered] = useState('');
   const [busy, setBusy] = useState(false);
+  const [waitingPeer, setWaitingPeer] = useState<{ id: string; name: string } | null>(null);
+  const [ownerPending, setOwnerPending] = useState<
+    { id: string; redeemerId: string; redeemerName: string }[]
+  >([]);
+  const finishedRef = useRef(false);
 
   const refresh = useCallback(async () => {
     setInvite(await getActiveInvite());
   }, []);
 
+  const goConnected = useCallback(
+    (peerName: string, peerId?: string) => {
+      if (finishedRef.current) return;
+      finishedRef.current = true;
+      if (peerId) void refreshNetwork();
+      router.push({
+        pathname: '/connect-success',
+        params: {
+          name: peerName,
+          method: 'QR code',
+          ...(peerId ? { personId: peerId } : {}),
+        },
+      });
+    },
+    [refreshNetwork, router]
+  );
+
+  const loadOwnerPending = useCallback(async () => {
+    if (!apiEnabled) return;
+    const token = await getApiToken();
+    if (!token) return;
+    const res = await api.invitePending(token);
+    if (res.ok) setOwnerPending(res.pending || []);
+  }, []);
+
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    void (async () => {
+      await refresh();
+      await loadOwnerPending();
+    })();
+  }, [refresh, loadOwnerPending]);
+
+  useEffect(() => {
+    const t = setInterval(() => {
+      void loadOwnerPending();
+      if (waitingPeer) void refreshNetwork();
+    }, 2000);
+    return () => clearInterval(t);
+  }, [loadOwnerPending, refreshNetwork, waitingPeer]);
+
+  useEffect(() => {
+    if (!waitingPeer) return;
+    if (networkFirst.some((p) => p.id === waitingPeer.id)) {
+      goConnected(waitingPeer.name, waitingPeer.id);
+    }
+  }, [goConnected, networkFirst, waitingPeer]);
 
   const onRefresh = async () => {
     setBusy(true);
@@ -41,7 +94,30 @@ export default function ConnectQrScreen() {
     }
   };
 
-  const redeem = async (token: string) => {
+  const shareCode = async () => {
+    const code = invite?.token?.trim();
+    if (!code) {
+      showToast('Sign in to share a code');
+      return;
+    }
+    const message = `Add me on Circle.\n\nCode: ${code}\n${inviteDisplayUrl(code)}`;
+    try {
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.share) {
+        await navigator.share({ title: 'Circle', text: message });
+      } else {
+        await Share.share({ message });
+      }
+    } catch {
+      /* cancelled */
+    }
+  };
+
+  const redeem = async (raw: string) => {
+    const token = inviteCodeFromInput(raw);
+    if (!token) {
+      showToast('Enter their code');
+      return;
+    }
     setBusy(true);
     try {
       const res = await consumeInvite(token);
@@ -54,17 +130,10 @@ export default function ConnectQrScreen() {
       const peerName = res.peer?.name || 'Peer';
       if (res.status === 'pending_confirm') {
         showToast(`Waiting on ${peerName} to confirm — you’re not both Known yet`);
+        if (res.peer?.id) setWaitingPeer({ id: res.peer.id, name: peerName });
         return;
       }
-      if (res.peer?.id) void refreshNetwork();
-      router.push({
-        pathname: '/connect-success',
-        params: {
-          name: peerName,
-          method: 'QR code',
-          ...(res.peer?.id ? { personId: res.peer.id } : {}),
-        },
-      });
+      goConnected(peerName, res.peer?.id);
     } finally {
       setBusy(false);
     }
@@ -83,7 +152,7 @@ export default function ConnectQrScreen() {
 
       <Text style={styles.title}>QR code</Text>
       <Text style={styles.sub}>
-        One use, then it changes. Both already Known → either of you finishes. Otherwise you confirm
+        One use, then it changes. If you both saved each other as Known, Circle already landed. Otherwise you confirm
         after they redeem.
       </Text>
 
@@ -91,7 +160,7 @@ export default function ConnectQrScreen() {
         <View style={styles.qrFrame}>
           {invite?.token ? (
             <QRCode
-              value={invite.token}
+              value={inviteDisplayUrl(invite.token)}
               size={196}
               backgroundColor="#F4F0E8"
               color="#0B0B0B"
@@ -106,17 +175,58 @@ export default function ConnectQrScreen() {
         </Text>
         <Text style={styles.hint}>
           {invite?.token
-            ? 'Copy or type this code on their Enter field.'
+            ? 'They can scan this, or type the code below.'
             : 'Sign in required to mint a code.'}
         </Text>
+        <PrimaryButton
+          title="Share code"
+          onPress={() => void shareCode()}
+          disabled={busy || !invite?.token}
+          style={{ marginTop: 12, alignSelf: 'stretch' }}
+        />
         <PrimaryButton
           title={busy ? 'Working…' : 'New code'}
           variant="secondary"
           onPress={() => void onRefresh()}
           disabled={busy}
-          style={{ marginTop: 12, alignSelf: 'stretch' }}
+          style={{ marginTop: 10, alignSelf: 'stretch' }}
         />
       </View>
+
+      {ownerPending.map((p) => (
+        <View key={p.id} style={styles.waitCard}>
+          <Text style={styles.waitTitle}>{p.redeemerName || 'Someone'} used your code</Text>
+          <Text style={styles.waitBody}>Confirm to add them to Circle.</Text>
+          <PrimaryButton
+            title={busy ? 'Working…' : 'Confirm'}
+            onPress={() => {
+              void (async () => {
+                setBusy(true);
+                try {
+                  const res = await confirmInvite(p.id);
+                  if (!res.ok) {
+                    showToast(res.error);
+                    return;
+                  }
+                  setOwnerPending((prev) => prev.filter((x) => x.id !== p.id));
+                  goConnected(res.peer?.name || p.redeemerName || 'Peer', res.peer?.id || p.redeemerId);
+                } finally {
+                  setBusy(false);
+                }
+              })();
+            }}
+            disabled={busy}
+            style={{ marginTop: 10 }}
+          />
+        </View>
+      ))}
+
+      {waitingPeer ? (
+        <View style={styles.waitCard}>
+          <Text style={styles.waitTitle}>Waiting on {waitingPeer.name}</Text>
+          <Text style={styles.waitBody}>They need to confirm before you’re both in Circle.</Text>
+        </View>
+      ) : null}
 
       <Text style={styles.or}>ENTER THEIR CODE</Text>
       <TextInput
@@ -126,12 +236,12 @@ export default function ConnectQrScreen() {
         placeholderTextColor={Colors.textMuted}
         autoCapitalize="none"
         autoCorrect={false}
-        maxLength={32}
+        maxLength={80}
         style={styles.input}
       />
       <PrimaryButton
         title={busy ? 'Adding…' : 'Add'}
-        onPress={() => void redeem(entered.trim())}
+        onPress={() => void redeem(entered)}
         disabled={busy || !entered.trim()}
       />
     </KeyboardScreen>
@@ -159,6 +269,17 @@ const styles = StyleSheet.create({
     marginBottom: 22,
     alignItems: 'center',
   },
+  waitCard: {
+    backgroundColor: Colors.accentSoft,
+    borderRadius: Radii.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(214,180,119,0.4)',
+    padding: 14,
+    marginBottom: 16,
+    gap: 6,
+  },
+  waitTitle: { color: Colors.accent, fontFamily: Fonts.sansSemi, fontSize: 14 },
+  waitBody: { color: Colors.textSecondary, fontSize: 13, lineHeight: 18 },
   qrFrame: {
     padding: 14,
     borderRadius: 16,

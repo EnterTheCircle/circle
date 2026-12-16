@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -38,9 +38,9 @@ export function LocationPicker({
   const [focused, setFocused] = useState(false);
   const picking = useRef(false);
 
-  useEffect(() => {
-    if (!focused) setQuery(value);
-  }, [value, focused]);
+  if (!focused && query !== value) {
+    setQuery(value);
+  }
 
   const suggestions = useMemo(() => {
     if (!open) return [];

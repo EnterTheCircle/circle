@@ -23,8 +23,15 @@ export default function PrivacySettings() {
       <Card>
         <ToggleRow
           label="Show profession"
+          description="Friends of friends can see your role when this is on."
           value={privacy.showProfession}
           onToggle={() => togglePrivacy('showProfession')}
+        />
+        <ToggleRow
+          label="Show location"
+          description="Friends of friends can see your place when this is on."
+          value={privacy.showLocation}
+          onToggle={() => togglePrivacy('showLocation')}
         />
         <ToggleRow
           label="Show interests"
@@ -33,18 +40,27 @@ export default function PrivacySettings() {
         />
         <ToggleRow
           label="Appear to friends of friends"
+          description="Turn this off and people two steps away will not see you."
           value={privacy.allowFoFDiscovery}
           onToggle={() => togglePrivacy('allowFoFDiscovery')}
         />
         <ToggleRow
           label="Hide name & photo from 2nds"
+          description="Friends of friends see a ? avatar. Profession and place stay unless you hide those."
           value={privacy.ghostToSecond}
           onToggle={() => togglePrivacy('ghostToSecond')}
         />
         <ToggleRow
           label="Allow intro requests"
+          description="People can ask to be introduced to you."
           value={privacy.allowIntroRequests}
           onToggle={() => togglePrivacy('allowIntroRequests')}
+        />
+        <ToggleRow
+          label="Make introductions"
+          description="People can ask you to introduce them to someone."
+          value={privacy.allowMakeIntros}
+          onToggle={() => togglePrivacy('allowMakeIntros')}
         />
         <ToggleRow
           label="Allow Circle Pulse"
@@ -52,14 +68,15 @@ export default function PrivacySettings() {
           onToggle={() => togglePrivacy('allowWrites')}
         />
         <ToggleRow
-          label="Share new work connections"
+          label="Share work details"
+          description="Friends of friends can see your company when this is on."
           value={privacy.shareProfessionalConnections}
           onToggle={() => togglePrivacy('shareProfessionalConnections')}
         />
       </Card>
       <Text style={styles.hint}>
-        Hide name & photo shows friends of friends a ? avatar with your profession and place only.
-        After an intro is accepted, they see your real identity so they can write you.
+        Hide name & photo keeps you private to friends of friends. After an intro is accepted, they
+        see your real identity so they can write you.
       </Text>
     </ScrollView>
   );

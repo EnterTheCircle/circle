@@ -25,7 +25,6 @@ export function ContactPreference() {
         </View>
         <View style={styles.circleHead}>
           <Text style={styles.circleTitle}>Circle Pulse</Text>
-          <Text style={styles.defaultTag}>Only</Text>
         </View>
         <Text style={styles.tagline}>Warm introductions. No cold email. No cold pitches.</Text>
         {NOTE_RULES.map((r, i) => (
@@ -88,12 +87,6 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.serifBold,
     fontSize: 20,
     letterSpacing: -0.4,
-  },
-  defaultTag: {
-    color: Colors.accent,
-    fontSize: 10,
-    fontFamily: Fonts.sansSemi,
-    letterSpacing: 0.6,
   },
   tagline: {
     color: Colors.textSecondary,

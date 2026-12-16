@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { First10kMedal } from '@/components/First10kMedal';
 import { Colors } from '@/constants/theme';
@@ -7,9 +7,9 @@ const NATIVE = Platform.OS !== 'web';
 
 /** One-time celebration when a new member earns First 10k. */
 export function First10kAward({ name, onDone }: { name: string; onDone: () => void }) {
-  const fade = useRef(new Animated.Value(0)).current;
-  const scale = useRef(new Animated.Value(0.4)).current;
-  const rise = useRef(new Animated.Value(12)).current;
+  const [fade] = useState(() => new Animated.Value(0));
+  const [scale] = useState(() => new Animated.Value(0.4));
+  const [rise] = useState(() => new Animated.Value(12));
 
   useEffect(() => {
     Animated.parallel([

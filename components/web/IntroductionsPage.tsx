@@ -33,7 +33,7 @@ function statusTone(item: IntroRequest): StatusTone {
 function statusLabel(tone: StatusTone): string {
   switch (tone) {
     case 'rejected':
-      return 'Rejected';
+      return 'Dismissed';
     case 'connected':
       return 'Connected';
     case 'approved':
@@ -50,8 +50,19 @@ function statusColor(tone: StatusTone): string {
   return Colors.accent;
 }
 
+function introIdentityOpen(item: IntroRequest) {
+  return item.status === 'accepted' || item.status === 'channel_open';
+}
+
+function sentTargetName(item: IntroRequest) {
+  if (item.targetConfidential && !introIdentityOpen(item) && item.viewerRole !== 'bridge') {
+    return 'Confidential';
+  }
+  return item.toName;
+}
+
 function cardTitle(item: IntroRequest, tab: 'received' | 'sent'): string {
-  const target = firstName(item.toName);
+  const target = firstName(sentTargetName(item));
   const from = firstName(item.fromName);
   if (tab === 'sent') return `${from} → ${target}`;
   if (item.viewerRole === 'target') return from;
@@ -60,7 +71,7 @@ function cardTitle(item: IntroRequest, tab: 'received' | 'sent'): string {
 
 function subtitle(item: IntroRequest, tab: 'received' | 'sent', tone: StatusTone): string {
   const bridge = firstName(item.bridgeName || item.mutual || 'them');
-  const target = firstName(item.toName);
+  const target = firstName(sentTargetName(item));
   const from = firstName(item.fromName);
   if (tab === 'sent') {
     if (tone === 'pending') return `You asked ${bridge} to introduce you to ${target}`;
@@ -307,9 +318,21 @@ export default function IntroductionsWeb() {
               <View style={styles.cardTop}>
                 {person ? (
                   <Avatar
-                    initials={item.targetConfidential ? '?' : person.initials}
-                    photo={item.targetConfidential ? undefined : person.photo}
-                    color={item.targetConfidential ? '#64748B' : person.color}
+                    initials={
+                      item.targetConfidential && !introIdentityOpen(item) && item.viewerRole !== 'bridge'
+                        ? '?'
+                        : person.initials
+                    }
+                    photo={
+                      item.targetConfidential && !introIdentityOpen(item) && item.viewerRole !== 'bridge'
+                        ? undefined
+                        : person.photo
+                    }
+                    color={
+                      item.targetConfidential && !introIdentityOpen(item) && item.viewerRole !== 'bridge'
+                        ? '#64748B'
+                        : person.color
+                    }
                     size={44}
                   />
                 ) : (

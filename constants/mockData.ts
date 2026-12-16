@@ -1,4 +1,5 @@
 import { defaultAvatar, hasRealPhoto, isGeneratedPhoto } from '@/lib/avatars';
+import { personWorkLine, realProfession } from '@/lib/profileDisplay';
 import { locationStateAbbr as usStateAbbr } from '@/lib/usLocations';
 
 export { defaultAvatar, hasRealPhoto, isGeneratedPhoto };
@@ -34,9 +35,15 @@ export type Person = {
   discoverable?: 'direct' | 'extended' | 'hidden';
   showProfession?: boolean;
   showLocation?: boolean;
+  /** Workplace, when they share it. */
+  company?: string;
+  /** False when this person is not taking intro requests. */
+  allowIntroRequests?: boolean;
+  /** False when this person does not want to be asked to introduce anyone. */
+  allowMakeIntros?: boolean;
   /**
-   * Ghost to 2nd: friends-of-friends see “Confidential” instead of name/profession.
-   * Controlled later via Privacy settings.
+   * Ghost to 2nd: friends-of-friends see “Confidential” instead of name/photo.
+   * Profession and place stay visible unless those toggles are off.
    */
   ghostToSecond?: boolean;
   /** Identity hidden. Profession stays visible. */
@@ -194,7 +201,9 @@ export function noteOpenForNotification(
   if (!accepted) return null;
   const peerId = n.personId || (intro?.viewerRole === 'requester' ? intro.toId : undefined);
   if (!peerId) return null;
-  return { peerId, introId: intro?.id };
+  const introId =
+    intro?.id || (n.askId && n.askId.startsWith('intro_') ? n.askId : undefined);
+  return { peerId, introId };
 }
 
 /** Actionable received intros for the current viewer (badge + Approve / Share). */
@@ -1224,9 +1233,9 @@ export function locationStateAbbr(location?: string | null): string | null {
   return null;
 }
 
-/** Public line for identity-hidden people: "Wealth Manager · NY" */
+/** Public line for identity-hidden people: "Wealth Manager at Stripe · NY" */
 export function privacyPublicLine(p: Person): string {
-  const role = p.showProfession === false ? null : p.profession?.trim() || null;
+  const role = personWorkLine(p) || null;
   const region = p.showLocation === false ? null : locationStateAbbr(p.location);
   if (role && region) return `${role} · ${region}`;
   if (role) return role;

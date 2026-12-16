@@ -19,29 +19,6 @@ import crypto from 'crypto';
 const DELIVERY_WAIT_MS = 4500;
 const DELIVERY_POLL_MS = 900;
 
-/** Fixed OTP for simulator / QA phones — never sent via Twilio. */
-export const DEMO_OTP = '123456';
-
-/**
- * Reserved US test lines (555 exchange). Simulators use these so we never burn SMS.
- * Override with OTP_TEST_PHONES=+1...,+1... on Render if needed.
- */
-const DEFAULT_TEST_PHONES = ['+12125551001', '+12125551002'];
-
-export function isTestPhone(phoneE164) {
-  const want = String(phoneE164 || '').replace(/\D/g, '');
-  if (!want) return false;
-  const raw = (process.env.OTP_TEST_PHONES || '').trim();
-  const list = (
-    raw
-      ? raw.split(/[\s,]+/)
-      : DEFAULT_TEST_PHONES
-  )
-    .map((p) => String(p || '').replace(/\D/g, ''))
-    .filter(Boolean);
-  return list.includes(want);
-}
-
 function twilioConfigured() {
   return Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN);
 }
@@ -127,8 +104,13 @@ function friendlyTwilioError(data, fallback) {
   if (code === 30032) {
     return 'SMS blocked: toll-free number is not verified for messaging yet.';
   }
-  if (code === 21608 || code === 21211) {
-    return 'That phone number cannot receive SMS. Check the number and try again.';
+  if (
+    code === 21608 ||
+    code === 21211 ||
+    code === 60200 ||
+    /invalid parameter\s*[`'"]?to/i.test(String(fallback || data?.message || ''))
+  ) {
+    return 'That phone number cannot receive a text. Use a mobile number that can get SMS.';
   }
   if (code === 20003) {
     return 'Twilio rejected the request (auth or compliance). Check account credentials.';
@@ -141,7 +123,7 @@ export function hashOtpCode(code, phoneE164) {
 }
 
 export function generateOtpCode() {
-  return String(crypto.randomInt(100000, 999999));
+  return String(crypto.randomInt(100000, 1000000));
 }
 
 function sleep(ms) {
@@ -184,21 +166,11 @@ async function awaitMessageDelivery(messageSid) {
 /**
  * Core reusable sender — used by signup, password-reset, login, recovery.
  * @param {{ phoneE164: string, purpose?: string }} opts
- * @returns {Promise<{ mode: string, code?: string, demoCode?: string, message: string, sid?: string }>}
+ * @returns {Promise<{ mode: string, code?: string, message: string, sid?: string }>}
  */
 export async function sendOtp({ phoneE164, purpose = 'login' }) {
   if (!phoneE164 || phoneDigits(phoneE164).length < 10) {
     throw new Error('Enter a valid phone number.');
-  }
-
-  // Simulator / QA phones — fixed code, no Twilio charge or delivery.
-  if (isTestPhone(phoneE164)) {
-    return {
-      mode: 'test',
-      code: DEMO_OTP,
-      demoCode: DEMO_OTP,
-      message: 'Test phone — use code 123456.',
-    };
   }
 
   if (!twilioConfigured()) {
@@ -256,9 +228,6 @@ export async function sendSmsOtp(opts) {
  * Check Twilio Verify code when mode is twilio_verify. Returns true/false, or null if unused.
  */
 export async function checkTwilioVerify({ phoneE164, code }) {
-  if (isTestPhone(phoneE164)) {
-    return phoneDigits(code) === DEMO_OTP;
-  }
   const service = verifyServiceSid();
   if (!service) return null;
   const data = await twilioForm(
@@ -278,7 +247,6 @@ export function smsProviderStatus() {
     verify: hasVerify,
     messagingService: hasMessaging,
     messagingFrom: hasFrom || hasMessaging,
-    testPhones: true,
     mode: !hasTwilio
       ? 'unconfigured'
       : hasVerify

@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { KeyboardScreen } from '@/components/KeyboardScreen';
@@ -23,6 +23,25 @@ export default function ConnectPhraseScreen() {
   const [signedIn, setSignedIn] = useState(true);
   const [outgoing, setOutgoing] = useState<PhrasePending | null>(null);
   const [incoming, setIncoming] = useState<PhrasePending | null>(null);
+  const waitingIdRef = useRef<string | null>(null);
+  const finishedRef = useRef(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const finishConnected = useCallback(
+    async (peerName: string, peerId?: string) => {
+      finishedRef.current = true;
+      void refreshNetwork();
+      router.push({
+        pathname: '/connect-success',
+        params: {
+          name: peerName,
+          method: 'Running phrase',
+          ...(peerId ? { personId: peerId } : {}),
+        },
+      });
+    },
+    [refreshNetwork, router]
+  );
 
   const tick = useCallback(async () => {
     if (apiEnabled) {
@@ -44,7 +63,7 @@ export default function ConnectPhraseScreen() {
 
     // Never keep the frozen words on the phone that must type them (even if API is stale).
     const pending: PhrasePending[] = (live.pending || [])
-      .filter((p) => p.status === 'pending')
+      .filter((p) => p.status === 'pending' || p.status === 'connected')
       .map((p) => {
         const iAmPeer =
           p.role === 'peer' || (!!myId && p.peerId === myId && p.activatorId !== myId);
@@ -52,37 +71,49 @@ export default function ConnectPhraseScreen() {
         return { ...p, activatorPhrase: '', peerPhrase: '', role: 'peer' as const };
       });
     const outHit =
-      pending.find((p) => myId && p.activatorId === myId) ||
-      pending.find((p) => p.role === 'activator') ||
+      pending.find((p) => p.status === 'pending' && myId && p.activatorId === myId) ||
+      pending.find((p) => p.status === 'pending' && p.role === 'activator') ||
       null;
     const inHit =
       pending.find(
         (p) =>
-          p.role === 'peer' ||
-          (!!myId && p.peerId === myId && p.activatorId !== myId)
+          p.status === 'pending' &&
+          (p.role === 'peer' ||
+            (!!myId && p.peerId === myId && p.activatorId !== myId))
       ) || null;
+
+    if (outHit) waitingIdRef.current = outHit.id;
+    const finished = pending.find(
+      (p) => p.status === 'connected' && p.id === waitingIdRef.current
+    );
+    if (finished && !finishedRef.current) {
+      finishedRef.current = true;
+      const peerName =
+        finished.role === 'peer' || finished.activatorId !== myId
+          ? finished.activatorName
+          : finished.peerName || 'Peer';
+      const peerId =
+        finished.role === 'peer' || finished.activatorId !== myId
+          ? finished.activatorId
+          : finished.peerId;
+      void finishConnected(peerName || 'Peer', peerId);
+      return;
+    }
 
     setOutgoing(outHit ?? null);
     setIncoming(inHit && inHit.id !== outHit?.id ? inHit : null);
-  }, []);
+  }, [finishConnected]);
 
   useEffect(() => {
-    void tick();
-    const t = setInterval(() => void tick(), 1000);
+    void (async () => {
+      await tick();
+    })();
+    const t = setInterval(() => {
+      setNowMs(Date.now());
+      void tick();
+    }, 1000);
     return () => clearInterval(t);
   }, [tick]);
-
-  const finishConnected = async (peerName: string, peerId?: string) => {
-    void refreshNetwork();
-    router.push({
-      pathname: '/connect-success',
-      params: {
-        name: peerName,
-        method: 'Running phrase',
-        ...(peerId ? { personId: peerId } : {}),
-      },
-    });
-  };
 
   const submit = async () => {
     if (busy) return;
@@ -122,8 +153,8 @@ export default function ConnectPhraseScreen() {
   };
 
   const hoursLeft = (expiresAt?: number) => {
-    if (!expiresAt || expiresAt <= Date.now()) return null;
-    return Math.max(1, Math.ceil((expiresAt - Date.now()) / (60 * 60 * 1000)));
+    if (!expiresAt || expiresAt <= nowMs) return null;
+    return Math.max(1, Math.ceil((expiresAt - nowMs) / (60 * 60 * 1000)));
   };
 
   return (
@@ -139,7 +170,7 @@ export default function ConnectPhraseScreen() {
 
       <Text style={styles.title}>Phrase</Text>
       <Text style={styles.sub}>
-        Type the words they show you. Both already Known → either of you finishes. Otherwise they
+        Type the words they show you. If you both saved each other as Known, Circle already landed. Otherwise they
         still type yours.
       </Text>
 

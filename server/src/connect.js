@@ -1,7 +1,8 @@
 /**
  * Cross-device Circle proof: running phrase + one-time invite tokens (link/QR).
- * Mutual Known (both soft-added each other by phone/user id) → one-sided finish.
- * Otherwise → two-sided confirm.
+ * Mutual Known auto-promotes to Circle on the second Known add.
+ * Phrase / QR / link remain the path when only one side has saved the other.
+ * If a pair is already mutual Known and not yet Circle, one-sided proof still finishes.
  */
 import { randomBytes } from 'crypto';
 import { newId } from './auth.js';
@@ -371,8 +372,12 @@ function rowToPending(r, viewerId) {
 export async function listPendingForUser(userId) {
   const { rows } = await query(
     `SELECT * FROM phrase_pending
-     WHERE status = 'pending' AND expires_at > NOW()
+     WHERE expires_at > NOW()
        AND (activator_id = $1 OR peer_id = $1)
+       AND (
+         status = 'pending'
+         OR (status = 'connected' AND activated_at > NOW() - INTERVAL '2 hours')
+       )
      ORDER BY activated_at DESC`,
     [userId]
   );

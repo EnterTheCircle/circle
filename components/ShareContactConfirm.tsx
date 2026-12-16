@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Keyboard,
   KeyboardAvoidingView,
@@ -48,13 +48,15 @@ export function ShareContactConfirm({
     .filter(Boolean);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  const [wasVisible, setWasVisible] = useState(visible);
 
-  useEffect(() => {
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
     if (visible) {
       setNote('');
       setError('');
     }
-  }, [visible]);
+  }
 
   const submit = (raw: string, required?: boolean) => {
     Keyboard.dismiss();
@@ -102,7 +104,7 @@ export function ShareContactConfirm({
                 setNote(t.slice(0, INTRO_NOTE_MAX));
                 if (error) setError('');
               }}
-              placeholder={`Optional note to ${bridge}`}
+              placeholder={`Optional note for ${bridge} and ${who}`}
               placeholderTextColor={Colors.textMuted}
               style={styles.noteInput}
               multiline
@@ -250,10 +252,14 @@ const styles = StyleSheet.create({
   },
   skip: {
     alignItems: 'center',
-    paddingVertical: 10,
+    justifyContent: 'center',
+    paddingVertical: 12,
+    borderRadius: Radii.full,
+    borderWidth: 1.5,
+    borderColor: Colors.accent,
   },
   skipTxt: {
-    color: Colors.text,
+    color: Colors.accent,
     fontSize: 14,
     fontFamily: Fonts.sansSemi,
   },

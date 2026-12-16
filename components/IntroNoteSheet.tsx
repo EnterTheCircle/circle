@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Keyboard,
   KeyboardAvoidingView,
@@ -49,13 +49,15 @@ export function IntroNoteSheet({
 }: Props) {
   const [draft, setDraft] = useState('');
   const [error, setError] = useState('');
+  const [wasVisible, setWasVisible] = useState(visible);
 
-  useEffect(() => {
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
     if (visible) {
       setDraft('');
       setError('');
     }
-  }, [visible]);
+  }
 
   const submit = (raw: string, required?: boolean) => {
     Keyboard.dismiss();
@@ -91,7 +93,8 @@ export function IntroNoteSheet({
             <TextInput
               value={draft}
               onChangeText={(t) => {
-                setDraft(t.slice(0, INTRO_NOTE_MAX));
+                const next = t.slice(0, INTRO_NOTE_MAX);
+                setDraft(next);
                 if (error) setError('');
               }}
               placeholder={placeholder}
@@ -234,11 +237,15 @@ const styles = StyleSheet.create({
   },
   skip: {
     alignItems: 'center',
-    paddingVertical: 10,
+    justifyContent: 'center',
+    paddingVertical: 12,
+    borderRadius: Radii.full,
+    borderWidth: 1.5,
+    borderColor: Colors.accent,
   },
   skipTxt: {
-    color: Colors.textMuted,
-    fontSize: 13,
-    fontFamily: Fonts.sansMedium,
+    color: Colors.accent,
+    fontSize: 14,
+    fontFamily: Fonts.sansSemi,
   },
 });

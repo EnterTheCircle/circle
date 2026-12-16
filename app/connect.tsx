@@ -1,11 +1,20 @@
-import React, { useMemo } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Animated,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Glyph } from '@/components/Glyph';
 import { getPerson } from '@/constants/mockData';
 import { Colors, Fonts, Radii, Spacing, Typography } from '@/constants/theme';
+import { useApp } from '@/context/AppContext';
 import { ORBIT_LAYER_RING } from '@/lib/orbitVisual';
 
 const CIRCLE_METHODS: {
@@ -38,6 +47,33 @@ export default function ConnectScreen() {
   const person = useMemo(() => (personId ? getPerson(personId) : undefined), [personId]);
   const forKnownUpgrade = !!person && (intent === 'circle' || person.layer === 'known');
   const firstName = person?.firstName || person?.name?.split(/\s+/)[0] || 'them';
+  const { knownPeople } = useApp();
+  const promptKnown = !forKnownUpgrade && knownPeople.length === 0;
+  const [knownPulse] = useState(() => new Animated.Value(0));
+
+  useEffect(() => {
+    if (!promptKnown) {
+      knownPulse.stopAnimation();
+      knownPulse.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(knownPulse, {
+          toValue: 1,
+          duration: 780,
+          useNativeDriver: Platform.OS !== 'web',
+        }),
+        Animated.timing(knownPulse, {
+          toValue: 0,
+          duration: 780,
+          useNativeDriver: Platform.OS !== 'web',
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [promptKnown, knownPulse]);
 
   const pushCircle = (href: (typeof CIRCLE_METHODS)[number]['href']) => {
     if (personId) {
@@ -66,17 +102,24 @@ export default function ConnectScreen() {
         {forKnownUpgrade ? `Add ${firstName}` : 'Add someone'}
       </Text>
       <Text style={styles.subtitle}>
-        {forKnownUpgrade ? 'Phrase or QR — either finishes if you’re both Known.' : 'Known first. Circle when you’re ready.'}
+        {forKnownUpgrade
+          ? 'If they save you as Known too, Circle lands automatically. Otherwise use phrase or QR.'
+          : 'Known first. Circle when you’re ready.'}
       </Text>
 
       {!forKnownUpgrade ? (
         <View style={styles.block}>
-          <Text style={styles.section}>Known</Text>
+          <View style={styles.knownWrap}>
+            {promptKnown ? <KnownPulseRing pulse={knownPulse} /> : null}
+            <Text style={[styles.section, promptKnown && styles.sectionGlow]}>Known</Text>
+          </View>
           <MethodRow
             title="Contacts"
             hint="Soft add"
             icon="people-outline"
             tone="known"
+            glow={promptKnown}
+            pulse={knownPulse}
             onPress={() =>
               router.push({
                 pathname: '/connect-contacts',
@@ -104,37 +147,69 @@ export default function ConnectScreen() {
   );
 }
 
+function KnownPulseRing({ pulse }: { pulse: Animated.Value }) {
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.tabGlow,
+        {
+          opacity: pulse.interpolate({
+            inputRange: [0, 1],
+            outputRange: [0.45, 1],
+          }),
+          transform: [
+            {
+              scale: pulse.interpolate({
+                inputRange: [0, 1],
+                outputRange: [1, 1.04],
+              }),
+            },
+          ],
+        },
+      ]}
+    />
+  );
+}
+
 function MethodRow({
   title,
   hint,
   icon,
   tone,
+  glow,
+  pulse,
   onPress,
 }: {
   title: string;
   hint: string;
   icon: keyof typeof Ionicons.glyphMap;
   tone: 'known' | 'circle';
+  glow?: boolean;
+  pulse?: Animated.Value;
   onPress: () => void;
 }) {
   const accent = tone === 'circle' ? ORBIT_LAYER_RING.circle : Colors.accent;
   return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [styles.row, pressed && { opacity: 0.86 }]}
-    >
-      <View
-        style={[
-          styles.iconWrap,
-          tone === 'circle' ? styles.iconCircle : styles.iconKnown,
-        ]}
+    <View style={styles.rowWrap}>
+      {glow && pulse ? <KnownPulseRing pulse={pulse} /> : null}
+      <Pressable
+        onPress={onPress}
+        style={({ pressed }) => [styles.row, pressed && { opacity: 0.86 }]}
       >
-        <Ionicons name={icon} size={18} color={accent} />
-      </View>
-      <Text style={styles.rowTitle}>{title}</Text>
-      <Text style={styles.rowHint}>{hint}</Text>
-      <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
-    </Pressable>
+        <View
+          style={[
+            styles.iconWrap,
+            tone === 'circle' ? styles.iconCircle : styles.iconKnown,
+          ]}
+        >
+          <Ionicons name={icon} size={18} color={accent} />
+        </View>
+        <Text style={styles.rowTitle}>{title}</Text>
+        <Text style={styles.rowHint}>{hint}</Text>
+        <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
+      </Pressable>
+    </View>
   );
 }
 
@@ -165,14 +240,43 @@ const styles = StyleSheet.create({
   block: {
     marginBottom: 28,
   },
+  knownWrap: {
+    alignSelf: 'flex-start',
+    overflow: 'visible',
+    marginBottom: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
   section: {
     color: Colors.textMuted,
     fontFamily: Fonts.sansSemi,
     fontSize: 11,
     letterSpacing: 1.2,
     textTransform: 'uppercase',
-    marginBottom: 10,
     marginLeft: 2,
+  },
+  sectionGlow: {
+    color: Colors.accent,
+  },
+  rowWrap: {
+    overflow: 'visible',
+    marginBottom: 8,
+  },
+  tabGlow: {
+    position: 'absolute',
+    left: -6,
+    right: -6,
+    top: -6,
+    bottom: -6,
+    borderRadius: Radii.lg,
+    borderWidth: 2,
+    borderColor: Colors.accent,
+    backgroundColor: 'rgba(214,180,119,0.18)',
+    shadowColor: Colors.accent,
+    shadowOpacity: 0.9,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 8,
   },
   row: {
     flexDirection: 'row',
@@ -180,7 +284,6 @@ const styles = StyleSheet.create({
     gap: 14,
     paddingVertical: 16,
     paddingHorizontal: 14,
-    marginBottom: 8,
     borderRadius: Radii.lg,
     backgroundColor: Colors.bgCard,
     borderWidth: StyleSheet.hairlineWidth,

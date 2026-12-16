@@ -5,7 +5,7 @@ import { Colors } from '@/constants/theme';
 export default function NotFoundScreen() {
   return (
     <>
-      <Stack.Screen options={{ title: 'Oops' }} />
+      <Stack.Screen options={{ title: 'Oops', headerBackVisible: false }} />
       <View style={styles.container}>
         <Text style={styles.title}>Screen not found.</Text>
         <Link href="/" style={styles.link}>

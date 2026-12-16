@@ -21,23 +21,27 @@ import {
   isConfidential,
   isGhostToSecond,
   personBridges,
-  privacyPublicLine,
 } from '@/constants/mockData';
 import { Colors, Fonts, Radii, Spacing, Typography } from '@/constants/theme';
 import { OrbitAvatar } from '@/components/OrbitAvatar';
 import { IntroByPicker } from '@/components/IntroByPicker';
 import { IntroNoteSheet } from '@/components/IntroNoteSheet';
+import { ListCta, ListSectionLabel, PersonListCard } from '@/components/PersonListCard';
+import { Logo } from '@/components/Logo';
 import { rankDiscoverResults } from '@/lib/discoverRank';
 import { locationStateAbbr } from '@/lib/usLocations';
 import { orbitLayerTone } from '@/lib/orbitVisual';
 import {
+  allowsIntroRequests,
+  allowsMakingIntros,
   canMessagePerson,
   canRequestIntroTo,
-  hasActiveMessageLink,
+  eligibleIntroBridges,
   pendingIntroAsk,
   pendingIntroAskMessage,
   shouldShowAskIntro,
 } from '@/lib/introGate';
+import { personWorkLine } from '@/lib/profileDisplay';
 import { useApp } from '@/context/AppContext';
 import DiscoverWeb from '@/components/web/DiscoverPage';
 import { PremiumBackdrop } from '@/components/PremiumBackdrop';
@@ -63,30 +67,35 @@ function displayName(person: Person) {
 }
 
 function roleLine(person: Person) {
-  if (isGhostToSecond(person) || isConfidential(person)) {
-    const line = privacyPublicLine(person);
-    return line === 'Private' ? null : line;
-  }
-  if (person.showProfession === false) return null;
-  const role = (person.profession || '').trim();
-  if (!role || /^member$/i.test(role)) return null;
-  return role;
+  return personWorkLine(person) || null;
 }
 
 function placeLine(person: Person) {
-  if (isGhostToSecond(person) || isConfidential(person)) return null;
   if (person.showLocation === false) return null;
   return locationStateAbbr(person.location) || person.location || null;
 }
 
-function pathLine(person: Person) {
+function subtitleFor(person: Person, bucket: 'circle' | 'known' | 'network') {
+  const hidden = isGhostToSecond(person) || isConfidential(person);
+  const publicMeta = [roleLine(person), placeLine(person)].filter(Boolean).join(' · ');
+  if (hidden) return publicMeta || 'In your network';
   const bridges = personBridges(person);
-  if (person.layer === 'known') return 'Known';
-  if (person.degree === 1) return 'In your Circle';
-  if (bridges.length) {
-    return `Via ${bridges.map((b) => bridgeFirstName(b)).join(', ')}`;
+  if (bucket === 'circle') {
+    return publicMeta || 'In your Circle';
   }
-  return 'In reach';
+  if (bucket === 'known') return publicMeta || 'Known';
+  const via = bridges.length
+    ? `via ${bridges.map((b) => bridgeFirstName(b)).join(', ')}`
+    : null;
+  return [roleLine(person), via || placeLine(person)].filter(Boolean).join(' · ') || 'In your network';
+}
+
+function isCircle(person: Person) {
+  return person.degree === 1 && person.layer !== 'known';
+}
+
+function isKnown(person: Person) {
+  return person.layer === 'known';
 }
 
 function DiscoverNative() {
@@ -132,20 +141,30 @@ function DiscoverNative() {
   };
 
   const reach = useMemo(
-    () =>
-      discoverPool()
+    () => {
+      void networkFirst;
+      void networkSecond;
+      return discoverPool()
         .map(enrichPerson)
         .filter((p) => p.discoverable !== 'hidden')
         .filter((p) => !dismissed.includes(p.id))
-        .filter((p) => p.id !== 'founder'),
+        .filter((p) => p.id !== 'founder');
+    },
     [networkFirst, networkSecond, dismissed]
   );
 
   const q = query.trim();
   const results = useMemo(() => {
-    if (!q) return reach.slice(0, 24);
+    if (!q) return reach.slice(0, 48);
     return rankDiscoverResults(reach, q);
   }, [q, reach]);
+
+  const circle = useMemo(() => results.filter(isCircle), [results]);
+  const known = useMemo(() => results.filter(isKnown), [results]);
+  const network = useMemo(
+    () => results.filter((p) => !isCircle(p) && !isKnown(p)),
+    [results]
+  );
 
   const [introAsk, setIntroAsk] = useState<{
     person: Person;
@@ -163,6 +182,19 @@ function DiscoverNative() {
     }
     if (pendingIntroAsk(p.id, intros)) {
       showToast(pendingIntroAskMessage(pendingIntroAsk(p.id, intros), p.firstName || p.name));
+      return;
+    }
+    if (!allowsIntroRequests(p)) {
+      showToast(`${p.firstName || p.name} is not taking intro requests`);
+      return;
+    }
+    const chosen = bridge?.id ? getPerson(bridge.id) : undefined;
+    if (chosen && !allowsMakingIntros(chosen)) {
+      showToast(`${chosen.firstName || chosen.name} is not making introductions`);
+      return;
+    }
+    if (!eligibleIntroBridges(p, bridge?.id).length) {
+      showToast('No one in your Circle can make this intro right now');
       return;
     }
     if (!canRequestIntroTo(p.id, notes, intros)) {
@@ -186,191 +218,204 @@ function DiscoverNative() {
   };
 
   const openProfile = (p: Person) => {
-    if (isGhostToSecond(p)) return;
     router.push(`/person/${p.id}`);
   };
-
-  const canMessage = (p: Person) => canMessagePerson(p, intros, notes);
 
   const askName =
     introAsk?.person.firstName ||
     introAsk?.person.name?.split(/\s+/)[0] ||
     'them';
 
+  const renderCard = (person: Person, bucket: 'circle' | 'known' | 'network') => {
+    const hidden = isGhostToSecond(person) || isConfidential(person);
+    const pending = pendingIntroAsk(person.id, intros);
+    const bridges = eligibleIntroBridges(person);
+    const showAsk =
+      shouldShowAskIntro(person.id, notes) &&
+      allowsIntroRequests(person) &&
+      (bridges.length > 0 || !!pending);
+    const manyBridges = bridges.length > 1;
+
+    let right: React.ReactNode = null;
+    let footer: React.ReactNode = null;
+    if (bucket === 'circle') {
+      right = (
+        <>
+          <ListCta
+            title="Message"
+            variant="outline"
+            onPress={() => openNote(person)}
+          />
+          {allowsMakingIntros(person) ? (
+            <ListCta
+              title="Ask for intro"
+              onPress={() => askForIntro(person)}
+            />
+          ) : null}
+        </>
+      );
+    } else if (bucket === 'known') {
+      right = (
+        <ListCta title="Connect" onPress={() => askForIntro(person)} />
+      );
+    } else {
+      right = (
+        <>
+          {canMessagePerson(person, intros, notes) ? (
+            <ListCta
+              title="Message"
+              variant="outline"
+              onPress={() => openNote(person)}
+            />
+          ) : null}
+          {showAsk && !manyBridges ? (
+            <ListCta
+              title="Ask for intro"
+              disabled={!!pending}
+              onPress={() => {
+                if (pending) {
+                  showToast(
+                    pendingIntroAskMessage(pending, person.firstName || person.name)
+                  );
+                  return;
+                }
+                askForIntro(person);
+              }}
+            />
+          ) : null}
+        </>
+      );
+      if (showAsk && manyBridges) {
+        footer = (
+          <View style={{ marginTop: 10 }}>
+            <IntroByPicker
+              person={person}
+              variant="primary"
+              compact
+              disabled={!!pending}
+              onDisabledPress={() =>
+                showToast(
+                  pendingIntroAskMessage(pending, person.firstName || person.name)
+                )
+              }
+              onRequest={(bridge) => askForIntro(person, bridge)}
+            />
+          </View>
+        );
+      }
+    }
+
+    return (
+      <PersonListCard
+        key={person.id}
+        avatar={
+          <OrbitAvatar
+            photo={person.photo}
+            size={46}
+            tone={orbitLayerTone(person)}
+            hidden={hidden}
+          />
+        }
+        title={displayName(person)}
+        titleGhost={hidden}
+        subtitle={subtitleFor(person, bucket)}
+        right={right}
+        footer={footer}
+        onPress={() => openProfile(person)}
+      />
+    );
+  };
+
+  const empty = results.length === 0;
+
   return (
     <View style={{ flex: 1 }}>
-    <KeyboardAvoidingView
-      style={[styles.screen, { paddingTop: insets.top + 8 }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={8}
-    >
-      <PremiumBackdrop />
-      <Text style={styles.title}>Discover</Text>
-      <Text style={styles.subtitle}>
-        {reach.length
-          ? 'People you can reach through your Circle'
-          : 'Connect people to search here'}
-      </Text>
+      <KeyboardAvoidingView
+        style={[styles.screen, { paddingTop: insets.top + 8 }]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={8}
+      >
+        <PremiumBackdrop />
+        <View style={styles.header}>
+          <Logo size={28} markOnly />
+          <Text style={styles.title}>Discover</Text>
+        </View>
 
-      {showFirstRun && reach.length > 0 ? (
-        <Pressable style={styles.firstRun} onPress={dismissFirstRun}>
-          <Text style={styles.firstRunTxt}>Search by name, place, or profession.</Text>
-          <Text style={styles.firstRunDismiss}>Got it</Text>
-        </Pressable>
-      ) : null}
-
-      <View style={styles.search}>
-        <Ionicons name="search" size={17} color={Colors.textMuted} />
-        <TextInput
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Name, place, or profession"
-          placeholderTextColor={Colors.textMuted}
-          style={styles.searchInput}
-          returnKeyType="search"
-          clearButtonMode="never"
-          maxLength={40}
-          autoCorrect={false}
-          autoCapitalize="words"
-        />
-        {q ? (
-          <Pressable onPress={() => setQuery('')} hitSlop={10} accessibilityLabel="Clear search">
-            <Ionicons name="close-circle" size={18} color={Colors.textMuted} />
+        {showFirstRun && reach.length > 0 ? (
+          <Pressable style={styles.firstRun} onPress={dismissFirstRun}>
+            <Text style={styles.firstRunTxt}>Search by name, place, or profession.</Text>
+            <Text style={styles.firstRunDismiss}>Got it</Text>
           </Pressable>
         ) : null}
-      </View>
 
-      <Text style={styles.count}>
-        {q
-          ? results.length === 0
-            ? `No matches for “${q}”`
-            : `${results.length} match${results.length === 1 ? '' : 'es'}`
-          : results.length
-            ? `${results.length} in reach`
-            : ''}
-      </Text>
+        <View style={styles.search}>
+          <Ionicons name="search" size={17} color={Colors.textMuted} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Name, place, or profession"
+            placeholderTextColor={Colors.textMuted}
+            style={styles.searchInput}
+            returnKeyType="search"
+            clearButtonMode="never"
+            maxLength={40}
+            autoCorrect={false}
+            autoCapitalize="words"
+          />
+          {q ? (
+            <Pressable onPress={() => setQuery('')} hitSlop={10} accessibilityLabel="Clear search">
+              <Ionicons name="close-circle" size={18} color={Colors.textMuted} />
+            </Pressable>
+          ) : null}
+        </View>
 
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 100 }}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-      >
-        {results.length === 0 ? (
-          <Text style={styles.empty}>
-            {q ? 'Try another name, place, or profession.' : 'No one in reach yet.'}
-          </Text>
-        ) : (
-          results.map((person, index) => {
-            const hidden = isGhostToSecond(person) || isConfidential(person);
-            const isDirect = person.degree === 1 && person.layer !== 'known';
-            const role = roleLine(person);
-            const place = placeLine(person);
-            const meta = [role, place].filter(Boolean).join(' · ');
-            const path = pathLine(person);
-
-            return (
-              <Pressable
-                key={person.id}
-                style={[styles.row, index === results.length - 1 && styles.rowLast]}
-                onPress={() => openProfile(person)}
-              >
-                <OrbitAvatar
-                  photo={person.photo}
-                  size={46}
-                  tone={orbitLayerTone(person)}
-                  hidden={hidden}
-                />
-                <View style={styles.rowBody}>
-                  <Text style={[styles.name, hidden && styles.nameGhost]} numberOfLines={1}>
-                    {displayName(person)}
-                  </Text>
-                  {meta ? (
-                    <Text style={styles.meta} numberOfLines={1}>
-                      {meta}
-                    </Text>
-                  ) : null}
-                  <Text style={styles.path} numberOfLines={1}>
-                    {path}
-                  </Text>
-
-                  {isDirect ? (
-                    <View style={styles.actions}>
-                      {canMessage(person) ? (
-                        <Pressable
-                          style={styles.primary}
-                          onPress={(e) => {
-                            e.stopPropagation?.();
-                            openNote(person);
-                          }}
-                        >
-                          <Text style={styles.primaryTxt}>Message</Text>
-                        </Pressable>
-                      ) : null}
-                      <Pressable
-                        style={styles.secondary}
-                        onPress={(e) => {
-                          e.stopPropagation?.();
-                          askForIntro(person);
-                        }}
-                      >
-                        <Text style={styles.secondaryTxt}>Ask intro</Text>
-                      </Pressable>
-                    </View>
-                  ) : (
-                    <View style={styles.actionsCol}>
-                      {canMessage(person) && !hidden ? (
-                        <Pressable
-                          style={styles.primary}
-                          onPress={(e) => {
-                            e.stopPropagation?.();
-                            openNote(person);
-                          }}
-                        >
-                          <Text style={styles.primaryTxt}>Message</Text>
-                        </Pressable>
-                      ) : null}
-                      {shouldShowAskIntro(person.id, notes) && !hidden ? (
-                        <View
-                          style={styles.introWrap}
-                          onStartShouldSetResponder={() => true}
-                        >
-                          <IntroByPicker
-                            person={person}
-                            disabled={!!pendingIntroAsk(person.id, intros)}
-                            onDisabledPress={() =>
-                              showToast(
-                                pendingIntroAskMessage(
-                                  pendingIntroAsk(person.id, intros),
-                                  person.firstName || person.name
-                                )
-                              )
-                            }
-                            onRequest={(bridge) => askForIntro(person, bridge)}
-                          />
-                        </View>
-                      ) : null}
-                    </View>
-                  )}
-                </View>
-              </Pressable>
-            );
-          })
-        )}
-      </ScrollView>
-    </KeyboardAvoidingView>
-    <IntroNoteSheet
-      visible={!!introAsk}
-      title={`Get introduced to ${askName}`}
-      body="Optional short note for your bridge — or send without one."
-      placeholder="e.g. Looking to learn about their work"
-      confirmLabel="Send with note"
-      skipLabel="Send without a note"
-      onClose={() => setIntroAsk(null)}
-      onConfirm={(note) => sendIntroAsk(note)}
-      onSkip={() => sendIntroAsk('')}
-    />
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 100 }}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+        >
+          {empty ? (
+            <Text style={styles.empty}>
+              {q ? 'Try another name, place, or profession.' : 'No one in reach yet.'}
+            </Text>
+          ) : (
+            <>
+              {circle.length ? (
+                <>
+                  <ListSectionLabel title="In Circle" />
+                  {circle.map((p) => renderCard(p, 'circle'))}
+                </>
+              ) : null}
+              {known.length ? (
+                <>
+                  <ListSectionLabel title="Known" />
+                  {known.map((p) => renderCard(p, 'known'))}
+                </>
+              ) : null}
+              {network.length ? (
+                <>
+                  <ListSectionLabel title="In Network" />
+                  {network.map((p) => renderCard(p, 'network'))}
+                </>
+              ) : null}
+            </>
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
+      <IntroNoteSheet
+        visible={!!introAsk}
+        title={`Get introduced to ${askName}`}
+        body="Optional short note for your bridge — or send without one."
+        placeholder="e.g. Looking to learn about their work"
+        confirmLabel="Send with note"
+        skipLabel="Send without a note"
+        requireNote
+        onClose={() => setIntroAsk(null)}
+        onConfirm={(note) => sendIntroAsk(note)}
+        onSkip={() => sendIntroAsk('')}
+      />
     </View>
   );
 }
@@ -381,14 +426,14 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.bg,
     paddingHorizontal: Spacing.lg,
   },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 14,
+  },
   title: {
     ...Typography.title,
-    marginBottom: 4,
-  },
-  subtitle: {
-    ...Typography.bodySm,
-    color: Colors.textMuted,
-    marginBottom: 16,
   },
   firstRun: {
     flexDirection: 'row',
@@ -418,6 +463,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 4,
     minHeight: 48,
+    marginBottom: 8,
   },
   searchInput: {
     flex: 1,
@@ -427,83 +473,10 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     paddingVertical: 10,
   },
-  count: {
-    ...Typography.caption,
-    marginTop: 14,
-    marginBottom: 4,
-    minHeight: 16,
-  },
   empty: {
     ...Typography.bodySm,
     marginTop: 40,
     textAlign: 'center',
     color: Colors.textMuted,
-  },
-  row: {
-    flexDirection: 'row',
-    gap: 14,
-    paddingVertical: 18,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.border,
-  },
-  rowLast: {
-    borderBottomWidth: 0,
-  },
-  rowBody: { flex: 1, minWidth: 0 },
-  name: {
-    color: Colors.text,
-    fontFamily: Fonts.sansSemi,
-    fontSize: 16,
-    lineHeight: 22,
-    letterSpacing: -0.2,
-  },
-  nameGhost: {
-    color: Colors.textSecondary,
-    fontStyle: 'italic',
-  },
-  meta: {
-    ...Typography.meta,
-    color: Colors.textSecondary,
-    marginTop: 2,
-  },
-  path: {
-    ...Typography.caption,
-    color: Colors.textMuted,
-    marginTop: 4,
-  },
-  actions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginTop: 12,
-  },
-  actionsCol: {
-    gap: 8,
-    marginTop: 12,
-  },
-  primary: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: Radii.full,
-    backgroundColor: Colors.accentSoft,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(214,180,119,0.4)',
-  },
-  primaryTxt: {
-    color: Colors.accent,
-    fontFamily: Fonts.sansSemi,
-    fontSize: 13,
-  },
-  secondary: {
-    paddingHorizontal: 4,
-    paddingVertical: 8,
-  },
-  secondaryTxt: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.sansMedium,
-    fontSize: 13,
-  },
-  introWrap: {
-    marginTop: 10,
   },
 });

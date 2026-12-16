@@ -44,10 +44,70 @@ export async function removePushToken(userId, token) {
 }
 
 function deepLinkFor({ action, askId, personId }) {
-  if (action === 'note' && askId) return `/pulse/${askId}`;
-  if (action === 'intro' || action === 'ask' || askId) return '/introductions';
+  if (askId && String(askId).startsWith('note_')) return `/pulse/${askId}`;
+  if (action === 'note' && personId) {
+    const introQ =
+      askId && String(askId).startsWith('intro_')
+        ? `&introId=${encodeURIComponent(askId)}`
+        : '';
+    return `/pulse/new?peerId=${encodeURIComponent(personId)}${introQ}`;
+  }
+  if (action === 'intro' || action === 'ask' || action === 'note' || askId) return '/introductions';
   if (personId) return `/person/${personId}`;
   return '/notifications';
+}
+
+const DEFAULT_NOTIFICATION_PREFS = {
+  newConnections: true,
+  intros: true,
+  notes: true,
+};
+
+export function parseNotificationPrefs(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    newConnections: src.newConnections !== false,
+    intros: src.intros !== false,
+    notes: src.notes !== false,
+  };
+}
+
+export function notificationCategory({ action, askId } = {}) {
+  if ((askId && String(askId).startsWith('note_')) || action === 'note') return 'notes';
+  if (action === 'connect' || action === 'invite_confirm') return 'newConnections';
+  return 'intros';
+}
+
+export async function notificationPrefsForUser(userId) {
+  if (!userId) return { ...DEFAULT_NOTIFICATION_PREFS };
+  try {
+    const { rows } = await query(`SELECT notification_prefs FROM profiles WHERE user_id = $1`, [
+      userId,
+    ]);
+    return parseNotificationPrefs(rows[0]?.notification_prefs);
+  } catch {
+    return { ...DEFAULT_NOTIFICATION_PREFS };
+  }
+}
+
+export async function saveNotificationPrefs(userId, incoming) {
+  const current = await notificationPrefsForUser(userId);
+  const patch = {};
+  for (const key of ['newConnections', 'intros', 'notes']) {
+    if (typeof incoming?.[key] === 'boolean') patch[key] = incoming[key];
+  }
+  const next = { ...current, ...patch };
+  await query(
+    `UPDATE profiles SET notification_prefs = $2::jsonb, updated_at = NOW() WHERE user_id = $1`,
+    [userId, JSON.stringify(next)]
+  );
+  return next;
+}
+
+export async function userAllowsPush(userId, payload) {
+  const prefs = await notificationPrefsForUser(userId);
+  const category = notificationCategory(payload);
+  return prefs[category] !== false;
 }
 
 async function tokensForUser(userId) {
@@ -67,6 +127,8 @@ async function dropBadTokens(tokens) {
  */
 export async function sendPushToUser(userId, { title, body, action, askId, personId } = {}) {
   try {
+    const allowed = await userAllowsPush(userId, { action, askId });
+    if (!allowed) return { ok: true, sent: 0, skipped: true };
     const tokens = await tokensForUser(userId);
     if (!tokens.length) return { ok: true, sent: 0 };
 

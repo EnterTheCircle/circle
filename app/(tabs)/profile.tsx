@@ -31,7 +31,6 @@ function ProfileNative() {
     demoMode,
     signOut,
     deleteAccount,
-    startTour,
     updateProfile,
     showToast,
   } = useApp();
@@ -127,7 +126,6 @@ function ProfileNative() {
         </View>
       </View>
 
-      <MenuItem icon="people-outline" title="Orbit" onPress={() => router.push('/')} />
       <MenuItem icon="bookmark-outline" title="Saved" onPress={() => router.push('/saved')} />
       <MenuItem
         icon="briefcase-outline"
@@ -144,7 +142,6 @@ function ProfileNative() {
         title="Notifications"
         onPress={() => router.push('/notification-settings')}
       />
-      <MenuItem icon="help-circle-outline" title="Tour" onPress={startTour} />
       <MenuItem
         icon="bug-outline"
         title="Report a bug"

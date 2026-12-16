@@ -1,14 +1,28 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
-import { Avatar, Chip, PrimaryButton } from '@/components/ui';
-import { SAVED_CATEGORIES, SavedCategory, getPerson } from '@/constants/mockData';
-import { Colors, Radii, Spacing } from '@/constants/theme';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { Avatar, Chip } from '@/components/ui';
+import { ListCta, PersonListCard } from '@/components/PersonListCard';
+import {
+  SAVED_CATEGORIES,
+  SavedCategory,
+  getPerson,
+  isIdentityHidden,
+  privacyPublicLine,
+} from '@/constants/mockData';
+import { Colors, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
+import { personWorkLine } from '@/lib/profileDisplay';
 
 export default function SavedScreen() {
-  const { saved, removeSaved, moveSaved } = useApp();
+  const { saved, removeSaved, moveSaved, refreshNetwork } = useApp();
   const router = useRouter();
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshNetwork();
+    }, [refreshNetwork])
+  );
   const [category, setCategory] = useState<SavedCategory | 'All'>('All');
   const [movingId, setMovingId] = useState<string | null>(null);
 
@@ -36,55 +50,67 @@ export default function SavedScreen() {
       {list.map((item) => {
         const person = getPerson(item.personId);
         if (!person) return null;
+        const hidden = isIdentityHidden(person);
+        const role = hidden
+          ? privacyPublicLine(person)
+          : personWorkLine(person) || null;
         return (
-          <View key={item.personId} style={styles.card}>
-            <View style={styles.row}>
-              <Avatar initials={person.initials} color={person.color} size={46} photo={person.photo} />
-              <View style={{ flex: 1, marginLeft: 12 }}>
-                <Text style={styles.name}>{person.name}</Text>
-                <Text style={styles.meta}>{person.profession}</Text>
-                <Text style={styles.noteLine}>{item.note}</Text>
-                <Text style={styles.cat}>{item.category}</Text>
-              </View>
-            </View>
-            <View style={styles.actions}>
-              <PrimaryButton
+          <PersonListCard
+            key={item.personId}
+            avatar={
+              <Avatar
+                initials={hidden ? '?' : person.initials}
+                color={hidden ? '#64748B' : person.color}
+                size={46}
+                photo={hidden ? undefined : person.photo}
+              />
+            }
+            title={hidden ? 'Confidential' : person.name}
+            titleGhost={hidden}
+            subtitle={[role, item.category].filter(Boolean).join(' · ')}
+            right={
+              <ListCta
                 title="View"
                 onPress={() => router.push(`/person/${person.id}`)}
-                style={{ flex: 1 }}
               />
-              <PrimaryButton
-                title="Move"
-                variant="secondary"
-                onPress={() => setMovingId(movingId === person.id ? null : person.id)}
-                style={{ flex: 1 }}
-              />
-              <PrimaryButton
-                title="Remove"
-                variant="danger"
-                onPress={() => removeSaved(person.id)}
-                style={{ flex: 1 }}
-              />
-            </View>
-            {movingId === person.id ? (
-              <View style={styles.moveBox}>
-                <Text style={styles.moveLabel}>Move to category</Text>
-                <View style={styles.moveChips}>
-                  {SAVED_CATEGORIES.map((c) => (
-                    <Chip
-                      key={c}
-                      label={c}
-                      active={item.category === c}
-                      onPress={() => {
-                        moveSaved(person.id, c);
-                        setMovingId(null);
-                      }}
-                    />
-                  ))}
+            }
+            onPress={() => router.push(`/person/${person.id}`)}
+            footer={
+              <>
+                {item.note ? <Text style={styles.noteLine}>{item.note}</Text> : null}
+                <View style={styles.actions}>
+                  <ListCta
+                    title="Move"
+                    variant="outline"
+                    onPress={() => setMovingId(movingId === person.id ? null : person.id)}
+                  />
+                  <ListCta
+                    title="Remove"
+                    variant="outline"
+                    onPress={() => removeSaved(person.id)}
+                  />
                 </View>
-              </View>
-            ) : null}
-          </View>
+                {movingId === person.id ? (
+                  <View style={styles.moveBox}>
+                    <Text style={styles.moveLabel}>Move to category</Text>
+                    <View style={styles.moveChips}>
+                      {SAVED_CATEGORIES.map((c) => (
+                        <Chip
+                          key={c}
+                          label={c}
+                          active={item.category === c}
+                          onPress={() => {
+                            moveSaved(person.id, c);
+                            setMovingId(null);
+                          }}
+                        />
+                      ))}
+                    </View>
+                  </View>
+                ) : null}
+              </>
+            }
+          />
         );
       })}
 
@@ -98,20 +124,8 @@ export default function SavedScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   note: { color: Colors.textSecondary, marginBottom: 14, lineHeight: 20 },
-  card: {
-    backgroundColor: Colors.bgCard,
-    borderRadius: Radii.lg,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    padding: 14,
-    marginBottom: 12,
-  },
-  row: { flexDirection: 'row', alignItems: 'center' },
-  name: { color: Colors.text, fontWeight: '700', fontSize: 16 },
-  meta: { color: Colors.textSecondary, marginTop: 2, fontSize: 13 },
-  noteLine: { color: Colors.textMuted, marginTop: 4, fontSize: 12 },
-  cat: { color: Colors.accent, marginTop: 6, fontSize: 11, fontWeight: '700', letterSpacing: 0.4 },
-  actions: { flexDirection: 'row', gap: 8, marginTop: 12 },
+  noteLine: { color: Colors.textMuted, marginTop: 10, fontSize: 12 },
+  actions: { flexDirection: 'row', gap: 8, marginTop: 10, justifyContent: 'flex-end' },
   moveBox: { marginTop: 12 },
   moveLabel: { color: Colors.textMuted, fontSize: 11, marginBottom: 8, letterSpacing: 1 },
   moveChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },

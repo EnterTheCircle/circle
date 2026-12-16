@@ -39,6 +39,7 @@ import {
   type OpenToChip,
 } from '@/lib/openTo';
 import { isDirectCircle } from '@/lib/introGate';
+import { introNoteLines, quoteIntroNote } from '@/lib/introNote';
 import { clientPulseSafety } from '@/lib/pulseSafety';
 
 const MAX = 300;
@@ -104,7 +105,7 @@ export default function NoteScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<{ scrollToEnd: (opts?: { animated?: boolean }) => void } | null>(null);
-  const { showToast, refreshNotes, refreshNotifications } = useApp();
+  const { showToast, refreshNotes, refreshNotifications, refreshIntros, intros } = useApp();
   const [thread, setThread] = useState<NoteThreadDto | null>(null);
   const [openError, setOpenError] = useState('');
   const [draft, setDraft] = useState('');
@@ -143,6 +144,24 @@ export default function NoteScreen() {
       return;
     }
     if (id && id !== 'new') {
+      if (String(id).startsWith('intro_')) {
+        const intro =
+          intros.find((i) => i.id === id) ||
+          (await api.intros(token).then((listed) =>
+            listed.ok ? (listed.intros || []).find((i) => i.id === id) : undefined
+          ));
+        const peer =
+          intro?.viewerRole === 'target' ? intro.fromId : intro?.toId || intro?.fromId;
+        if (peer) {
+          router.replace({
+            pathname: '/pulse/[id]',
+            params: { id: 'new', peerId: peer, introId: id },
+          });
+          return;
+        }
+        router.replace('/(tabs)/introductions');
+        return;
+      }
       const res = await api.note(token, id);
       if (res.ok) {
         if (!(opts?.quiet && prefsBusyRef.current)) {
@@ -158,7 +177,7 @@ export default function NoteScreen() {
         }
       } else if (!opts?.quiet) {
         const msg = /not found|404|cannot/i.test(res.error)
-          ? 'Couldn’t open this yet. Try again in a moment.'
+          ? 'This Pulse isn’t available. Open Intros to continue.'
           : res.error;
         setOpenError(msg);
         showToast(msg);
@@ -173,9 +192,20 @@ export default function NoteScreen() {
     }
     const res = await api.openNote(token, { peerId, introId });
     if (!res.ok) {
+      // Live API still refuses reopen on a closed intro Pulse. Show the thread.
+      if (res.code === 'closed' || /closed/i.test(res.error)) {
+        const listed = await api.notes(token);
+        const existing = listed.ok
+          ? (listed.threads || []).find((t) => t.peer?.id === peerId)
+          : undefined;
+        if (existing?.id) {
+          router.replace({ pathname: '/pulse/[id]', params: { id: existing.id } });
+          return;
+        }
+      }
       if (!opts?.quiet) {
         const msg = /not found|404|cannot/i.test(res.error)
-          ? 'Couldn’t open this yet. Try again in a moment.'
+          ? 'This Pulse isn’t available. Open Intros to continue.'
           : res.error;
         setOpenError(msg);
         showToast(msg);
@@ -194,7 +224,7 @@ export default function NoteScreen() {
     setOpenError('');
     setLoading(false);
     router.replace({ pathname: '/pulse/[id]', params: { id: res.thread.id } });
-  }, [id, introId, peerId, router, showToast]);
+  }, [id, introId, intros, peerId, router, showToast]);
 
   useFocusEffect(
     useCallback(() => {
@@ -208,6 +238,20 @@ export default function NoteScreen() {
     const t = setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
     return () => clearTimeout(t);
   }, [thread?.messages.length, kb]);
+
+  useEffect(() => {
+    if (thread?.introId || introId) void refreshIntros();
+  }, [introId, refreshIntros, thread?.introId]);
+
+  const introNotes = useMemo(() => {
+    const idForIntro = thread?.introId || introId;
+    const intro = idForIntro ? intros.find((i) => i.id === idForIntro) : undefined;
+    if (intro) {
+      return introNoteLines(intro, intro.type === 'sent' ? 'sent' : 'received');
+    }
+    const topic = (thread?.topic || '').trim();
+    return topic ? [{ label: 'Intro', text: topic }] : [];
+  }, [introId, intros, thread?.introId, thread?.topic]);
 
   // Fresh thread id → re-seed prefs open state (open when empty, collapsed once chatting).
   useEffect(() => {
@@ -352,7 +396,7 @@ export default function NoteScreen() {
       'Close chat?',
       directPeer
         ? `This Pulse with ${name} will end. You can Message them again anytime from Circle.`
-        : `This Pulse with ${name} will end. Message won’t be available again unless you open a new intro channel.`,
+        : `This Pulse with ${name} will end. Ask for an introduction from their profile to talk again.`,
       [
         { text: 'Keep open', style: 'cancel' },
         {
@@ -510,7 +554,7 @@ export default function NoteScreen() {
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
-      <Stack.Screen options={{ headerShown: false }} />
+      <Stack.Screen options={{ headerShown: false, headerBackVisible: false }} />
 
       <View style={styles.header}>
         <BackArrow onPress={() => router.back()} />
@@ -572,6 +616,13 @@ export default function NoteScreen() {
             accessibilityRole="button"
           >
             <Text style={styles.retryTxt}>Try again</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => router.replace('/(tabs)/introductions')}
+            hitSlop={10}
+            accessibilityRole="button"
+          >
+            <Text style={styles.backLink}>Open Intros</Text>
           </Pressable>
           <Pressable onPress={() => router.back()} hitSlop={10} accessibilityRole="button">
             <Text style={styles.backLink}>Go back</Text>
@@ -718,6 +769,17 @@ export default function NoteScreen() {
             keyboardDismissMode="interactive"
             onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: false })}
           >
+            {introNotes.length ? (
+              <View style={styles.introNotes}>
+                <Text style={styles.introNotesLabel}>From the intro</Text>
+                {introNotes.map((n) => (
+                  <Text key={`${n.label}-${n.text}`} style={styles.introNoteLine}>
+                    <Text style={styles.introNoteWho}>{n.label} · </Text>
+                    {quoteIntroNote(n.text)}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
             {(thread?.messages || []).length === 0 ? (
               <View style={styles.emptyWrap}>
                 <Ionicons name="pulse-outline" size={22} color={Colors.accent} />
@@ -786,15 +848,19 @@ export default function NoteScreen() {
                 <Text style={styles.wait}>
                   {directPeer
                     ? 'Chat closed. You can open a new Pulse anytime.'
-                    : 'Chat closed. A new intro is needed to Pulse again.'}
+                    : 'Chat closed. Ask for an introduction to talk again.'}
                 </Text>
-                {directPeer && peer?.id ? (
+                {peer?.id && !thread?.relationshipEnded ? (
                   <Pressable
                     onPress={() => {
-                      router.replace({
-                        pathname: '/pulse/[id]',
-                        params: { id: 'new', peerId: peer.id },
-                      });
+                      if (directPeer) {
+                        router.replace({
+                          pathname: '/pulse/[id]',
+                          params: { id: 'new', peerId: peer.id },
+                        });
+                        return;
+                      }
+                      router.push(`/person/${peer.id}`);
                     }}
                     style={styles.reopenBtn}
                     accessibilityRole="button"
@@ -1184,6 +1250,31 @@ const styles = StyleSheet.create({
     paddingBottom: 20,
     gap: 10,
     flexGrow: 1,
+  },
+  introNotes: {
+    gap: 4,
+    padding: 12,
+    borderRadius: Radii.lg,
+    backgroundColor: Colors.bgCard,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.22)',
+  },
+  introNotesLabel: {
+    color: Colors.accent,
+    fontSize: 11,
+    fontFamily: Fonts.sansSemi,
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+  },
+  introNoteLine: {
+    color: Colors.textSecondary,
+    fontSize: 13,
+    lineHeight: 18,
+    fontFamily: Fonts.sans,
+  },
+  introNoteWho: {
+    color: Colors.text,
+    fontFamily: Fonts.sansSemi,
   },
   emptyWrap: {
     alignItems: 'flex-start',

@@ -181,6 +181,21 @@ export function inviteDisplayUrl(token: string) {
   return appJoinUrl(token);
 }
 
+/** Accept a raw Circle code or a mycircle://join/… link. */
+export function inviteCodeFromInput(raw: string) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  const match = text.match(/join\/([^/?#\s]+)/i);
+  if (match?.[1]) {
+    try {
+      return decodeURIComponent(match[1]).trim();
+    } catch {
+      return match[1].trim();
+    }
+  }
+  return text;
+}
+
 /** Live phrase + countdown (30s bucket). Registers on server when API is on. */
 export async function getMyRunningPhrase() {
   if (apiEnabled) {

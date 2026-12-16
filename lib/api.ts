@@ -20,6 +20,8 @@ export type NoteThreadDto = {
   topic: string;
   status: string;
   expiresAt: number;
+  /** Epoch ms of the last thread update, including close. */
+  updatedAt?: number;
   peer: { id: string; name: string; firstName: string; photo: string };
   openTo?: string;
   myOpenTo?: string;
@@ -98,6 +100,12 @@ export const api = {
     }),
   updatePrivacy: (token: string, body: Record<string, boolean>) =>
     request<{ privacy: Record<string, boolean> }>('/me/privacy', {
+      method: 'PUT',
+      token,
+      body: JSON.stringify(body),
+    }),
+  updateNotificationSettings: (token: string, body: Record<string, boolean>) =>
+    request<{ notificationPrefs: Record<string, boolean> }>('/me/notification-settings', {
       method: 'PUT',
       token,
       body: JSON.stringify(body),
@@ -326,6 +334,7 @@ export const api = {
       phoneKey?: string;
       name?: string;
       alreadyConnected?: boolean;
+      mutualKnown?: boolean;
     }>('/known', {
       method: 'POST',
       token,
@@ -339,7 +348,11 @@ export const api = {
   referralGet: (token: string) =>
     request<{ code: string }>('/referral', { token }),
   referralApply: (body: { code: string }, token?: string) =>
-    request<{ inviter?: { id: string; name: string }; alreadyConnected?: boolean }>(
+    request<{
+      inviter?: { id: string; name: string };
+      alreadyConnected?: boolean;
+      connected?: boolean;
+    }>(
       '/referral/apply',
       {
         method: 'POST',
@@ -433,7 +446,6 @@ export const api = {
   sendOtp: (body: { phone: string; purpose: string; email?: string }) =>
     request<{
       message: string;
-      demoCode?: string;
       deliveredTo?: string[];
       provider?: string;
     }>('/auth/otp/send', {
@@ -453,7 +465,7 @@ export const api = {
     }),
   /** Forgot password → send OTP to phone (recovery path). */
   forgotOtp: (phone: string) =>
-    request<{ message: string; demoCode?: string }>('/auth/forgot-otp', {
+    request<{ message: string }>('/auth/forgot-otp', {
       method: 'POST',
       body: JSON.stringify({ phone }),
     }),

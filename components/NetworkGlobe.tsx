@@ -3,7 +3,7 @@ import {
   AppState,
   Dimensions,
   Image,
-  PanResponder,
+  GestureResponderEvent,
   Platform,
   Pressable,
   StyleSheet,
@@ -16,7 +16,6 @@ import {
   ME,
   Person,
   Degree,
-  getEgoNetwork,
   getNeighbors,
   getPerson,
   isIdentityHidden,
@@ -216,10 +215,6 @@ function project(v: Vec3, zoom: number, size: number) {
   };
 }
 
-function stableSort(people: Person[]) {
-  return [...people].sort((a, b) => a.id.localeCompare(b.id));
-}
-
 function hash(id: string) {
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
@@ -283,89 +278,10 @@ function radiusJitter(id: string, size: number, amp = 0.006) {
 }
 
 const CAP_DIRECT = 10;
-const CAP_SECOND_FACES = 12;
-const CAP_PER_VIA = 2;
-const CAP_EXPANDED_VIA = 8;
 
 function pickDirect(people: Person[], compact: boolean): Person[] {
   const cap = compact ? 8 : CAP_DIRECT;
   return [...people].sort((a, b) => rankPerson(b) - rankPerson(a)).slice(0, cap);
-}
-
-/** Round-robin faces across vias, then collapse leftovers into +N clusters. */
-function seatSecondDegree(
-  people: Person[],
-  expandedVia: string | null,
-  compact: boolean
-): { faces: Person[]; clusters: { viaId: string; viaName: string; members: Person[] }[] } {
-  const faceCap = compact ? 10 : CAP_SECOND_FACES;
-  const perVia = compact ? 2 : CAP_PER_VIA;
-
-  const byVia = new Map<string, Person[]>();
-  people.forEach((p) => {
-    const key = p.viaId || '_open';
-    const list = byVia.get(key) || [];
-    list.push(p);
-    byVia.set(key, list);
-  });
-
-  byVia.forEach((list, key) => {
-    list.sort((a, b) => rankPerson(b) - rankPerson(a));
-    byVia.set(key, list);
-  });
-
-  const faces: Person[] = [];
-  const taken = new Set<string>();
-  const viaKeys = [...byVia.keys()].sort((a, b) => a.localeCompare(b));
-
-  // Always expand one mutual fully when user opened its cluster.
-  if (expandedVia && byVia.has(expandedVia)) {
-    const expanded = (byVia.get(expandedVia) || []).slice(0, CAP_EXPANDED_VIA);
-    expanded.forEach((p) => {
-      faces.push(p);
-      taken.add(p.id);
-    });
-  }
-
-  // Diversity pass — one (then two) from each via.
-  for (let round = 0; round < perVia; round++) {
-    for (const key of viaKeys) {
-      if (faces.length >= faceCap) break;
-      const candidate = (byVia.get(key) || []).find((p) => !taken.has(p.id));
-      if (!candidate) continue;
-      faces.push(candidate);
-      taken.add(candidate.id);
-    }
-  }
-
-  // Fill remaining seats with global rank.
-  const leftoverRanked = people
-    .filter((p) => !taken.has(p.id))
-    .sort((a, b) => rankPerson(b) - rankPerson(a));
-  for (const p of leftoverRanked) {
-    if (faces.length >= faceCap) break;
-    faces.push(p);
-    taken.add(p.id);
-  }
-
-  const clusters: { viaId: string; viaName: string; members: Person[] }[] = [];
-  for (const key of viaKeys) {
-    if (key === expandedVia) continue;
-    const members = (byVia.get(key) || []).filter((p) => !taken.has(p.id));
-    if (members.length < 1) continue;
-    // Single leftover can still sit as a face if we have room.
-    if (members.length === 1 && faces.length < faceCap) {
-      faces.push(members[0]);
-      taken.add(members[0].id);
-      continue;
-    }
-    if (members.length === 0) continue;
-    const viaName =
-      members[0].via || getPerson(key)?.firstName || (key === '_open' ? 'your circle' : 'mutual');
-    clusters.push({ viaId: key, viaName, members });
-  }
-
-  return { faces, clusters };
 }
 
 /**
@@ -676,19 +592,21 @@ function settleToward<T extends RingNode>(
   targets: T[],
   prev: Map<string, { x: number; y: number }>,
   alpha: number
-): T[] {
-  return targets.map((n) => {
+): { nodes: T[]; next: Map<string, { x: number; y: number }> } {
+  const next = new Map(prev);
+  const nodes = targets.map((n) => {
     const id = n.person.id;
     const p = prev.get(id);
     if (!p || !n.visible) {
-      prev.set(id, { x: n.x, y: n.y });
+      next.set(id, { x: n.x, y: n.y });
       return n;
     }
     const x = p.x + (n.x - p.x) * alpha;
     const y = p.y + (n.y - p.y) * alpha;
-    prev.set(id, { x, y });
+    next.set(id, { x, y });
     return { ...n, x, y };
   });
+  return { nodes, next };
 }
 
 /** Keep rings large in frame; only ease in slightly at tight zoom. */
@@ -723,20 +641,21 @@ export function NetworkGlobe({
 }: Props) {
   const size = sizeProp ?? getDefaultGlobeSize();
   const [tick, setTick] = useState(0);
+  const [clockT, setClockT] = useState(0);
+  const [breathe, setBreathe] = useState(0);
   const [expandedVia, setExpandedVia] = useState<string | null>(null);
+  const [focusSeen, setFocusSeen] = useState(focusId);
+  const [settleState, setSettleState] = useState<{
+    key: string;
+    map: Map<string, { x: number; y: number }>;
+    laid: unknown;
+  }>({ key: '', map: new Map(), laid: null });
   // Base camera for the tilted depth plane; live values drift slowly below.
-  const yaw = useRef(0.42);
-  const pitch = useRef(0.68);
+  const yawBase = 0.42;
+  const pitchBase = 0.68;
   const pinch0 = useRef<number | null>(null);
   const pinchZ = useRef(zoom);
-  const zoomRef = useRef(zoom);
-  const tRef = useRef(0);
   const mode = useRef<'none' | 'pinch'>('none');
-  const guideCache = useRef<{ key: string; guides: any[] }>({ key: '', guides: [] });
-  const settlePos = useRef(new Map<string, { x: number; y: number }>());
-  const breatheRef = useRef(0);
-  const layoutKeyRef = useRef('');
-  zoomRef.current = zoom;
 
   const focus =
     focusId === 'me' && mePerson
@@ -750,9 +669,10 @@ export function NetworkGlobe({
   );
   const lod = lodFromZoom(zoom);
 
-  useEffect(() => {
+  if (focusId !== focusSeen) {
+    setFocusSeen(focusId);
     setExpandedVia(null);
-  }, [focusId]);
+  }
 
   // Soft node drift + settle breathe via rAF (~30fps). Camera stays locked.
   useEffect(() => {
@@ -770,12 +690,8 @@ export function NetworkGlobe({
       if (now - last < 32) return;
       const dt = Math.min(0.05, (now - last) / 1000 || 0.032);
       last = now;
-      tRef.current += dt;
-      if (breatheRef.current > 0.002) {
-        breatheRef.current *= 0.9;
-      } else {
-        breatheRef.current = 0;
-      }
+      setClockT((t) => t + dt);
+      setBreathe((b) => (b > 0.002 ? b * 0.9 : 0));
       setTick((x) => x + 1);
     };
     raf = requestAnimationFrame(loop);
@@ -786,52 +702,51 @@ export function NetworkGlobe({
     };
   }, []);
 
-  const pan = useMemo(
-    () =>
-      PanResponder.create({
-        // Pinch-only — one-finger drag never tilts or spins the camera.
-        onStartShouldSetPanResponder: () => false,
-        onStartShouldSetPanResponderCapture: (e) => e.nativeEvent.touches.length >= 2,
-        onMoveShouldSetPanResponder: (e) => e.nativeEvent.touches.length >= 2,
-        onMoveShouldSetPanResponderCapture: (e) => e.nativeEvent.touches.length >= 2,
-        onPanResponderGrant: (e) => {
-          if (e.nativeEvent.touches.length < 2) return;
-          mode.current = 'pinch';
-          const [a, b] = e.nativeEvent.touches;
-          pinch0.current = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
-          pinchZ.current = zoomRef.current;
-        },
-        onPanResponderMove: (e) => {
-          const touches = e.nativeEvent.touches;
-          if (touches.length < 2) return;
-          mode.current = 'pinch';
-          const [a, b] = touches;
-          const d = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
-          if (!pinch0.current || pinch0.current < 8) {
-            pinch0.current = d;
-            pinchZ.current = zoomRef.current;
-          } else {
-            onZoomChange(clampZoom(pinchZ.current * Math.pow(d / pinch0.current, 1.12)));
-          }
-        },
-        onPanResponderRelease: () => {
-          if (mode.current === 'pinch') {
-            onZoomChange(snapZoomToRing(zoomRef.current));
-          }
-          pinch0.current = null;
-          mode.current = 'none';
-        },
-      }),
-    [onZoomChange]
-  );
+  const pinchResponders = {
+    // Pinch-only — one-finger drag never tilts or spins the camera.
+    onStartShouldSetResponder: () => false,
+    onStartShouldSetResponderCapture: (e: GestureResponderEvent) =>
+      e.nativeEvent.touches.length >= 2,
+    onMoveShouldSetResponder: (e: GestureResponderEvent) =>
+      e.nativeEvent.touches.length >= 2,
+    onMoveShouldSetResponderCapture: (e: GestureResponderEvent) =>
+      e.nativeEvent.touches.length >= 2,
+    onResponderGrant: (e: GestureResponderEvent) => {
+      if (e.nativeEvent.touches.length < 2) return;
+      mode.current = 'pinch';
+      const [a, b] = e.nativeEvent.touches;
+      pinch0.current = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
+      pinchZ.current = zoom;
+    },
+    onResponderMove: (e: GestureResponderEvent) => {
+      const touches = e.nativeEvent.touches;
+      if (touches.length < 2) return;
+      mode.current = 'pinch';
+      const [a, b] = touches;
+      const d = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
+      if (!pinch0.current || pinch0.current < 8) {
+        pinch0.current = d;
+        pinchZ.current = zoom;
+      } else {
+        onZoomChange(clampZoom(pinchZ.current * Math.pow(d / pinch0.current, 1.12)));
+      }
+    },
+    onResponderRelease: () => {
+      if (mode.current === 'pinch') {
+        onZoomChange(snapZoomToRing(zoom));
+      }
+      pinch0.current = null;
+      mode.current = 'none';
+    },
+  };
 
   const ringDepth = degreeFromZoom(zoom);
 
   void tick;
-  const t = tRef.current;
+  const t = clockT;
   // Slow parallax — gentle yaw/pitch drift so the tilted plane feels alive.
-  const yawLive = yaw.current + Math.sin(t * 0.07) * 0.16;
-  const pitchLive = pitch.current + Math.cos(t * 0.055) * 0.05;
+  const yawLive = yawBase + Math.sin(t * 0.07) * 0.16;
+  const pitchLive = pitchBase + Math.cos(t * 0.055) * 0.05;
   const floatX = Math.sin(t * 0.048) * 1.4;
   const floatY = Math.cos(t * 0.038) * 1.1;
   // Lift so the foreshortened plane reads as a table, not a flat disc.
@@ -928,13 +843,21 @@ export function NetworkGlobe({
 
   // Magnetic ring separation + soft settle (breathe when the seating changes).
   const layoutKey = `${focusId}|${expandedVia || ''}|${ringDepth}|${baseNodes.length}|${lod}`;
-  if (layoutKeyRef.current !== layoutKey) {
-    layoutKeyRef.current = layoutKey;
-    breatheRef.current = 1;
+  const [layoutSeen, setLayoutSeen] = useState(layoutKey);
+  let breatheLive = breathe;
+  if (layoutKey !== layoutSeen) {
+    setLayoutSeen(layoutKey);
+    setBreathe(1);
+    breatheLive = 1;
   }
-  const breathe = breatheRef.current;
-  const magnet = magneticSeparateOnRings(projected, cx, cy, breathe);
-  const laid = settleToward(magnet, settlePos.current, 0.22 + breathe * 0.35);
+  const magnet = magneticSeparateOnRings(projected, cx, cy, breatheLive);
+  const settleKey = `${tick}|${layoutKey}|${zoom}|${clockT}|${breatheLive}|${highlightId || ''}|${size}|${cx}|${cy}`;
+  let laid: typeof magnet = (settleState.laid as typeof magnet | null) ?? magnet;
+  if (settleState.key !== settleKey) {
+    const settled = settleToward(magnet, settleState.map, 0.22 + breatheLive * 0.35);
+    laid = settled.nodes;
+    setSettleState({ key: settleKey, map: settled.next, laid: settled.nodes });
+  }
   const byId = Object.fromEntries(laid.map((n) => [n.person.id, n]));
 
   type Edge = {
@@ -1037,62 +960,58 @@ export function NetworkGlobe({
   );
 
   // Orbit guide ellipses — resample with live parallax camera (coarse key).
-  const guideKey = `${ringDepth}|${zoom.toFixed(2)}|${(yawLive * 6).toFixed(0)}|${(pitchLive * 8).toFixed(0)}|${size}`;
-  if (guideCache.current.key !== guideKey) {
-    guideCache.current = {
-      key: guideKey,
-      guides: (
-        [
-          {
-            r: size * ORBIT_RING.a * rFit,
-            tilt: ORBIT_TILT[1],
-            show: true,
-            color: 'rgba(52,211,153,0.34)',
-            sw: 1.25,
-            dash: undefined as string | undefined,
-          },
-          {
-            r: size * ORBIT_RING.b * rFit,
-            tilt: ORBIT_TILT[2],
-            show: ringDepth >= 2,
-            color: 'rgba(156,163,175,0.22)',
-            sw: 1,
-            dash: '5 7',
-          },
-          {
-            r: size * ORBIT_RING.c * rFit,
-            tilt: ORBIT_TILT[3],
-            show: ringDepth >= 2,
-            color: 'rgba(156,163,175,0.12)',
-            sw: 0.85,
-            dash: '3 8',
-          },
-        ] as const
-      ).map((g) => {
-        let minX = Infinity,
-          maxX = -Infinity,
-          minY = Infinity,
-          maxY = -Infinity;
-        for (let i = 0; i < 12; i++) {
-          const local = orbitPoint((i / 12) * Math.PI * 2, g.r, g.tilt);
-          const w = camRotate(local, yawLive, pitchLive);
-          const pr = project(w, zoom, size);
-          minX = Math.min(minX, pr.x);
-          maxX = Math.max(maxX, pr.x);
-          minY = Math.min(minY, pr.y);
-          maxY = Math.max(maxY, pr.y);
-        }
-        return {
-          ...g,
-          baseEcx: (minX + maxX) / 2,
-          baseEcy: (minY + maxY) / 2,
-          rx: Math.max(6, (maxX - minX) / 2),
-          ry: Math.max(5, (maxY - minY) / 2),
-        };
-      }),
-    };
-  }
-  const guides = guideCache.current.guides.map((g) => ({
+  const guideBase = useMemo(() => {
+    return (
+      [
+        {
+          r: size * ORBIT_RING.a * rFit,
+          tilt: ORBIT_TILT[1],
+          show: true,
+          color: 'rgba(52,211,153,0.34)',
+          sw: 1.25,
+          dash: undefined as string | undefined,
+        },
+        {
+          r: size * ORBIT_RING.b * rFit,
+          tilt: ORBIT_TILT[2],
+          show: ringDepth >= 2,
+          color: 'rgba(156,163,175,0.22)',
+          sw: 1,
+          dash: '5 7',
+        },
+        {
+          r: size * ORBIT_RING.c * rFit,
+          tilt: ORBIT_TILT[3],
+          show: ringDepth >= 2,
+          color: 'rgba(156,163,175,0.12)',
+          sw: 0.85,
+          dash: '3 8',
+        },
+      ] as const
+    ).map((g) => {
+      let minX = Infinity,
+        maxX = -Infinity,
+        minY = Infinity,
+        maxY = -Infinity;
+      for (let i = 0; i < 12; i++) {
+        const local = orbitPoint((i / 12) * Math.PI * 2, g.r, g.tilt);
+        const w = camRotate(local, yawLive, pitchLive);
+        const pr = project(w, zoom, size);
+        minX = Math.min(minX, pr.x);
+        maxX = Math.max(maxX, pr.x);
+        minY = Math.min(minY, pr.y);
+        maxY = Math.max(maxY, pr.y);
+      }
+      return {
+        ...g,
+        baseEcx: (minX + maxX) / 2,
+        baseEcy: (minY + maxY) / 2,
+        rx: Math.max(6, (maxX - minX) / 2),
+        ry: Math.max(5, (maxY - minY) / 2),
+      };
+    });
+  }, [size, rFit, ringDepth, yawLive, pitchLive, zoom]);
+  const guides = guideBase.map((g) => ({
     ...g,
     ecx: g.baseEcx + floatX,
     ecy: g.baseEcy + floatY + orbitLiftY,
@@ -1122,14 +1041,14 @@ export function NetworkGlobe({
 
   const reset = () => {
     setExpandedVia(null);
-    settlePos.current.clear();
-    breatheRef.current = 1;
+    setSettleState({ key: '', map: new Map(), laid: null });
+    setBreathe(1);
     onResetView?.();
     setTick((x) => x + 1);
   };
 
   return (
-    <View style={[styles.wrap, { width: size, height: size }]} {...pan.panHandlers}>
+    <View style={[styles.wrap, { width: size, height: size }]} {...pinchResponders}>
       {/* SVG must not steal taps — nodes / core sit above as Pressables. */}
       <Svg width={size} height={size} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Defs>

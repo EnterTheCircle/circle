@@ -1,11 +1,9 @@
 /**
- * Local unit checks for SMS helpers (no Twilio / no DB).
- * Messages-first OTP: sandbox hashes match verify path.
+ * Local unit checks for SMS helpers. Does not send SMS.
  * Run: node server/scripts/test-otp-sandbox.mjs
  */
 import assert from 'assert';
 import {
-  DEMO_OTP,
   generateOtpCode,
   hashOtpCode,
   phoneDigits,
@@ -19,30 +17,22 @@ assert.equal(toE164('(929) 786-1716'), '+19297861716');
 assert.equal(toE164('+1 929 786 1716'), '+19297861716');
 
 const phone = '+19297861716';
-const a = hashOtpCode(DEMO_OTP, phone);
-const b = hashOtpCode(DEMO_OTP, phone);
-const c = hashOtpCode('000000', phone);
-assert.equal(a, b);
-assert.notEqual(a, c);
-
-const gen = generateOtpCode();
-assert.match(gen, /^\d{6}$/);
-assert.equal(hashOtpCode(gen, phone), hashOtpCode(gen, phone));
+const code = generateOtpCode();
+assert.match(code, /^\d{6}$/);
+assert.equal(hashOtpCode(code, phone), hashOtpCode(code, phone));
+assert.notEqual(hashOtpCode(code, phone), hashOtpCode('000000', phone));
 
 const status = smsProviderStatus();
-assert.equal(status.mode, 'sandbox');
-assert.equal(status.twilio, false);
-assert.equal(status.verify, false);
+assert.equal(typeof status.twilio, 'boolean');
+assert.equal(typeof status.verify, 'boolean');
+assert.ok(['unconfigured', 'twilio_verify', 'twilio_sms', 'misconfigured'].includes(status.mode));
+assert.equal('testPhones' in status, false);
 
-const sent = await sendSmsOtp({ phoneE164: phone, purpose: 'login' });
-assert.equal(sent.mode, 'sandbox');
-assert.equal(sent.demoCode, DEMO_OTP);
-assert.equal(sent.code, DEMO_OTP);
-assert.equal(hashOtpCode(sent.code, phone), a);
+if (!status.twilio) {
+  await assert.rejects(
+    () => sendSmsOtp({ phoneE164: phone, purpose: 'login' }),
+    /Twilio is not configured/
+  );
+}
 
-console.log('otp-sandbox: ok', {
-  status,
-  mode: sent.mode,
-  demoCode: sent.demoCode,
-  hashRoundTrip: true,
-});
+console.log('otp-sandbox: ok', { status, hashRoundTrip: true });

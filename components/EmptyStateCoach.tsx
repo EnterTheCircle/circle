@@ -3,7 +3,6 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 import { PrimaryButton } from '@/components/ui';
-import { ADD_COPY } from '@/constants/addCopy';
 import { Colors, Radii } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 
@@ -26,14 +25,17 @@ export function EmptyStateCoach() {
     };
   }, []);
 
+  if (knownPeople.length >= 5 && visible) {
+    setVisible(false);
+  }
+
   useEffect(() => {
     if (knownPeople.length >= 5) {
-      setVisible(false);
       void AsyncStorage.setItem(COACH_KEY, 'done');
     }
   }, [knownPeople.length]);
 
-  if (!visible) return null;
+  if (!visible || knownPeople.length >= 5) return null;
 
   return (
     <View style={styles.card}>

@@ -33,7 +33,7 @@ function splitName(full: string) {
 }
 
 export default function EditProfile() {
-  const { profile, account, updateProfile, updateAccount, showToast } = useApp();
+  const { profile, updateProfile, updateAccount, showToast } = useApp();
   const router = useRouter();
   const seeded = splitName(profile.name);
   const [firstName, setFirstName] = useState(seeded.first);

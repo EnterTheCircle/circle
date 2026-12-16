@@ -52,6 +52,7 @@ function SplashController({ fontsReady }: { fontsReady: boolean }) {
     if (onboardingReady && fontsReady) SplashScreen.hideAsync();
   }, [onboardingReady, fontsReady]);
   useEffect(() => {
+    if (!onboardingReady) return;
     return subscribeIntroNotificationTaps((url) => {
       // Banner deep-links may be /pulse/… or legacy /note/…
       if (url.startsWith('/pulse/') || url.startsWith('/note/')) {
@@ -74,9 +75,13 @@ function SplashController({ fontsReady }: { fontsReady: boolean }) {
           /* fall through */
         }
       }
+      if (url === '/introductions') {
+        router.push('/(tabs)/introductions');
+        return;
+      }
       router.push(url as never);
     });
-  }, [router]);
+  }, [router, onboardingReady]);
   return null;
 }
 
@@ -105,6 +110,8 @@ const AppStack = memo(function AppStack({
         },
         headerShadowVisible: false,
         headerBackTitle: '',
+        headerBackVisible: false,
+        headerBackButtonMenuEnabled: false,
         // Replace system grey back control with our champagne-ring chevron.
         headerLeft: ({ canGoBack }) =>
           canGoBack ? (
@@ -113,6 +120,23 @@ const AppStack = memo(function AppStack({
               style={{ marginLeft: Platform.OS === 'ios' ? 4 : 0 }}
             />
           ) : null,
+        // iOS 26 wraps headerLeft in Liquid Glass. Hide that shared fill so
+        // only the champagne ring shows on every stack screen.
+        unstable_headerLeftItems: ({ canGoBack }) =>
+          canGoBack
+            ? [
+                {
+                  type: 'custom' as const,
+                  hidesSharedBackground: true,
+                  element: (
+                    <BackArrow
+                      onPress={() => router.back()}
+                      style={{ marginLeft: Platform.OS === 'ios' ? 4 : 0 }}
+                    />
+                  ),
+                },
+              ]
+            : [],
         contentStyle: { backgroundColor: Colors.bg },
         // Avoid RN Web default light gray card flash over the dark UI
         animation: 'fade' as const,
@@ -136,14 +160,20 @@ const AppStack = memo(function AppStack({
       />
       <Stack.Screen
         name="notifications"
-        options={{ title: 'Updates' }}
+        options={{ title: 'Updates', headerBackVisible: false }}
       />
       <Stack.Screen
         name="saved"
-        options={{ title: 'Saved' }}
+        options={{ title: 'Saved', headerBackVisible: false }}
       />
-      <Stack.Screen name="person/[id]" options={{ title: 'Profile' }} />
-      <Stack.Screen name="pulse/[id]" options={{ title: '' }} />
+      <Stack.Screen
+        name="person/[id]"
+        options={{ title: 'Profile', headerBackVisible: false }}
+      />
+      <Stack.Screen
+        name="pulse/[id]"
+        options={{ title: '', headerShown: false, headerBackVisible: false }}
+      />
       <Stack.Screen name="note/[id]" options={{ headerShown: false }} />
       <Stack.Screen
         name="connect-link"
@@ -167,19 +197,28 @@ const AppStack = memo(function AppStack({
       />
       <Stack.Screen
         name="edit-profile"
-        options={{ title: 'Edit Profile', presentation: 'modal' }}
+        options={{ title: 'Edit Profile', presentation: 'modal', headerBackVisible: false }}
       />
       <Stack.Screen
         name="notification-settings"
-        options={{ title: 'Notifications' }}
+        options={{ title: 'Notifications', headerBackVisible: false }}
       />
       <Stack.Screen
         name="privacy-settings"
-        options={{ title: 'Privacy' }}
+        options={{ title: 'Privacy', headerBackVisible: false }}
       />
-      <Stack.Screen name="privacy" options={{ title: 'Privacy Policy' }} />
-      <Stack.Screen name="terms" options={{ title: 'Terms of Use' }} />
-      <Stack.Screen name="report-bug" options={{ title: 'Report a bug' }} />
+      <Stack.Screen
+        name="privacy"
+        options={{ title: 'Privacy Policy', headerBackVisible: false }}
+      />
+      <Stack.Screen
+        name="terms"
+        options={{ title: 'Terms of Use', headerBackVisible: false }}
+      />
+      <Stack.Screen
+        name="report-bug"
+        options={{ title: 'Report a bug', headerBackVisible: false }}
+      />
       <Stack.Screen name="stats" options={{ headerShown: false }} />
     </Stack>
   );

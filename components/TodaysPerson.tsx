@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Avatar, PrimaryButton } from '@/components/ui';
 import { activeCircle } from '@/constants/mockData';
-import { Colors, Radii, Spacing } from '@/constants/theme';
+import { Colors, Radii } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { canMessagePerson } from '@/lib/introGate';
 import { pickTodaysPerson } from '@/lib/todaysPerson';

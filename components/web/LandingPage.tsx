@@ -140,12 +140,12 @@ export default function LandingPage() {
     })();
   }, []);
 
-  const spin = useRef(new Animated.Value(0)).current;
-  const pulse = useRef(new Animated.Value(0)).current;
-  const expand = useRef(new Animated.Value(0)).current;
-  const fadeUi = useRef(new Animated.Value(1)).current;
-  const flash = useRef(new Animated.Value(0)).current;
-  const storyFade = useRef(new Animated.Value(1)).current;
+  const [spin] = useState(() => new Animated.Value(0));
+  const [pulse] = useState(() => new Animated.Value(0));
+  const [expand] = useState(() => new Animated.Value(0));
+  const [fadeUi] = useState(() => new Animated.Value(1));
+  const [flash] = useState(() => new Animated.Value(0));
+  const [storyFade] = useState(() => new Animated.Value(1));
 
   const stage = Math.min(width * 0.86, height * 0.62, Platform.OS === 'web' ? 720 : 420);
 

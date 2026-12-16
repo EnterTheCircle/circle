@@ -601,6 +601,7 @@ export function serializeThread(thread, messages, meId, peer, extras = {}) {
     topic: thread.topic,
     status: thread.status,
     expiresAt: new Date(thread.expires_at).getTime(),
+    updatedAt: thread.updated_at ? new Date(thread.updated_at).getTime() : undefined,
     peer,
     openTo: extras.openTo || 'Catch-up, Opportunities, Work',
     myOpenTo: extras.myOpenTo || 'Catch-up, Opportunities, Work',
@@ -684,11 +685,13 @@ export async function openThread(userId, peerId, introId) {
   const { rows: existing } = await query(`SELECT * FROM note_threads WHERE pair_key = $1`, [key]);
   if (existing[0]) {
     const thread = await maybeExpire(existing[0]);
-    // Closed: Direct Circle can reopen anytime. Intro-only peers need a *new* intro.
+    // Closed: Direct Circle can reopen anytime. An intro Pulse needs a newer intro.
     if (thread.status === 'closed') {
       const reopenIntroId = gate.intro?.id || introId || null;
-      const freshIntro = reopenIntroId && reopenIntroId !== thread.intro_id;
-      if (!gate.circle && !freshIntro) {
+      const closedAt = thread.updated_at ? new Date(thread.updated_at).getTime() : 0;
+      const introAt = gate.intro?.created_at ? new Date(gate.intro.created_at).getTime() : 0;
+      const newerIntro = !!gate.intro && introAt > closedAt;
+      if (!gate.circle && !newerIntro) {
         const fresh = await getThread(userId, thread.id);
         return {
           ok: false,
@@ -702,7 +705,7 @@ export async function openThread(userId, peerId, introId) {
          SET status = 'open', intro_id = COALESCE($2, intro_id),
              expires_at = NOW() + ($3 || ' days')::interval, updated_at = NOW()
          WHERE id = $1`,
-        [thread.id, freshIntro ? reopenIntroId : null, String(NOTE_TTL_DAYS)]
+        [thread.id, reopenIntroId, String(NOTE_TTL_DAYS)]
       );
     } else if (thread.status === 'expired') {
       await query(

@@ -45,13 +45,24 @@ export async function registerAndUploadPushToken(authToken: string): Promise<str
       });
     }
 
+    const allowed = (settings: {
+      granted?: boolean;
+      ios?: { status?: number };
+    }) =>
+      Boolean(
+        settings.granted ||
+          settings.ios?.status === N.IosAuthorizationStatus.PROVISIONAL
+      );
+
     const existing = await N.getPermissionsAsync();
-    let status = existing.status;
-    if (status !== 'granted') {
-      const asked = await N.requestPermissionsAsync();
-      status = asked.status;
+    let granted = allowed(existing);
+    if (!granted) {
+      const asked = await N.requestPermissionsAsync({
+        ios: { allowAlert: true, allowBadge: true, allowSound: true },
+      });
+      granted = allowed(asked);
     }
-    if (status !== 'granted') return null;
+    if (!granted) return null;
 
     const pid = projectId();
     if (!pid) return null;

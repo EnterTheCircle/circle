@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -41,11 +41,11 @@ function peerInitials(name: string) {
 
 /** Short ember bond: two nodes, arcs draw once, soft glow. */
 function ConnectionBond({ peerLabel }: { peerLabel: string }) {
-  const drawTop = useRef(new Animated.Value(0)).current;
-  const drawBottom = useRef(new Animated.Value(0)).current;
-  const glow = useRef(new Animated.Value(0)).current;
-  const nodeScale = useRef(new Animated.Value(0.7)).current;
-  const pulse = useRef(new Animated.Value(0.35)).current;
+  const [drawTop] = useState(() => new Animated.Value(0));
+  const [drawBottom] = useState(() => new Animated.Value(0));
+  const [glow] = useState(() => new Animated.Value(0));
+  const [nodeScale] = useState(() => new Animated.Value(0.7));
+  const [pulse] = useState(() => new Animated.Value(0.35));
 
   useEffect(() => {
     drawTop.setValue(0);
@@ -160,7 +160,7 @@ export default function ConnectSuccess() {
   }>();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { addConnection } = useApp();
+  const { addConnection, refreshNetwork } = useApp();
   const wentRef = useRef(false);
 
   const displayName = String(name);
@@ -183,6 +183,7 @@ export default function ConnectSuccess() {
       howWeMet: how,
       name: displayName,
     });
+    void refreshNetwork();
     void import('@/lib/analytics').then((m) =>
       m.trackConnect({ name: displayName, method: how })
     );

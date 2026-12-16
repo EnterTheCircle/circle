@@ -23,20 +23,26 @@ import {
   getPerson,
   initialsFromName,
   isIdentityHidden,
+  privacyPublicLine,
   reachThroughCircle,
 } from '@/constants/mockData';
 import { Colors, Fonts, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import CircleWeb from '@/components/web/CirclePage';
 import { EmptyStateCoach } from '@/components/EmptyStateCoach';
+import { FirstSessionQuest } from '@/components/FirstSessionQuest';
 import { PremiumBackdrop } from '@/components/PremiumBackdrop';
 import {
+  allowsIntroRequests,
+  allowsMakingIntros,
   canMessagePerson,
   canRequestIntroTo,
+  hasEligibleIntroBridge,
   pendingIntroAsk,
   pendingIntroAskMessage,
   shouldShowAskIntro,
 } from '@/lib/introGate';
+import { personWorkLine } from '@/lib/profileDisplay';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
 import { hapticLight } from '@/lib/feedback';
 
@@ -82,6 +88,7 @@ function CircleNative() {
   const [focusId, setFocusId] = useState('me');
   const [preview, setPreview] = useState<Person | null>(null);
   const [celebrateId, setCelebrateId] = useState<string | null>(null);
+  const [globeBox, setGlobeBox] = useState({ w: 0, h: 0 });
   const [pulseHelp, setPulseHelp] = useState(false);
   const [helpPulse] = useState(() => new Animated.Value(1));
   const [introAsk, setIntroAsk] = useState<{
@@ -133,27 +140,35 @@ function CircleNative() {
     startTour();
   }, [startTour]);
 
+  const focusParam = Array.isArray(params.focus) ? params.focus[0] : params.focus;
+  const celebrateParam = Array.isArray(params.celebrate) ? params.celebrate[0] : params.celebrate;
+  const [seenFocusParam, setSeenFocusParam] = useState(focusParam);
+  const [seenCelebrateParam, setSeenCelebrateParam] = useState(celebrateParam);
+
   // Discover "Ask …" lands here with ?focus=<personId> to center their orbit.
-  useEffect(() => {
-    const raw = params.focus;
-    const id = Array.isArray(raw) ? raw[0] : raw;
-    if (!id || id === 'me') return;
-    if (!getPerson(id)) return;
-    setFocusId(id);
-    setPreview(null);
-  }, [params.focus]);
+  if (focusParam !== seenFocusParam) {
+    setSeenFocusParam(focusParam);
+    if (focusParam && focusParam !== 'me' && getPerson(focusParam)) {
+      setFocusId(focusParam);
+      setPreview(null);
+    }
+  }
 
   // After connect-success: stay on your orbit and blip the new spoke.
+  if (celebrateParam !== seenCelebrateParam) {
+    setSeenCelebrateParam(celebrateParam);
+    if (celebrateParam && celebrateParam !== 'me') {
+      setFocusId('me');
+      setPreview(null);
+      setCelebrateId(celebrateParam);
+    }
+  }
+
   useEffect(() => {
-    const raw = params.celebrate;
-    const id = Array.isArray(raw) ? raw[0] : raw;
-    if (!id || id === 'me') return;
-    setFocusId('me');
-    setPreview(null);
-    setCelebrateId(id);
+    if (!celebrateParam || celebrateParam === 'me') return;
     const clear = setTimeout(() => setCelebrateId(null), 3800);
     return () => clearTimeout(clear);
-  }, [params.celebrate]);
+  }, [celebrateParam]);
 
   // Fresh Circle / photos / Pulse state whenever you land on Orbit
   // (so Get introduced returns after a closed chat).
@@ -165,25 +180,45 @@ function CircleNative() {
   );
 
   const bottomClear = Math.max(insets.bottom, 8) + TAB_CLEARANCE;
-  const forceGraphW = Math.floor(winW);
+  const globePadBottom = preview ? 0 : bottomClear - 48;
+  // Size the orbit to the space left under the first-session cards.
+  // A full-window height pushes You down onto the tab bar.
+  const forceGraphW = globeBox.w > 0 ? globeBox.w : Math.floor(winW);
   const forceGraphH = Math.max(
-    360,
-    Math.floor(winH - insets.top - HEADER_BLOCK - bottomClear + 8)
+    220,
+    globeBox.h > 0
+      ? globeBox.h - globePadBottom
+      : Math.floor(winH - insets.top - HEADER_BLOCK - bottomClear + 8)
   );
 
   const reachCount = useMemo(
-    () => activeCircle().length + reachThroughCircle().length,
+    () => {
+      void demoMode;
+      void networkFirst;
+      void networkSecond;
+      return activeCircle().length + reachThroughCircle().length;
+    },
     [demoMode, networkFirst, networkSecond]
   );
 
   const statusLine = useMemo(() => {
     if (preview) {
-      const role = preview.showProfession === false ? null : preview.profession;
-      return role ? `${role} · ${preview.firstName}` : `Path · ${preview.firstName}`;
+      const introOk = intros.some(
+        (i) =>
+          (i.toId === preview.id || i.fromId === preview.id) &&
+          (i.status === 'accepted' || i.status === 'channel_open')
+      );
+      if (isIdentityHidden(preview) && !introOk) {
+        const line = privacyPublicLine(preview);
+        return line !== 'Private' ? line : 'Confidential';
+      }
+      const role = personWorkLine(preview) || null;
+      const first = preview.firstName;
+      return role ? `${role} · ${first}` : first ? `Path · ${first}` : null;
     }
     if (focusId !== 'me') {
       const name = getPerson(focusId)?.firstName;
-      return name ? `${name}'s circle` : null;
+      return name ? `${name}'s circle · you` : null;
     }
     if (pendingIntroCount > 0) {
       return pendingIntroCount === 1
@@ -197,7 +232,7 @@ function CircleNative() {
       return reachCount === 1 ? '1 person in reach' : `${reachCount} people in reach`;
     }
     return null;
-  }, [preview, focusId, pendingIntroCount, unreadCount, reachCount]);
+  }, [preview, focusId, pendingIntroCount, unreadCount, reachCount, intros]);
 
   const mePerson = useMemo<Person>(() => {
     const name = profile.name?.trim() || 'You';
@@ -257,13 +292,16 @@ function CircleNative() {
         </View>
       </View>
 
+      {focusId === 'me' && !preview ? <FirstSessionQuest /> : null}
       {focusId === 'me' && !preview ? <EmptyStateCoach /> : null}
 
       <View
-        style={[
-          styles.globeArea,
-          { paddingBottom: preview ? 0 : bottomClear - 48 },
-        ]}
+        style={[styles.globeArea, { paddingBottom: globePadBottom }]}
+        onLayout={(e) => {
+          const w = Math.floor(e.nativeEvent.layout.width);
+          const h = Math.floor(e.nativeEvent.layout.height);
+          setGlobeBox((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+        }}
       >
         <ForceNetworkGraph
           width={forceGraphW}
@@ -331,8 +369,15 @@ function CircleNative() {
               return canMessagePerson(preview, intros, notes);
             })()}
             canAskIntro={
-              shouldShowAskIntro(preview.id, notes) &&
-              canRequestIntroTo(preview.id, notes, intros)
+              preview.degree === 1
+                ? allowsMakingIntros(preview)
+                : shouldShowAskIntro(preview.id, notes) &&
+                  canRequestIntroTo(preview.id, notes, intros) &&
+                  allowsIntroRequests(preview) &&
+                  hasEligibleIntroBridge(
+                    preview,
+                    focusId !== 'me' ? focusId : preview.viaId
+                  )
             }
             askPending={
               shouldShowAskIntro(preview.id, notes) &&
@@ -437,11 +482,12 @@ function CircleNative() {
         placeholder="e.g. Looking to learn about their work"
         confirmLabel="Send with note"
         skipLabel="Send without a note"
+        requireNote
         onClose={() => setIntroAsk(null)}
         onConfirm={(note) => {
           if (!introAsk) return;
           if (introAsk.mode === 'ask_her' && introAsk.bridgePerson && introAsk.targetPerson) {
-            void askHerToIntroduce(introAsk.bridgePerson, introAsk.targetPerson);
+            void askHerToIntroduce(introAsk.bridgePerson, introAsk.targetPerson, note);
           } else {
             requestIntro(introAsk.personId, note, introAsk.bridge);
           }

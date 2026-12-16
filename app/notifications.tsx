@@ -17,7 +17,9 @@ import {
 import { Colors, Fonts, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { Avatar } from '@/components/ui';
+import { ListCta, PersonListCard } from '@/components/PersonListCard';
 import { confirmInvite } from '@/lib/connectMethods';
+import { quoteIntroNote } from '@/lib/introNote';
 
 function firstName(full: string) {
   return (full || '').trim().split(/\s+/)[0] || full || 'Them';
@@ -55,36 +57,36 @@ function UpdateRow({
         </View>
       )}
     >
-      <Pressable style={styles.row} onPress={onOpen}>
-        <View>
-          <Avatar
-            initials={
-              hidden
-                ? '?'
-                : (person?.initials || n.title.trim()[0] || '?').toUpperCase()
-            }
-            photo={hidden ? undefined : person?.photo}
-            size={44}
-          />
-          {n.unread ? <View style={styles.unread} /> : null}
-        </View>
-        <View style={styles.mid}>
-          <Text style={styles.rowTitle} numberOfLines={1}>
-            {hidden ? person?.profession : n.title}
-          </Text>
-          <Text style={styles.rowBody} numberOfLines={2}>
-            {hidden
-              ? `Confidential${person?.location ? ` · ${person.location}` : ''}`
-              : n.body}
-          </Text>
-        </View>
-        {n.time ? <Text style={styles.time}>{n.time}</Text> : null}
-        {person && hidden && onAsk ? (
-          <Pressable onPress={onAsk} hitSlop={8}>
-            <Text style={styles.cta}>Ask</Text>
-          </Pressable>
-        ) : null}
-      </Pressable>
+      <PersonListCard
+        avatar={
+          <View>
+            <Avatar
+              initials={
+                hidden
+                  ? '?'
+                  : (person?.initials || n.title.trim()[0] || '?').toUpperCase()
+              }
+              photo={hidden ? undefined : person?.photo}
+              size={44}
+            />
+            {n.unread ? <View style={styles.unread} /> : null}
+          </View>
+        }
+        title={hidden ? person?.profession || 'Confidential' : n.title}
+        subtitle={
+          hidden
+            ? `For privacy${person?.location ? ` · ${person.location}` : ''}`
+            : n.body
+        }
+        right={
+          person && hidden && onAsk ? (
+            <ListCta title="Ask for intro" onPress={onAsk} />
+          ) : n.time ? (
+            <Text style={styles.time}>{n.time}</Text>
+          ) : null
+        }
+        onPress={onOpen}
+      />
     </Swipeable>
   );
 }
@@ -132,7 +134,18 @@ export default function NotificationsScreen() {
     () =>
       notifications
         .filter((n) => !isBridgeContactNotice(n, intros) && n.action !== 'invite_confirm')
-        .map((n) => polishNotification(n, intros)),
+        .map((n) => {
+          const polished = polishNotification(n, intros);
+          const intro = polished.askId ? intros.find((i) => i.id === polished.askId) : undefined;
+          const extras = [intro?.reason, intro?.bridgeNote, intro?.targetNote]
+            .map((n) => (n || '').trim())
+            .filter((n) => n && !polished.body.includes(n));
+          if (!extras.length) return polished;
+          return {
+            ...polished,
+            body: `${polished.body.replace(/\.$/, '')} — ${extras.map(quoteIntroNote).join(' · ')}`,
+          };
+        }),
     [notifications, intros]
   );
 
@@ -181,7 +194,7 @@ export default function NotificationsScreen() {
       });
       return;
     }
-    if (n.action === 'intro') {
+    if (n.action === 'intro' || n.askId?.startsWith('intro_')) {
       router.push('/(tabs)/introductions');
       return;
     }
@@ -200,62 +213,74 @@ export default function NotificationsScreen() {
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+      <Pressable
+        onPress={() => router.push('/notification-settings')}
+        style={styles.settingsLink}
+        hitSlop={8}
+      >
+        <Text style={styles.settingsLinkTxt}>Notification settings</Text>
+      </Pressable>
       {needsAction.length > 0 || inviteConfirms.length > 0 ? (
         <View style={styles.block}>
           <Text style={styles.sectionLabel}>Needs you</Text>
           {inviteConfirms.map((n) => (
-            <Pressable
+            <PersonListCard
               key={`inv-${n.id}`}
-              style={styles.row}
+              avatar={
+                <Avatar
+                  initials={(getPerson(n.personId || '')?.initials || n.title[0] || '?').toUpperCase()}
+                  photo={getPerson(n.personId || '')?.photo}
+                  size={44}
+                />
+              }
+              title={n.title}
+              subtitle={n.body}
+              right={
+                <ListCta
+                  title={confirmBusy === n.askId ? '…' : 'Confirm'}
+                  disabled={confirmBusy === n.askId}
+                  onPress={() => void acceptInvite(n)}
+                />
+              }
               onPress={() => void acceptInvite(n)}
-              disabled={confirmBusy === n.askId}
-            >
-              <Avatar
-                initials={(getPerson(n.personId || '')?.initials || n.title[0] || '?').toUpperCase()}
-                photo={getPerson(n.personId || '')?.photo}
-                size={44}
-              />
-              <View style={styles.mid}>
-                <Text style={styles.rowTitle} numberOfLines={1}>
-                  {n.title}
-                </Text>
-                <Text style={styles.rowBody} numberOfLines={2}>
-                  {n.body}
-                </Text>
-              </View>
-              <Text style={styles.cta}>
-                {confirmBusy === n.askId ? '…' : 'Confirm'}
-              </Text>
-            </Pressable>
+            />
           ))}
           {needsAction.map((item) => (
-            <Pressable
+            <PersonListCard
               key={`act-${item.id}`}
-              style={styles.row}
+              avatar={
+                <Avatar
+                  initials={(firstName(item.fromName)[0] || '?').toUpperCase()}
+                  photo={getPerson(item.fromId || '')?.photo}
+                  size={44}
+                />
+              }
+              title={firstName(item.fromName) || item.fromName}
+              subtitle={
+                item.status === 'awaiting_target'
+                  ? ['Open Pulse with them', item.bridgeNote ? quoteIntroNote(item.bridgeNote) : '']
+                      .filter(Boolean)
+                      .join(' · ')
+                  : [
+                      `Asked you to introduce them to ${firstName(item.toName)}`,
+                      item.reason ? quoteIntroNote(item.reason) : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+              }
+              right={
+                <ListCta
+                  title={item.status === 'awaiting_target' ? 'Open Pulse' : 'Approve'}
+                  onPress={() => router.push('/(tabs)/introductions')}
+                />
+              }
               onPress={() => router.push('/(tabs)/introductions')}
-            >
-              <Avatar
-                initials={(firstName(item.fromName)[0] || '?').toUpperCase()}
-                photo={getPerson(item.fromId || '')?.photo}
-                size={44}
-              />
-              <View style={styles.mid}>
-                <Text style={styles.rowTitle} numberOfLines={1}>
-                  {firstName(item.fromName)} → {firstName(item.toName)}
-                </Text>
-                <Text style={styles.rowBody} numberOfLines={1}>
-                  {item.status === 'awaiting_target' ? 'Open Pulse with them' : 'Approve this intro'}
-                </Text>
-              </View>
-              <Text style={styles.cta}>
-                {item.status === 'awaiting_target' ? 'Open' : 'Approve'}
-              </Text>
-            </Pressable>
+            />
           ))}
         </View>
       ) : null}
 
-      {items.length === 0 && needsAction.length === 0 ? (
+      {items.length === 0 && needsAction.length === 0 && inviteConfirms.length === 0 ? (
         <Text style={styles.empty}>You’re all caught up.</Text>
       ) : items.length > 0 ? (
         <View style={styles.block}>
@@ -299,7 +324,9 @@ export default function NotificationsScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   content: { paddingHorizontal: Spacing.lg, paddingTop: 8, paddingBottom: 48 },
-  block: { gap: 2 },
+  settingsLink: { alignSelf: 'flex-end', marginBottom: 12 },
+  settingsLinkTxt: { color: Colors.accent, fontFamily: Fonts.sansSemi, fontSize: 13 },
+  block: { gap: 0 },
   sectionLabel: {
     color: Colors.textMuted,
     fontSize: 11,
@@ -378,8 +405,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(217,137,137,0.18)',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.border,
+    borderRadius: 16,
+    marginBottom: 10,
   },
   swipeClearTxt: {
     color: Colors.danger,

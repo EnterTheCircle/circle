@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -9,13 +9,14 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Avatar, PrimaryButton } from '@/components/ui';
+import { ListCta } from '@/components/PersonListCard';
 import { IntroByPicker } from '@/components/IntroByPicker';
 import { IntroNoteSheet } from '@/components/IntroNoteSheet';
 import {
   Person,
-  degreeLabel,
   getPerson,
   initialsFromName,
   isIdentityHidden,
@@ -27,10 +28,13 @@ import {
 } from '@/constants/mockData';
 import { Colors, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
-import { realProfession } from '@/lib/profileDisplay';
+import { personWorkLine, profileRelationshipLabel, realProfession } from '@/lib/profileDisplay';
 import {
+  allowsIntroRequests,
+  allowsMakingIntros,
   canMessagePerson,
   canRequestIntroTo,
+  hasEligibleIntroBridge,
   pendingIntroAsk,
   pendingIntroAskMessage,
   shouldShowAskIntro,
@@ -85,6 +89,8 @@ export default function PersonDetail() {
     introduceHerTo,
     removeFromCircle,
     fetchPersonCircle,
+    refreshNetwork,
+    refreshNotes,
     networkFirst,
     networkSecond,
     knownPeople,
@@ -95,22 +101,42 @@ export default function PersonDetail() {
     showToast,
   } = useApp();
 
+  useFocusEffect(
+    useCallback(() => {
+      void refreshNetwork();
+      void refreshNotes();
+    }, [refreshNetwork, refreshNotes])
+  );
+
   const sid = String(id || '');
   const person = useMemo(() => {
     if (!sid) return undefined;
-    return (
+    const second = networkSecond.find((p) => p.id === sid);
+    const base =
       getPerson(sid) ||
       networkFirst.find((p) => p.id === sid) ||
-      networkSecond.find((p) => p.id === sid) ||
+      second ||
       knownPeople.find((p) => p.id === sid) ||
-      personFromIntro(sid, intros)
-    );
+      personFromIntro(sid, intros);
+    if (!base) return undefined;
+    // Keep every Circle bridge so Get introduced can offer a via choice.
+    if (second && base.degree !== 1) {
+      return {
+        ...base,
+        degree: 2 as const,
+        via: second.via || base.via,
+        viaId: second.viaId || base.viaId,
+        bridges: second.bridges?.length ? second.bridges : base.bridges,
+      };
+    }
+    return base;
   }, [sid, networkFirst, networkSecond, knownPeople, intros]);
   const [panel, setPanel] = useState<Panel>('none');
   const [herCircle, setHerCircle] = useState<Person[]>([]);
   const [loadingCircle, setLoadingCircle] = useState(false);
   const [busy, setBusy] = useState(false);
   const [activeBridge, setActiveBridge] = useState<{ id?: string; name?: string } | null>(null);
+  const [askTarget, setAskTarget] = useState<Person | null>(null);
 
   const myCircle = useMemo(
     () => networkFirst.filter((p) => p.id !== person?.id),
@@ -174,17 +200,22 @@ export default function PersonDetail() {
   const second = person.degree === 2;
   const publicLine = privacyPublicLine(person);
   const firstName = hidden ? 'them' : person.firstName;
-  const region = person.showLocation === false ? null : locationStateAbbr(person.location);
-  const role = hidden
-    ? ''
-    : person.showProfession === false
-      ? ''
-      : realProfession(person.profession);
+  const region =
+    person.showLocation === false ? null : person.location?.trim() || locationStateAbbr(person.location);
+  const role = hidden ? '' : personWorkLine(person);
   const canNote = canMessagePerson(person, intros, notes);
   const askPending = second && !!pendingIntroAsk(person.id, intros);
   const allowAskIntro =
-    second && shouldShowAskIntro(person.id, notes) && canRequestIntroTo(person.id, notes, intros);
-  const showAskIntro = second && shouldShowAskIntro(person.id, notes);
+    second &&
+    shouldShowAskIntro(person.id, notes) &&
+    canRequestIntroTo(person.id, notes, intros) &&
+    allowsIntroRequests(person) &&
+    hasEligibleIntroBridge(person);
+  const showAskIntro =
+    second &&
+    shouldShowAskIntro(person.id, notes) &&
+    allowsIntroRequests(person) &&
+    (hasEligibleIntroBridge(person) || askPending);
 
   const openNote = () =>
     router.push({ pathname: '/pulse/[id]', params: { id: 'new', peerId: person.id } });
@@ -233,22 +264,27 @@ export default function PersonDetail() {
           ) : null}
           {!hidden && region ? <Text style={styles.location}>{region}</Text> : null}
           <Text style={styles.path}>
-            {known ? 'Known' : degreeLabel(person.degree)}
-            {person.via ? ` · via ${person.via}` : ''}
+            {profileRelationshipLabel({ ...person, layer: known ? 'known' : person.layer })}
+            {person.via && !first ? ` · via ${person.via}` : ''}
           </Text>
         </View>
 
         {known ? (
-          <PrimaryButton
-            title="Add to Circle"
-            onPress={() =>
-              router.push({
-                pathname: '/connect',
-                params: { personId: person.id, intent: 'circle' },
-              })
-            }
-            style={{ marginBottom: 22 }}
-          />
+          <>
+            <PrimaryButton
+              title="Add to Circle"
+              onPress={() =>
+                router.push({
+                  pathname: '/connect',
+                  params: { personId: person.id, intent: 'circle' },
+                })
+              }
+              style={{ marginBottom: 8 }}
+            />
+            <Text style={[styles.path, { marginBottom: 22, textAlign: 'center' }]}>
+              If they save you as Known too, Circle lands automatically.
+            </Text>
+          </>
         ) : null}
 
         {!hidden && skills.length > 0 ? (
@@ -282,9 +318,31 @@ export default function PersonDetail() {
             <Text style={styles.label}>Circle</Text>
             {loadingCircle ? (
               <ActivityIndicator color={Colors.accent} style={{ marginTop: 16 }} />
-            ) : herProfessionals.length === 0 ? (
-              <Text style={styles.empty}>No one else yet.</Text>
             ) : (
+              <>
+              <Pressable
+                style={[styles.pick, styles.youPick]}
+                onPress={() => router.push('/(tabs)/profile')}
+              >
+                <View style={styles.youAvatar}>
+                  <Avatar
+                    initials={initialsFromName(profile.name)}
+                    photo={profile.photo}
+                    color={Colors.accent}
+                    size={40}
+                  />
+                  <View style={styles.youCrown}>
+                    <MaterialCommunityIcons name="crown" size={12} color={Colors.accent} />
+                  </View>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.pickName}>You</Text>
+                  <Text style={styles.pickMeta}>In their Circle</Text>
+                </View>
+              </Pressable>
+              {herProfessionals.length === 0 ? (
+                <Text style={styles.empty}>No one else yet.</Text>
+              ) : (
               herProfessionals.map((t) => {
                 const revealed = intros.some(
                   (i) =>
@@ -294,14 +352,22 @@ export default function PersonDetail() {
                 const hide = isIdentityHidden(t) && !revealed;
                 const publicLine = privacyPublicLine(t);
                 const theirRole =
-                  hide || t.showProfession === false ? '' : realProfession(t.profession);
-                const place = locationStateAbbr(t.location);
+                  hide ? '' : personWorkLine(t);
+                const place =
+                  t.showLocation === false ? null : locationStateAbbr(t.location) || t.location;
+                const canAskThem =
+                  allowsMakingIntros(person) &&
+                  allowsIntroRequests(t) &&
+                  !canMessagePerson(t, intros, notes);
                 return (
                   <Pressable
                     key={t.id}
                     style={styles.pick}
                     disabled={busy}
-                    onPress={() => void run(() => askHerToIntroduce(person, t))}
+                    onPress={() => {
+                      if (canAskThem) setAskTarget(t);
+                      else router.push(`/person/${t.id}`);
+                    }}
                   >
                     <Avatar
                       initials={hide ? '?' : t.initials}
@@ -321,18 +387,25 @@ export default function PersonDetail() {
                           : [theirRole, place].filter(Boolean).join(' · ')}
                       </Text>
                     </View>
-                    <Text style={styles.askLink}>Ask</Text>
+                    {canAskThem ? (
+                      <ListCta
+                        title="Ask for intro"
+                        onPress={() => setAskTarget(t)}
+                      />
+                    ) : null}
                   </Pressable>
                 );
               })
+              )}
+              </>
             )}
           </View>
         ) : null}
 
         <View style={styles.actions}>
-          {canNote ? <PrimaryButton title="Message" onPress={openNote} /> : null}
+          {canNote ? <PrimaryButton title="Message" variant="secondary" onPress={openNote} /> : null}
 
-          {first && !hidden && !known && myCircle.length > 0 ? (
+          {first && !hidden && !known && myCircle.length > 0 && allowsIntroRequests(person) ? (
             <PrimaryButton
               title="Introduce"
               variant="secondary"
@@ -343,6 +416,7 @@ export default function PersonDetail() {
           {showAskIntro ? (
             <IntroByPicker
               person={person}
+              variant="primary"
               disabled={askPending || !allowAskIntro}
               onDisabledPress={() =>
                 showToast(
@@ -380,6 +454,7 @@ export default function PersonDetail() {
           placeholder="e.g. Looking to learn about their work"
           confirmLabel="Send with note"
           skipLabel="Send without a note"
+          requireNote
           onClose={() => {
             setPanel('none');
             setActiveBridge(null);
@@ -399,6 +474,27 @@ export default function PersonDetail() {
               setActiveBridge(null);
               router.push('/introductions');
             }
+          }}
+        />
+
+        <IntroNoteSheet
+          visible={!!askTarget}
+          title={`Get introduced to ${askTarget?.firstName || askTarget?.name || 'them'}`}
+          body={`Optional short note for ${person?.firstName || 'your bridge'} — or send without one.`}
+          placeholder="e.g. Looking to learn about their work"
+          confirmLabel="Send with note"
+          skipLabel="Send without a note"
+          requireNote
+          onClose={() => setAskTarget(null)}
+          onConfirm={(note) => {
+            if (!person || !askTarget) return;
+            void run(() => askHerToIntroduce(person, askTarget, note));
+            setAskTarget(null);
+          }}
+          onSkip={() => {
+            if (!person || !askTarget) return;
+            void run(() => askHerToIntroduce(person, askTarget, ''));
+            setAskTarget(null);
           }}
         />
 
@@ -431,7 +527,7 @@ export default function PersonDetail() {
         {panel === 'introduce' ? (
           <View style={styles.panel}>
             <Text style={styles.panelTitle}>Introduce {firstName} to</Text>
-            {myCircle.map((t) => (
+            {myCircle.filter((t) => allowsIntroRequests(t)).map((t) => (
               <Pressable
                 key={t.id}
                 style={styles.pick}
@@ -442,7 +538,7 @@ export default function PersonDetail() {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.pickName}>{t.name}</Text>
                   <Text style={styles.pickMeta}>
-                    {[realProfession(t.profession), locationStateAbbr(t.location)].filter(Boolean).join(' · ')}
+                    {[personWorkLine(t), locationStateAbbr(t.location)].filter(Boolean).join(' · ')}
                   </Text>
                 </View>
               </Pressable>
@@ -533,6 +629,20 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Colors.border,
+  },
+  youPick: {
+    borderBottomColor: 'rgba(214,180,119,0.28)',
+  },
+  youAvatar: {
+    width: 40,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  youCrown: {
+    position: 'absolute',
+    top: 0,
+    alignSelf: 'center',
   },
   pickName: { color: Colors.text, fontWeight: '700', fontSize: 15 },
   pickMeta: { color: Colors.textMuted, fontSize: 12, marginTop: 2 },

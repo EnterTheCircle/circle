@@ -32,7 +32,6 @@ export async function sendPhoneOtp(
       ok: true;
       challenge: OtpChallenge;
       deliveredTo: string[];
-      demoCode?: string;
       message?: string;
       provider?: string;
     }
@@ -53,7 +52,7 @@ export async function sendPhoneOtp(
 
   const res = await api.sendOtp({ phone: trimmed, purpose, email });
   if (!res.ok) {
-    return { ok: false, error: res.error || 'Could not send code.' };
+    return { ok: false, error: publicOtpError(res.error) };
   }
 
   return {
@@ -66,7 +65,6 @@ export async function sendPhoneOtp(
       attempts: 0,
     },
     deliveredTo: res.deliveredTo || (email ? ['phone', 'email'] : ['phone']),
-    demoCode: res.demoCode,
     message: res.message,
     provider: res.provider,
   };
@@ -99,6 +97,16 @@ export async function verifyPhoneOtp(
     token: res.token,
     user: res.user,
   };
+}
+
+/** Keep carrier internals off the signup screen. */
+function publicOtpError(error?: string) {
+  const raw = String(error || '').trim();
+  if (!raw) return 'Could not send code.';
+  if (/invalid parameter/i.test(raw) || /cannot receive (a text|sms)/i.test(raw)) {
+    return 'That phone number cannot receive a text. Use a mobile number that can get SMS.';
+  }
+  return raw;
 }
 
 export function clearPhoneOtp() {

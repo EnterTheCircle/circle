@@ -23,12 +23,17 @@ import {
   isConfidential,
   isGhostToSecond,
   personBridges,
+  privacyPublicLine,
 } from '@/constants/mockData';
 import { Colors, Radii } from '@/constants/theme';
 import { rankDiscoverResults } from '@/lib/discoverRank';
+import { personWorkLine } from '@/lib/profileDisplay';
 import {
+  allowsIntroRequests,
+  allowsMakingIntros,
   canMessagePerson,
   canRequestIntroTo,
+  eligibleIntroBridges,
   pendingIntroAsk,
   pendingIntroAskMessage,
   shouldShowAskIntro,
@@ -50,10 +55,13 @@ export default function DiscoverWeb() {
   } | null>(null);
 
   const reach = useMemo(
-    () =>
-      discoverPool()
+    () => {
+      void networkFirst;
+      void networkSecond;
+      return discoverPool()
         .map(enrichPerson)
-        .filter((p) => p.discoverable !== 'hidden'),
+        .filter((p) => p.discoverable !== 'hidden');
+    },
     [networkFirst, networkSecond]
   );
 
@@ -76,6 +84,19 @@ export default function DiscoverWeb() {
       showToast(
         pendingIntroAskMessage(pendingIntroAsk(person.id, intros), person.firstName || person.name)
       );
+      return;
+    }
+    if (!allowsIntroRequests(person)) {
+      showToast(`${person.firstName || person.name} is not taking intro requests`);
+      return;
+    }
+    const chosen = bridge?.id ? getPerson(bridge.id) : undefined;
+    if (chosen && !allowsMakingIntros(chosen)) {
+      showToast(`${chosen.firstName || chosen.name} is not making introductions`);
+      return;
+    }
+    if (!eligibleIntroBridges(person, bridge?.id).length) {
+      showToast('No one in your Circle can make this intro right now');
       return;
     }
     if (!canRequestIntroTo(person.id, notes, intros)) return;
@@ -147,7 +168,9 @@ export default function DiscoverWeb() {
             const active = detail?.id === person.id;
             const ghost = isGhostToSecond(person);
             const profession =
-              person.showProfession === false ? 'Profession hidden' : person.profession;
+              person.showProfession === false
+                ? 'Profession hidden'
+                : personWorkLine(person) || 'Profession not listed';
             return (
               <Pressable
                 key={person.id}
@@ -171,7 +194,7 @@ export default function DiscoverWeb() {
                   {ghost ? 'Confidential' : person.confidential ? person.profession : person.name}
                 </Text>
                 <Text style={styles.meta} numberOfLines={2}>
-                  {ghost ? `Via ${person.via || 'mutual'}` : person.confidential ? 'Confidential' : profession}
+                  {ghost || person.confidential ? privacyPublicLine(person) : profession}
                 </Text>
                 <Text style={styles.path}>
                   {person.degree === 1
@@ -195,7 +218,9 @@ export default function DiscoverWeb() {
             canMessage={canMessage(detail)}
             canAskIntro={
               shouldShowAskIntro(detail.id, notes) &&
-              canRequestIntroTo(detail.id, notes, intros)
+              canRequestIntroTo(detail.id, notes, intros) &&
+              allowsIntroRequests(detail) &&
+              eligibleIntroBridges(detail).length > 0
             }
             askPending={
               shouldShowAskIntro(detail.id, notes) && !!pendingIntroAsk(detail.id, intros)
@@ -255,7 +280,10 @@ function PersonPane({
   const bridges = personBridges(person);
   const isDirect = person.degree === 1 && person.layer !== 'known';
   const ghost = isGhostToSecond(person);
-  const profession = person.showProfession === false ? 'Profession hidden' : person.profession;
+  const profession =
+    person.showProfession === false
+      ? 'Profession hidden'
+      : personWorkLine(person) || 'Profession not listed';
   const location = person.showLocation === false ? 'Location hidden' : person.location;
   const pathLabel = ghost
     ? 'Hidden'
@@ -282,11 +310,9 @@ function PersonPane({
             {ghost ? 'Confidential' : isConfidential(person) ? person.profession : person.name}
           </Text>
           <Text style={styles.paneMeta} numberOfLines={2}>
-            {ghost
-              ? 'Details hidden'
-              : isConfidential(person)
-                ? 'Confidential'
-                : `${profession}${location ? ` · ${location}` : ''}`}
+            {ghost || isConfidential(person)
+              ? privacyPublicLine(person)
+              : `${profession}${location ? ` · ${location}` : ''}`}
           </Text>
         </View>
       </View>
@@ -302,18 +328,20 @@ function PersonPane({
             {canMessage ? (
               <PrimaryButton title="Message" onPress={() => onMessage(person)} />
             ) : null}
-            <PrimaryButton
-              title="Ask to introduce"
-              variant="secondary"
-              onPress={() => onAsk(person)}
-            />
+            {allowsMakingIntros(person) ? (
+              <PrimaryButton
+                title="Ask to introduce"
+                variant="secondary"
+                onPress={() => onAsk(person)}
+              />
+            ) : null}
           </>
         ) : (
           <>
             {canMessage && !ghost ? (
               <PrimaryButton title="Message" onPress={() => onMessage(person)} />
             ) : null}
-            {(canAskIntro || askPending) && !ghost ? (
+            {(canAskIntro || askPending) ? (
               <IntroByPicker
                 person={person}
                 variant={canMessage ? 'ghost' : 'primary'}
@@ -324,9 +352,7 @@ function PersonPane({
             ) : null}
           </>
         )}
-        {!ghost ? (
-          <PrimaryButton title="Profile" variant="ghost" onPress={onProfile} />
-        ) : null}
+        <PrimaryButton title="Profile" variant="ghost" onPress={onProfile} />
       </View>
     </View>
   );

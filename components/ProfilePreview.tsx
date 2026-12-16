@@ -1,10 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import {
   Person,
-  degreeLabel,
   isIdentityHidden,
   locationStateAbbr,
   personSkills,
@@ -15,7 +14,7 @@ import { ADD_COPY } from '@/constants/addCopy';
 import { Colors, Radii, Spacing } from '@/constants/theme';
 import { Avatar, Badge, PrimaryButton } from '@/components/ui';
 import { IntroByPicker } from '@/components/IntroByPicker';
-import { realProfession } from '@/lib/profileDisplay';
+import { personWorkLine, profileRelationshipLabel } from '@/lib/profileDisplay';
 
 export function ProfilePreview({
   person,
@@ -56,15 +55,17 @@ export function ProfilePreview({
   const hidden = isIdentityHidden(person);
   const known = person.layer === 'known';
   const first = person.firstName || person.name.split(/\s+/)[0] || 'them';
-  const role = realProfession(person.profession);
+  const role = personWorkLine(person);
   const skills = useMemo(() => (hidden ? [] : personSkills(person)), [hidden, person]);
   const social = useMemo(() => (hidden ? [] : personSocialInterests(person)), [hidden, person]);
   const publicLine = hidden ? privacyPublicLine(person) : null;
   const region = hidden ? locationStateAbbr(person.location) : null;
   const [confirmRemove, setConfirmRemove] = useState(false);
-  useEffect(() => {
+  const [confirmForId, setConfirmForId] = useState(person.id);
+  if (person.id !== confirmForId) {
+    setConfirmForId(person.id);
     setConfirmRemove(false);
-  }, [person.id]);
+  }
 
   return (
     <View style={[styles.wrap, { marginBottom: bottomInset }]}>
@@ -100,12 +101,12 @@ export function ProfilePreview({
                     ? publicLine
                     : person.showProfession === false
                       ? 'Details private'
-                      : realProfession(person.profession) || 'In reach'}
+                      : personWorkLine(person) || profileRelationshipLabel(person)}
                 </Text>
                 <Text style={styles.meta} numberOfLines={1}>
                   {[region && publicLine?.includes(region) ? null : region, person.via ? `via ${person.via}` : null]
                     .filter(Boolean)
-                    .join(' · ') || degreeLabel(person.degree)}
+                    .join(' · ') || profileRelationshipLabel(person)}
                 </Text>
               </>
             ) : (
@@ -124,7 +125,13 @@ export function ProfilePreview({
                   </View>
                 </Pressable>
                 <Text style={styles.meta} numberOfLines={1}>
-                  {[person.location, known ? 'Known' : degreeLabel(person.degree)]
+                  {[
+                    person.showLocation === false ? null : person.location,
+                    profileRelationshipLabel({
+                      ...person,
+                      layer: known ? 'known' : person.layer,
+                    }),
+                  ]
                     .filter(Boolean)
                     .join(' · ')}
                   {person.via ? ` · via ${person.via}` : ''}
@@ -176,23 +183,29 @@ export function ProfilePreview({
         ) : null}
 
         <View style={styles.actions}>
-          {!hidden && canMessage && onMessage ? (
-            <PrimaryButton title="Message" onPress={onMessage} style={{ flex: 1 }} />
-          ) : null}
-          {!hidden ? (
-            <PrimaryButton
-              title={saved ? 'Saved' : 'Save'}
-              onPress={onSave}
-              variant="secondary"
-              style={{ flex: 1 }}
-            />
-          ) : null}
+          {person.id === 'me' ? (
+            <PrimaryButton title="My Profile" onPress={onView} style={{ flex: 1 }} />
+          ) : (
+            <>
+              {!hidden && canMessage && onMessage ? (
+                <PrimaryButton title="Message" variant="secondary" onPress={onMessage} style={{ flex: 1 }} />
+              ) : null}
+              {!hidden ? (
+                <PrimaryButton
+                  title={saved ? 'Saved' : 'Save'}
+                  onPress={onSave}
+                  variant="secondary"
+                  style={{ flex: 1 }}
+                />
+              ) : null}
+            </>
+          )}
         </View>
-        {person.degree === 1 && person.id !== 'me' && !known ? (
+        {person.degree === 1 && person.id !== 'me' && !known && canAskIntro ? (
           <PrimaryButton
-            title={`Ask ${first} to introduce`}
+            title="Ask for intro"
             onPress={onIntro}
-            variant="ghost"
+            variant="primary"
             style={{ marginTop: 8 }}
           />
         ) : null}
@@ -205,7 +218,7 @@ export function ProfilePreview({
             <IntroByPicker
               person={person}
               preferBridgeId={preferBridgeId}
-              variant="ghost"
+              variant="primary"
               disabled={askPending}
               onRequest={onIntro}
               onDisabledPress={onAskPending}

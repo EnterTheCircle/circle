@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Person, getPerson, isIdentityHidden, personBridges } from '@/constants/mockData';
+import { Person, getPerson, isIdentityHidden } from '@/constants/mockData';
 import { Colors, Radii } from '@/constants/theme';
+import { eligibleIntroBridges } from '@/lib/introGate';
 
 export function bridgeFirstName(bridge?: { id?: string; name?: string }) {
   if (!bridge) return 'mutual';
@@ -17,6 +18,7 @@ export function IntroByPicker({
   onDisabledPress,
   variant = 'ghost',
   disabled,
+  compact,
 }: {
   person: Person;
   preferBridgeId?: string;
@@ -25,37 +27,42 @@ export function IntroByPicker({
   onDisabledPress?: () => void;
   variant?: 'primary' | 'ghost';
   disabled?: boolean;
+  /** Short Discover-style pill: “Ask for intro”. */
+  compact?: boolean;
 }) {
   const first = isIdentityHidden(person)
     ? 'them'
     : person.firstName || person.name.split(/\s+/)[0] || 'them';
-  const bridges = useMemo(() => {
-    const list = personBridges(person);
-    // Viewing from a member’s orbit — prefer that person as the bridge even if
-    // the profile payload only has a via name.
-    if (preferBridgeId && !list.some((b) => b.id === preferBridgeId)) {
-      const live = getPerson(preferBridgeId);
-      if (live) return [{ id: live.id, name: live.name }, ...list];
-      // Prefer-bridge id known but not in live registry yet (drilled orbit).
-      return [{ id: preferBridgeId, name: 'Mutual' }, ...list];
-    }
-    return list;
-  }, [person, preferBridgeId]);
+  const bridges = useMemo(
+    () => eligibleIntroBridges(person, preferBridgeId),
+    [person, preferBridgeId]
+  );
+  const defaultBridge =
+    bridges.find((b) => b.id && b.id === preferBridgeId) ||
+    bridges.find((b) => b.id && b.id === person.viaId) ||
+    bridges[0];
+  const bridgeKey = `${person.id}|${person.viaId || ''}|${preferBridgeId || ''}|${bridges
+    .map((b) => b.id || b.name)
+    .join(',')}`;
+  const [bridgeSeen, setBridgeSeen] = useState(bridgeKey);
   const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState<{ id: string; name: string } | undefined>(undefined);
+  const [selected, setSelected] = useState<{ id: string; name: string } | undefined>(defaultBridge);
 
-  useEffect(() => {
-    const next =
-      bridges.find((b) => b.id && b.id === preferBridgeId) ||
-      bridges.find((b) => b.id && b.id === person.viaId) ||
-      bridges[0];
-    setSelected(next);
+  if (bridgeKey !== bridgeSeen) {
+    setBridgeSeen(bridgeKey);
+    setSelected(defaultBridge);
     setOpen(false);
-  }, [person.id, person.viaId, preferBridgeId, bridges]);
+  }
+
+  if (!bridges.length) return null;
 
   const many = bridges.length > 1 && !disabled;
   const isPrimary = variant === 'primary';
-  const title = many ? `Get introduced to ${first} by` : `Get introduced to ${first}`;
+  const title = compact
+    ? 'Ask for intro'
+    : many
+      ? `Get introduced to ${first} by`
+      : `Get introduced to ${first}`;
 
   return (
     <View style={disabled ? styles.dim : undefined}>
@@ -71,8 +78,9 @@ export function IntroByPicker({
           style={[
             styles.cta,
             isPrimary ? styles.ctaPrimary : styles.ctaGhost,
+            compact && styles.ctaCompact,
             disabled && styles.ctaDisabled,
-            { flex: 1 },
+            compact ? undefined : { flex: 1 },
           ]}
           accessibilityState={{ disabled: !!disabled }}
         >
@@ -80,6 +88,7 @@ export function IntroByPicker({
             style={[
               styles.ctaTxt,
               isPrimary ? styles.ctaTxtPrimary : styles.ctaTxtGhost,
+              compact && styles.ctaTxtCompact,
               disabled && styles.ctaTxtDisabled,
             ]}
             numberOfLines={1}
@@ -90,7 +99,7 @@ export function IntroByPicker({
         {many ? (
           <Pressable
             onPress={() => setOpen((v) => !v)}
-            style={[styles.pick, isPrimary ? styles.ctaPrimary : styles.ctaGhost]}
+            style={[styles.pick, isPrimary ? styles.ctaPrimary : styles.ctaGhost, compact && styles.ctaCompact]}
           >
             <Text
               style={[styles.pickTxt, isPrimary ? styles.ctaTxtPrimary : styles.ctaTxtGhost]}
@@ -101,7 +110,7 @@ export function IntroByPicker({
             <Ionicons
               name={open ? 'chevron-up' : 'chevron-down'}
               size={14}
-              color={isPrimary ? Colors.text : Colors.accent}
+              color={isPrimary ? Colors.bg : Colors.accent}
             />
           </Pressable>
         ) : null}
@@ -137,23 +146,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 16,
-    borderWidth: 1,
+    borderWidth: 1.5,
   },
   ctaGhost: {
     backgroundColor: 'transparent',
-    borderColor: Colors.borderStrong,
+    borderColor: Colors.accent,
   },
   ctaPrimary: {
-    backgroundColor: Colors.accentStrong,
-    borderColor: 'transparent',
+    backgroundColor: Colors.accent,
+    borderColor: Colors.accent,
   },
+  ctaCompact: {
+    minHeight: 36,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  ctaTxtCompact: { fontSize: 13 },
   ctaDisabled: {
     backgroundColor: Colors.bgElevated,
     borderColor: Colors.borderStrong,
   },
   ctaTxt: { fontSize: 14, fontWeight: '700' },
-  ctaTxtGhost: { color: Colors.textSecondary },
-  ctaTxtPrimary: { color: Colors.text },
+  ctaTxtGhost: { color: Colors.accent },
+  ctaTxtPrimary: { color: Colors.bg },
   ctaTxtDisabled: { color: Colors.textMuted },
   pick: {
     minHeight: 44,
@@ -165,7 +180,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 4,
     paddingHorizontal: 12,
-    borderWidth: 1,
+    borderWidth: 1.5,
   },
   pickTxt: { fontSize: 14, fontWeight: '700', maxWidth: 88 },
   opt: {

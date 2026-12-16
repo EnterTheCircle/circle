@@ -40,16 +40,6 @@ function initials(name) {
   );
 }
 
-function parsePrivacy(raw) {
-  if (!raw) return {};
-  if (typeof raw === 'object') return raw;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return {};
-  }
-}
-
 /**
  * Apply a member's privacy preferences for the viewer.
  * Direct (degree 1): profession/interests toggles.
@@ -61,9 +51,17 @@ export function applyPrivacyToPerson(person, privacy, degree, opts = {}) {
   if (degree === 2 && priv.allowFoFDiscovery === false && !opts.keepFoF) return null;
 
   const next = { ...person };
-  if (priv.showProfession === false) next.showProfession = false;
+  if (priv.showProfession === false) {
+    next.showProfession = false;
+    next.profession = '';
+  }
   if (priv.showInterests === false) next.interests = [];
-  if (priv.showLocation === false) next.showLocation = false;
+  if (priv.showLocation === false) {
+    next.showLocation = false;
+    next.location = '';
+  }
+  // Company is a work detail. Direct Circle can see it. Friends-of-friends only if shared.
+  if (degree === 2 && !priv.shareProfessionalConnections) next.company = '';
 
   // Never leak preferred contact / credentials beyond mutual Circle (degree 1).
   if (degree !== 1) {
@@ -92,8 +90,36 @@ export function applyPrivacyToPerson(person, privacy, degree, opts = {}) {
   }
 
   next.allowIntroRequests = priv.allowIntroRequests !== false;
+  // Legacy: turning off intro requests also opted out of making introductions.
+  next.allowMakeIntros =
+    priv.allowMakeIntros === false
+      ? false
+      : priv.allowMakeIntros == null && priv.allowIntroRequests === false
+        ? false
+        : true;
   next.shareProfessionalConnections = !!priv.shareProfessionalConnections;
   return next;
+}
+
+export function parsePrivacy(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+}
+
+export function allowsIntroRequests(privacy) {
+  return parsePrivacy(privacy).allowIntroRequests !== false;
+}
+
+export function allowsMakingIntros(privacy) {
+  const priv = parsePrivacy(privacy);
+  if (priv.allowMakeIntros === false) return false;
+  if (priv.allowMakeIntros == null && priv.allowIntroRequests === false) return false;
+  return true;
 }
 
 /** Peers whose identity is open after an accepted intro (not Circle). */
@@ -132,6 +158,7 @@ export function rowToPerson(row, degree = 1, via, viaId, opts) {
     name,
     firstName: row.first_name || name.split(/\s+/)[0] || 'Member',
     profession: row.profession || 'Member',
+    company: row.company || '',
     location: row.location || '',
     interests,
     bio: row.bio || '',
@@ -248,7 +275,7 @@ export async function unlinkUsers(a, b) {
   await query(`DELETE FROM connections WHERE user_id = $1 AND person_id = $2`, [b, a]);
 }
 
-/** One-way soft Known (viewer → person). Does not create a Circle edge. */
+/** One-way soft Known (viewer → person). Mutual Known is promoted separately. */
 export async function addKnownLink(viewerId, personId) {
   if (!viewerId || !personId || viewerId === personId) return;
   await query(
@@ -283,8 +310,8 @@ export async function getOrCreateReferralCode(userId) {
 }
 
 /**
- * Invitee used inviter's app link → add inviter onto invitee's Known (one-way soft).
- * Does not create Circle. Complements phone pending (inviter → invitee).
+ * Invitee used inviter's app link → add inviter onto invitee's Known.
+ * If the inviter already saved the invitee, mutual Known promotes both to Circle.
  */
 export async function applyReferral({ joinerId, code }) {
   const raw = String(code || '').trim().toLowerCase();
@@ -307,25 +334,34 @@ export async function applyReferral({ joinerId, code }) {
     };
   }
   await addKnownLink(joinerId, inviter.id);
+  const promo = await promoteMutualKnown(joinerId, inviter.id);
+  if (promo.connected) {
+    return {
+      ok: true,
+      connected: true,
+      inviter: { id: inviter.id, name: inviter.name || 'Member' },
+    };
+  }
   const joiner = await query(`SELECT name, first_name FROM users WHERE id = $1`, [joinerId]);
   const joinerName = joiner.rows[0]?.name || 'Someone';
   const first = (joiner.rows[0]?.first_name || joinerName.split(/\s+/)[0] || 'Someone').trim();
   await insertNotification({
     userId: inviter.id,
     title: `${first} joined via your invite`,
-    body: `${first} saved you as Known — add them to Circle when you’re both ready.`,
+    body: `${first} saved you as Known. Save them back and you’ll both land in Circle.`,
     personId: joinerId,
     action: 'connect',
   });
   return {
     ok: true,
+    connected: false,
     inviter: { id: inviter.id, name: inviter.name || 'Member' },
   };
 }
 
 /**
  * Mutual Known = both soft-added each other (phone-matched user ids).
- * When true, Circle proof can complete one-sided (phrase / QR / link).
+ * The second Known add promotes both people into Circle.
  */
 export async function areMutualKnown(a, b) {
   if (!a || !b || a === b) return false;
@@ -335,6 +371,36 @@ export async function areMutualKnown(a, b) {
     [a, b]
   );
   return (rows[0]?.n || 0) >= 2;
+}
+
+/**
+ * If both people have Known-added each other, write the Circle edge and notify both.
+ * Safe to call after every Known save — no-ops until the pair is mutual.
+ */
+export async function promoteMutualKnown(a, b) {
+  if (!a || !b || a === b) return { connected: false };
+  if (await areConnected(a, b)) {
+    return { connected: true, alreadyConnected: true, mutualKnown: false };
+  }
+  if (!(await areMutualKnown(a, b))) return { connected: false };
+  await linkUsers(a, b);
+  const { rows } = await query(`SELECT id, name FROM users WHERE id = $1 OR id = $2`, [a, b]);
+  const nameOf = (id) => rows.find((r) => r.id === id)?.name || 'Member';
+  await insertNotification({
+    userId: a,
+    title: 'You’re connected',
+    body: `${nameOf(b)} is now in your Circle.`,
+    personId: b,
+    action: 'connect',
+  });
+  await insertNotification({
+    userId: b,
+    title: 'You’re connected',
+    body: `${nameOf(a)} is now in your Circle.`,
+    personId: a,
+    action: 'connect',
+  });
+  return { connected: true, mutualKnown: true, alreadyConnected: false };
 }
 
 /** Already have a Circle edge (either direction is enough; edges are written both ways). */
@@ -392,17 +458,16 @@ export async function resolveKnownPendingOnSignup(newUserId, phoneRaw, joinerNam
     if (!row.user_id || row.user_id === newUserId) continue;
     await addKnownLink(row.user_id, newUserId);
     await query(`DELETE FROM known_pending WHERE id = $1`, [row.id]);
-    await query(
-      `INSERT INTO notifications (id, user_id, title, body, time_label, person_id, unread, action)
-       VALUES ($1,$2,$3,$4,'Just now',$5,TRUE,'connect')`,
-      [
-        newId('n'),
-        row.user_id,
-        `${first} joined Circle`,
-        `${first} is on Circle now. Use phrase or QR together to add them to Circle.`,
-        newUserId,
-      ]
-    );
+    const promo = await promoteMutualKnown(row.user_id, newUserId);
+    if (!promo.connected) {
+      await insertNotification({
+        userId: row.user_id,
+        title: `${first} joined Circle`,
+        body: `${first} is on Circle now. Save them as Known — if they save you too, you’re both in Circle.`,
+        personId: newUserId,
+        action: 'connect',
+      });
+    }
     n += 1;
   }
   return n;
@@ -413,6 +478,7 @@ export async function knownForUser(userId) {
     `SELECT u.id, u.username, u.name, u.first_name, u.last_name, u.channel, u.credential,
             COALESCE(p.location, '') AS location,
             COALESCE(p.profession, 'Member') AS profession,
+            COALESCE(p.company, '') AS company,
             COALESCE(p.bio, '') AS bio,
             COALESCE(p.photo, '') AS photo,
             COALESCE(p.interests, '[]'::jsonb) AS interests,
@@ -462,7 +528,12 @@ export async function backfillFounderConnections() {
   const { rows } = await query(
     `SELECT id FROM users
      WHERE id <> $1
-       AND COALESCE(phone, '') NOT IN ('+12125551001', '+12125551002', '2125551001', '2125551002')
+       AND COALESCE(phone, '') NOT IN (
+         '+12125551001', '+12125551002', '2125551001', '2125551002',
+         '+15555228243', '5555228243',
+         '+15554787672', '5554787672',
+         '+15556106679', '5556106679'
+       )
        AND LOWER(COALESCE(username, '')) NOT IN ('arjunsim1001', 'nimishtester1002')`,
     [surya.id]
   );
@@ -527,6 +598,7 @@ export async function networkForUser(userId, username) {
     `SELECT u.id, u.username, u.name, u.first_name, u.last_name, u.channel, u.credential,
             COALESCE(p.location, '') AS location,
             COALESCE(p.profession, 'Member') AS profession,
+            COALESCE(p.company, '') AS company,
             COALESCE(p.bio, '') AS bio,
             COALESCE(p.photo, '') AS photo,
             COALESCE(p.interests, '[]'::jsonb) AS interests,
@@ -554,6 +626,7 @@ export async function networkForUser(userId, username) {
     `SELECT u.id, u.username, u.name, u.first_name, u.last_name, u.channel, u.credential,
             COALESCE(p.location, '') AS location,
             COALESCE(p.profession, 'Member') AS profession,
+            COALESCE(p.company, '') AS company,
             COALESCE(p.bio, '') AS bio,
             COALESCE(p.photo, '') AS photo,
             COALESCE(p.interests, '[]'::jsonb) AS interests,

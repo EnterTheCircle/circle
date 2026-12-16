@@ -8,6 +8,15 @@
 /** App Store listing (ASC app id 6843691614). */
 export const APP_STORE_URL = 'https://apps.apple.com/app/id6843691614';
 
+/** TODO: confirm the Play Store listing is live for com.suryakhanna.mycircle. */
+export const PLAY_STORE_URL =
+  'https://play.google.com/store/apps/details?id=com.suryakhanna.mycircle';
+
+/** Store page for this device. Web and iOS use the App Store listing. */
+export function storeListingUrl(os: string) {
+  return os === 'android' ? PLAY_STORE_URL : APP_STORE_URL;
+}
+
 /** Public HTTPS legal pages (App Store Connect + web). Hosted on Khanna Labs. */
 export const PRIVACY_POLICY_URL = 'https://khannalabs.app/privacy';
 export const TERMS_OF_USE_URL = 'https://khannalabs.app/terms';

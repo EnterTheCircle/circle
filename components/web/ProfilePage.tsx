@@ -13,8 +13,7 @@ import { useIsNarrowWeb } from '@/lib/useWebLayout';
 export default function ProfileWeb() {
   const router = useRouter();
   const narrow = useIsNarrowWeb();
-  const { profile, saved, updateProfile, showToast, demoMode, signOut, deleteAccount } =
-    useApp();
+  const { profile, saved, updateProfile, showToast, demoMode, signOut, deleteAccount } = useApp();
   const [deleting, setDeleting] = useState(false);
   const initials = initialsFromName(profile.name);
 
@@ -103,11 +102,14 @@ export default function ProfileWeb() {
         </View>
 
         <View style={styles.menuCol}>
-          <MenuItem icon="planet" title="Orbit" onPress={() => router.push('/')} />
           <MenuItem icon="bookmark" title="Saved" onPress={() => router.push('/saved')} />
           <MenuItem icon="edit" title="Edit profile" onPress={() => router.push('/edit-profile')} />
           <MenuItem icon="shield" title="Privacy" onPress={() => router.push('/privacy-settings')} />
-          <MenuItem icon="bell" title="Notifications" onPress={() => router.push('/notification-settings')} />
+          <MenuItem
+            icon="bell"
+            title="Notifications"
+            onPress={() => router.push('/notification-settings')}
+          />
           <MenuItem icon="bug" title="Report a bug" onPress={() => router.push('/report-bug')} />
           <MenuItem icon="bookmark" title="Privacy Policy" onPress={() => router.push('/privacy')} />
           <MenuItem icon="chart" title="Terms of Use" onPress={() => router.push('/terms')} />

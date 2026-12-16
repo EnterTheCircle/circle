@@ -20,17 +20,20 @@ import {
   isConfidential,
   Person,
   enrichPerson,
-  getPerson,
   initialsFromName,
   isGhostToSecond,
   personSkills,
   personSocialInterests,
 } from '@/constants/mockData';
 import { Colors, Radii } from '@/constants/theme';
+import { personWorkLine } from '@/lib/profileDisplay';
 import { useApp } from '@/context/AppContext';
 import {
+  allowsIntroRequests,
+  allowsMakingIntros,
   canMessagePerson,
   canRequestIntroTo,
+  eligibleIntroBridges,
   pendingIntroAsk,
   pendingIntroAskMessage,
   shouldShowAskIntro,
@@ -62,7 +65,6 @@ export default function CircleWeb() {
   const [preview, setPreview] = useState<Person | null>(null);
   const [globeSize, setGlobeSize] = useState(() => Math.min(Math.max(viewportW - 32, 240), 720));
   const globeSizeRef = useRef(globeSize);
-  globeSizeRef.current = globeSize;
   const [helpOpen, setHelpOpen] = useState(false);
   const [introAsk, setIntroAsk] = useState<{
     personId: string;
@@ -112,12 +114,13 @@ export default function CircleWeb() {
   const people = useMemo(() => {
     const first = activeCircle();
     const through = isAppFounder ? [] : reachThroughCircle();
+    void demoMode;
+    void networkFirst;
+    void networkSecond;
     return [...first, ...through]
       .map(enrichPerson)
       .sort((a, b) => a.degree - b.degree || a.name.localeCompare(b.name));
   }, [demoMode, isAppFounder, networkFirst, networkSecond]);
-
-  const focus = focusId === 'me' ? mePerson : getPerson(focusId);
 
   return (
     <View style={[styles.page, narrow && styles.pageNarrow]}>
@@ -257,7 +260,7 @@ export default function CircleWeb() {
                   />
                   {!isConfidential(preview) && preview.showProfession !== false ? (
                     <Text style={styles.previewRole}>
-                      {preview.id === 'me' ? mePerson.profession : preview.profession}
+                      {preview.id === 'me' ? personWorkLine(mePerson) : personWorkLine(preview)}
                     </Text>
                   ) : null}
                   <View style={styles.nameRow}>
@@ -335,7 +338,10 @@ export default function CircleWeb() {
                         onPress={() => rememberPerson(preview.id)}
                       />
                     ) : null}
-                    {preview.degree === 2 && shouldShowAskIntro(preview.id, notes) ? (
+                    {preview.degree === 2 &&
+                    shouldShowAskIntro(preview.id, notes) &&
+                    allowsIntroRequests(preview) &&
+                    eligibleIntroBridges(preview).length > 0 ? (
                       <IntroByPicker
                         person={preview}
                         variant={
@@ -365,7 +371,9 @@ export default function CircleWeb() {
                           setPreview(null);
                         }}
                       />
-                    ) : preview.degree === 1 && !isGhostToSecond(preview) ? (
+                    ) : preview.degree === 1 &&
+                      !isGhostToSecond(preview) &&
+                      allowsMakingIntros(preview) ? (
                       <PrimaryButton
                         title="Ask to introduce"
                         variant="ghost"

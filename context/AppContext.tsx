@@ -45,9 +45,12 @@ import { isShareablePhoto, toShareablePhoto } from '@/lib/avatars';
 import { validateIntroNote } from '@/lib/introNote';
 import { notifyInboxItem, requestInboxPermission } from '@/lib/introNotifications';
 import {
+  allowsIntroRequests,
+  allowsMakingIntros,
   canRequestIntroTo,
   hasActiveMessageLink,
   hasPendingIntroTo,
+  introOptOutMessage,
   pendingIntroAsk,
   pendingIntroAskMessage,
 } from '@/lib/introGate';
@@ -63,6 +66,22 @@ export type PreviewFiveContactsResult =
 const ONBOARDING_KEY = 'mycircle.onboarding.v1';
 const PROFILE_KEY = 'mycircle.profile.v1';
 const PRIVACY_KEY = 'mycircle.privacy.v1';
+const NOTIFICATION_SETTINGS_KEY = 'mycircle.notificationSettings.v1';
+
+const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
+  newConnections: true,
+  intros: true,
+  notes: true,
+};
+
+function normalizeNotificationSettings(raw: unknown): NotificationSettings {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    newConnections: src.newConnections !== false,
+    intros: src.intros !== false,
+    notes: src.notes !== false,
+  };
+}
 
 const ASKS_KEY = 'circle.connect.asks.v1';
 const INTROS_KEY = 'circle.intros.v1';
@@ -123,9 +142,12 @@ export type NotificationSettings = {
 
 export type PrivacySettings = {
   showProfession: boolean;
+  showLocation: boolean;
   showInterests: boolean;
   allowFoFDiscovery: boolean;
   allowIntroRequests: boolean;
+  /** People can ask you to introduce them to someone. */
+  allowMakeIntros: boolean;
   shareProfessionalConnections: boolean;
   /** Appear as “Confidential” to friends-of-friends */
   ghostToSecond: boolean;
@@ -135,9 +157,11 @@ export type PrivacySettings = {
 
 const DEFAULT_PRIVACY: PrivacySettings = {
   showProfession: true,
+  showLocation: true,
   showInterests: true,
   allowFoFDiscovery: true,
   allowIntroRequests: true,
+  allowMakeIntros: true,
   shareProfessionalConnections: false,
   ghostToSecond: false,
   allowWrites: true,
@@ -145,11 +169,19 @@ const DEFAULT_PRIVACY: PrivacySettings = {
 
 function normalizePrivacy(raw: unknown): PrivacySettings {
   const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const allowIntroRequests = src.allowIntroRequests !== false;
   return {
     showProfession: src.showProfession !== false,
+    showLocation: src.showLocation !== false,
     showInterests: src.showInterests !== false,
     allowFoFDiscovery: src.allowFoFDiscovery !== false,
-    allowIntroRequests: src.allowIntroRequests !== false,
+    allowIntroRequests,
+    allowMakeIntros:
+      src.allowMakeIntros === false
+        ? false
+        : src.allowMakeIntros == null && !allowIntroRequests
+          ? false
+          : src.allowMakeIntros !== false,
     shareProfessionalConnections: !!src.shareProfessionalConnections,
     ghostToSecond: !!src.ghostToSecond,
     allowWrites: src.allowWrites !== false,
@@ -238,8 +270,8 @@ type AppContextValue = {
     reason?: string,
     bridge?: { id?: string; name?: string }
   ) => boolean;
-  /** 1st: ask them to intro you to someone in their circle (no why) */
-  askHerToIntroduce: (bridge: Person, target: Person) => Promise<void>;
+  /** 1st: ask them to intro you to someone in their circle */
+  askHerToIntroduce: (bridge: Person, target: Person, note?: string) => Promise<void>;
   /** 1st: offer help with optional short note */
   offerHelp: (person: Person, note: string) => Promise<void>;
   /** 1st: introduce them to someone in your circle (no why) */
@@ -258,6 +290,8 @@ type AppContextValue = {
   unreadCount: number;
   notificationSettings: NotificationSettings;
   toggleNotificationSetting: (key: keyof NotificationSettings) => void;
+  notificationSaving: boolean;
+  notificationError: string | null;
   privacy: PrivacySettings;
   togglePrivacy: (key: keyof PrivacySettings) => void;
   /** True while a privacy change is syncing to the server */
@@ -273,7 +307,7 @@ type AppContextValue = {
   /** Preview up to five device contacts — does not write Known until confirm. */
   previewFiveContacts: () => Promise<PreviewFiveContactsResult>;
   /** Soft-add a confirmed preview list into Known (consentful; never sample data). */
-  confirmAddKnownPeople: (people: Person[]) => number;
+  confirmAddKnownPeople: (people: Person[]) => Promise<number>;
   /** @deprecated Prefer preview + confirmAddKnownPeople for consentful first-run. */
   addFiveKnown: () => Promise<AddFiveKnownResult>;
   makeItReal: (personId: string) => void;
@@ -339,11 +373,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [intros, setIntros] = useState<IntroRequest[]>(INITIAL_INTROS);
   const [notes, setNotes] = useState<NoteThreadDto[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
-  const [notificationSettings, setNotificationSettings] = useState<NotificationSettings>({
-    newConnections: true,
-    intros: true,
-    notes: true,
-  });
+  const [notificationSettings, setNotificationSettings] = useState<NotificationSettings>(
+    DEFAULT_NOTIFICATION_SETTINGS
+  );
+  const [notificationSaving, setNotificationSaving] = useState(false);
+  const [notificationError, setNotificationError] = useState<string | null>(null);
   const [privacy, setPrivacy] = useState<PrivacySettings>(DEFAULT_PRIVACY);
   const [privacySaving, setPrivacySaving] = useState(false);
   const [privacyError, setPrivacyError] = useState<string | null>(null);
@@ -358,6 +392,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [networkFirst, setNetworkFirst] = useState<Person[]>([]);
   const [networkSecond, setNetworkSecond] = useState<Person[]>([]);
   const [knownPeople, setKnownPeople] = useState<Person[]>([]);
+  const knownPeopleRef = useRef<Person[]>([]);
+  knownPeopleRef.current = knownPeople;
+  const knownSaveInFlightRef = useRef(0);
   const [connectionRecords, setConnectionRecords] = useState<ConnectionRecord[]>([]);
   const [inviteRewards, setInviteRewards] = useState<InviteRewardState[]>([]);
   const connectionRecordsRef = useRef(connectionRecords);
@@ -376,12 +413,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const clearedNotifIdsRef = useRef<Set<string>>(new Set());
 
   const persistKnown = useCallback((people: Person[]) => {
+    knownPeopleRef.current = people;
     setKnownPeople(people);
     setKnownNetwork(people);
     void AsyncStorage.setItem(KNOWN_KEY, JSON.stringify(people));
   }, []);
 
   const persistRecords = useCallback((recs: ConnectionRecord[]) => {
+    connectionRecordsRef.current = recs;
     setConnectionRecords(recs);
     void AsyncStorage.setItem(RECORDS_KEY, JSON.stringify(recs));
   }, []);
@@ -465,8 +504,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!apiEnabled || demoMode) return;
         const token = await getApiToken();
         if (!token) return;
+        if (knownSaveInFlightRef.current > 0) return;
         const pend = await api.knownPending(token);
         if (!pend.ok || !pend.pending) return;
+        if (knownSaveInFlightRef.current > 0) return;
         const still = new Set(pend.pending.map((x) => x.phoneKey));
         setKnownPeople((cur) => {
           const pruned = cur.filter((p) => {
@@ -682,6 +723,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
+        const notifRaw = await AsyncStorage.getItem(NOTIFICATION_SETTINGS_KEY);
+        if (notifRaw && !cancelled) {
+          try {
+            setNotificationSettings(normalizeNotificationSettings(JSON.parse(notifRaw)));
+          } catch {
+            /* keep defaults */
+          }
+        }
+
         // Hydrate profile + privacy from live API when signed in.
         if (apiEnabled && !onboarding?.demo) {
           try {
@@ -732,6 +782,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                   setPrivacy(nextPriv);
                   void AsyncStorage.setItem(PRIVACY_KEY, JSON.stringify(nextPriv));
                 }
+                if (pr.notification_prefs || pr.notificationPrefs) {
+                  const nextNotif = normalizeNotificationSettings(
+                    pr.notification_prefs || pr.notificationPrefs
+                  );
+                  setNotificationSettings(nextNotif);
+                  void AsyncStorage.setItem(NOTIFICATION_SETTINGS_KEY, JSON.stringify(nextNotif));
+                }
               }
             }
           } catch {
@@ -767,6 +824,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setToast(message);
     setTimeout(() => setToast(null), 2800);
   }, []);
+
+  const landCircleFromKnown = useCallback(
+    (personId: string, name?: string, localId?: string, opts?: { quiet?: boolean }) => {
+      if (!personId) return;
+      const drop = new Set([personId, localId].filter(Boolean) as string[]);
+      persistKnown(knownPeopleRef.current.filter((p) => !drop.has(p.id)));
+      pendingCircleUntilRef.current.set(personId, Date.now() + 20_000);
+      persistRecords([
+        {
+          personId,
+          layer: 'circle',
+          method: 'contacts',
+          howWeMet: 'Mutual Known',
+          metAt: Date.now(),
+          source: 'contacts',
+        },
+        ...connectionRecordsRef.current.filter(
+          (r) => r.personId !== personId && r.personId !== localId
+        ),
+      ]);
+      const snap = snapshotCirclePerson(
+        personId,
+        name,
+        getPerson(personId) || getPerson(localId || '') || undefined
+      );
+      setNetworkFirst((prev) => {
+        const next = [snap, ...prev.filter((p) => p.id !== personId)];
+        setLiveNetwork({ first: next, second: getLiveNetwork().second });
+        void AsyncStorage.setItem(CIRCLE_CACHE_KEY, JSON.stringify(next));
+        return next;
+      });
+      if (!opts?.quiet) {
+        hapticSuccess();
+        showToast(name ? `In Circle with ${name.split(' ')[0]}` : 'In Circle');
+      }
+      void refreshNetwork();
+    },
+    [persistKnown, persistRecords, refreshNetwork, showToast]
+  );
 
   const clearToast = useCallback(() => setToast(null), []);
 
@@ -1185,10 +1281,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       askId: n.ask_id || undefined,
     }));
     setNotifications((prev) => {
-      // Prefer server rows by id — never collapse distinct Pulses that share title/body.
+      // Server list is source of truth. Keep only local placeholders that
+      // have not landed on the server yet (connect ask / retention nudge).
       const remoteIds = new Set(remote.map((n) => n.id));
-      const prevOnly = prev.filter((n) => !remoteIds.has(n.id));
-      return [...remote, ...prevOnly]
+      const localOnly = prev.filter(
+        (n) =>
+          !remoteIds.has(n.id) &&
+          (n.id.startsWith('note-') || n.id.startsWith('vague-'))
+      );
+      return [...remote, ...localOnly]
         .filter((n) => !clearedNotifIdsRef.current.has(n.id))
         .map((n) => polishNotification(n, introsRef.current));
     });
@@ -1217,8 +1318,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ) {
         continue;
       }
-      const url = isNote
-        ? `/pulse/${n.askId}`
+      const threadId =
+        opensNote && 'threadId' in opensNote
+          ? opensNote.threadId
+          : n.askId?.startsWith('note_')
+            ? n.askId
+            : null;
+      const url = threadId
+        ? `/pulse/${threadId}`
         : opensNote && 'peerId' in opensNote
           ? `/pulse/new?peerId=${encodeURIComponent(opensNote.peerId)}${
               opensNote.introId ? `&introId=${encodeURIComponent(opensNote.introId)}` : ''
@@ -1291,15 +1398,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const token = await getApiToken();
       if (!token) return localFoF();
       const res = await api.personCircle(token, personId);
-      const remote = (res.ok ? ((res.people || []) as Person[]) : []).filter(
+      if (!res.ok) return localFoF();
+      // Server list is the privacy source of truth — don't merge stale local FoF.
+      return ((res.people || []) as Person[]).filter(
         (p) => p && p.id && p.id !== personId
       );
-      const byId = new Map<string, Person>();
-      for (const p of [...localFoF(), ...remote]) {
-        if (!p?.id || p.id === personId) continue;
-        byId.set(p.id, p);
-      }
-      return Array.from(byId.values());
     },
     [demoMode]
   );
@@ -1325,7 +1428,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (action === 'accept') void refreshNetwork();
           if (action === 'decline') {
             hapticWarning();
-            showToast('Declined');
+            showToast('Dismissed');
           } else if (res.status === 'awaiting_target') {
             hapticSuccess();
             showToast(note ? 'Approved with a note' : 'Approved · waiting on them to open Pulse');
@@ -1361,7 +1464,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       );
       if (action === 'decline') {
         hapticWarning();
-        showToast('Declined');
+        showToast('Dismissed');
       } else {
         hapticSuccess();
         showToast('Updated');
@@ -1421,6 +1524,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!canRequestIntroTo(personId, notes, intros)) {
         return false;
       }
+      const blocked = introOptOutMessage(person, bridge);
+      if (blocked) {
+        showToast(blocked);
+        return false;
+      }
       void recordIntent({ kind: 'profile_view', professionOrQuery: person.profession });
       const mutual = chosen?.name || bridge?.name || person.via || 'Mutual friend';
       const reasonCheck = validateIntroNote(reason || '');
@@ -1435,14 +1543,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         type: 'sent',
         kind: 'ask_bridge',
         fromName: profile.name || 'You',
-        toName: person.confidential ? person.profession : person.name,
+        toName: person.confidential ? 'Confidential' : person.name,
         toId: personId,
         bridgeName: mutual,
         bridgeId,
         reason: cleanReason,
         mutual,
         status: 'pending',
-        targetConfidential: !!person.confidential || person.degree === 2,
+        targetConfidential: !!person.confidential || !!person.ghostToSecond,
         createdAt: now,
       };
       if (!bridgeId) {
@@ -1469,7 +1577,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const askHerToIntroduce = useCallback(
-    async (bridge: Person, target: Person) => {
+    async (bridge: Person, target: Person, note?: string) => {
       if (isKnownLayer(bridge)) {
         showToast('Add to my Circle first — then ask for an intro');
         return;
@@ -1484,19 +1592,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (!canRequestIntroTo(target.id, notes, intros)) return;
+      const blocked = introOptOutMessage(target, bridge);
+      if (blocked) {
+        showToast(blocked);
+        return;
+      }
+      const reasonCheck = validateIntroNote(note || '');
+      if (!reasonCheck.ok) {
+        showToast(reasonCheck.error);
+        return;
+      }
+      const cleanReason = reasonCheck.note;
       const draft: IntroRequest = {
         id: `intro-${Date.now()}`,
         type: 'sent',
         kind: 'ask_her_circle',
         fromName: profile.name || 'You',
-        toName: target.confidential ? target.profession : target.name,
+        toName: target.confidential ? 'Confidential' : target.name,
         toId: target.id,
         bridgeName: bridge.name,
         bridgeId: bridge.id,
-        reason: '',
+        reason: cleanReason,
         mutual: bridge.name,
         status: 'pending',
-        targetConfidential: !!target.confidential || target.degree >= 2,
+        targetConfidential: !!target.confidential || !!target.ghostToSecond,
       };
       const ok = await pushIntro(draft, {
         kind: 'ask_her_circle',
@@ -1504,6 +1623,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         toName: draft.toName,
         bridgeId: bridge.id,
         bridgeName: bridge.name,
+        reason: cleanReason,
         targetConfidential: draft.targetConfidential,
       });
       if (ok) showToast(`Asked ${bridge.firstName} to introduce you`);
@@ -1541,6 +1661,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const introduceHerTo = useCallback(
     async (person: Person, fromMyCircle: Person) => {
+      if (!allowsIntroRequests(person)) {
+        showToast(`${person.firstName || person.name} is not taking intro requests`);
+        return;
+      }
+      if (!allowsIntroRequests(fromMyCircle)) {
+        showToast(`${fromMyCircle.firstName || fromMyCircle.name} is not taking intro requests`);
+        return;
+      }
       const draft: IntroRequest = {
         id: `intro-${Date.now()}`,
         type: 'sent',
@@ -1616,8 +1744,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const toggleNotificationSetting = useCallback((key: keyof NotificationSettings) => {
     setNotificationSettings((prev) => {
       const nextOn = !prev[key];
-      if (nextOn) void requestInboxPermission();
-      return { ...prev, [key]: nextOn };
+      const next = { ...prev, [key]: nextOn };
+      void AsyncStorage.setItem(NOTIFICATION_SETTINGS_KEY, JSON.stringify(next));
+      if (nextOn) {
+        void requestInboxPermission();
+        if (apiEnabled && !demoModeRef.current) {
+          void (async () => {
+            const token = await getApiToken();
+            if (!token) return;
+            const { registerAndUploadPushToken } = await import('@/lib/pushNotifications');
+            await registerAndUploadPushToken(token);
+          })();
+        }
+      }
+      if (apiEnabled && !demoModeRef.current) {
+        setNotificationSaving(true);
+        setNotificationError(null);
+        void (async () => {
+          try {
+            const token = await getApiToken();
+            if (!token) {
+              setNotificationError('Sign in again to sync notifications.');
+              return;
+            }
+            const res = await api.updateNotificationSettings(token, { [key]: nextOn });
+            if (!res.ok) {
+              setNotificationError(res.error || 'Could not save notification settings.');
+              return;
+            }
+            if (res.notificationPrefs) {
+              const synced = normalizeNotificationSettings(res.notificationPrefs);
+              setNotificationSettings(synced);
+              void AsyncStorage.setItem(NOTIFICATION_SETTINGS_KEY, JSON.stringify(synced));
+            }
+          } catch {
+            setNotificationError('Could not reach Circle servers.');
+          } finally {
+            setNotificationSaving(false);
+          }
+        })();
+      }
+      return next;
     });
   }, []);
 
@@ -1678,9 +1845,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!demoMode && apiEnabled) {
         void (async () => {
           const token = (await getApiToken()) || undefined;
+          if (!token) {
+            showToast('Sign in to save Known');
+            return;
+          }
           const isLocal =
             person.id.startsWith('contact:') || person.id.startsWith('invite:');
-          await api.softKnown(
+          const res = await api.softKnown(
             {
               personId: isLocal ? undefined : person.id,
               phone: person.pendingPhone,
@@ -1688,7 +1859,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             },
             token
           );
+          if (!res.ok) {
+            showToast(res.error || 'Could not save Known');
+            return;
+          }
+          if (res.mode === 'circle' && res.personId) {
+            landCircleFromKnown(res.personId, res.name || person.name, person.id);
+            return;
+          }
+          if (res.personId && res.personId !== person.id) {
+            persistKnown([
+              { ...person, id: res.personId, name: res.name || person.name, layer: 'known', degree: 1 },
+              ...knownPeople.filter((p) => p.id !== person.id && p.id !== res.personId),
+            ]);
+          }
+          void refreshNetwork();
+          showToast(
+            person.pendingPhone && isLocal
+              ? `${person.firstName} saved as Known · we’ll notify you when they join`
+              : `${person.firstName} — saved to Known`
+          );
         })();
+        return;
       }
       showToast(
         person.pendingPhone && (person.id.startsWith('contact:') || person.id.startsWith('invite:'))
@@ -1696,7 +1888,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           : `${person.firstName} — saved to Known`
       );
     },
-    [knownPeople, connectionRecords, persistKnown, persistRecords, showToast, demoMode]
+    [
+      knownPeople,
+      connectionRecords,
+      persistKnown,
+      persistRecords,
+      showToast,
+      demoMode,
+      landCircleFromKnown,
+      refreshNetwork,
+    ]
   );
 
   const previewFiveContacts = useCallback(async (): Promise<PreviewFiveContactsResult> => {
@@ -1704,8 +1905,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const confirmAddKnownPeople = useCallback(
-    (people: Person[]) => {
-      const existing = new Set(knownPeople.map((p) => p.id));
+    async (people: Person[]) => {
+      const existing = new Set(knownPeopleRef.current.map((p) => p.id));
       const picks = people
         .filter((p) => p?.id && p.name?.trim() && !existing.has(p.id))
         .slice(0, 100)
@@ -1717,7 +1918,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           howWeMet: p.howWeMet || 'Contacts',
         }));
       if (!picks.length) return 0;
-      const nextPeople = [...picks, ...knownPeople];
+      const nextPeople = [...picks, ...knownPeopleRef.current];
       const nextRecords: ConnectionRecord[] = [
         ...picks.map((p) => ({
           personId: p.id,
@@ -1727,36 +1928,75 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           metAt: Date.now(),
           source: 'contacts' as const,
         })),
-        ...connectionRecords.filter((r) => !picks.some((p) => p.id === r.personId)),
+        ...connectionRecordsRef.current.filter((r) => !picks.some((p) => p.id === r.personId)),
       ];
       persistKnown(nextPeople);
       persistRecords(nextRecords);
-      if (!demoMode && apiEnabled) {
-        void (async () => {
-          const token = (await getApiToken()) || undefined;
-          for (const p of picks) {
-            const isLocal = p.id.startsWith('contact:') || p.id.startsWith('invite:');
-            await api.softKnown(
-              {
-                personId: isLocal ? undefined : p.id,
-                phone: p.pendingPhone,
-                name: p.name,
-              },
-              token
-            );
+      if (demoMode || !apiEnabled) return picks.length;
+
+      knownSaveInFlightRef.current += 1;
+      try {
+        const token = (await getApiToken()) || undefined;
+        if (!token) {
+          showToast('Sign in to save Known');
+          return 0;
+        }
+        let saved = 0;
+        let circled = 0;
+        let failed = 0;
+        for (const p of picks) {
+          const isLocal = p.id.startsWith('contact:') || p.id.startsWith('invite:');
+          const res = await api.softKnown(
+            {
+              personId: isLocal ? undefined : p.id,
+              phone: p.pendingPhone,
+              name: p.name,
+            },
+            token
+          );
+          if (!res.ok) {
+            failed += 1;
+            continue;
           }
-        })();
+          saved += 1;
+          if (res.mode === 'circle' && res.personId) {
+            circled += 1;
+            landCircleFromKnown(res.personId, res.name || p.name, p.id, { quiet: true });
+          } else if (res.personId && res.personId !== p.id) {
+            persistKnown([
+              {
+                ...p,
+                id: res.personId,
+                name: res.name || p.name,
+                layer: 'known',
+                degree: 1,
+              },
+              ...knownPeopleRef.current.filter((row) => row.id !== p.id && row.id !== res.personId),
+            ]);
+          }
+        }
+        if (failed) {
+          showToast(failed === 1 ? 'One contact didn’t save' : `${failed} contacts didn’t save`);
+        } else if (circled === 1) {
+          hapticSuccess();
+          showToast('Mutual Known · now in Circle');
+        } else if (circled > 1) {
+          hapticSuccess();
+          showToast(`${circled} mutual Knowns · now in Circle`);
+        }
+        return saved;
+      } finally {
+        knownSaveInFlightRef.current = Math.max(0, knownSaveInFlightRef.current - 1);
       }
-      return picks.length;
     },
-    [knownPeople, connectionRecords, persistKnown, persistRecords, demoMode]
+    [persistKnown, persistRecords, demoMode, landCircleFromKnown, refreshNetwork, showToast]
   );
 
   /** Loads preview then adds immediately — prefer preview + confirm in UI. */
   const addFiveKnown = useCallback(async (): Promise<AddFiveKnownResult> => {
     const preview = await loadFiveContactPreviews();
     if (!preview.ok) return preview;
-    const added = confirmAddKnownPeople(preview.people);
+    const added = await confirmAddKnownPeople(preview.people);
     return { ok: true, added };
   }, [confirmAddKnownPeople]);
 
@@ -1767,8 +2007,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast('Already in Circle — or not in Known');
         return;
       }
-      // Do NOT create a Circle edge here — proof (link/QR/tap/phrase) is required.
-      showToast(`Add ${person.firstName} to Circle — either finishes if you’re both Known`);
+      showToast(
+        `Save is one-way until they save you too. Phrase or QR still works if they haven’t.`
+      );
     },
     [knownPeople, showToast]
   );
@@ -2057,27 +2298,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   /**
-   * Bell: only unopened updates + intros that still need a tap.
-   * Don’t double-count a Pulse thread that already has an unread notification.
+   * Bell matches Updates: unread inbox rows + intros/invites that still need a tap.
+   * Pulse unread stays on the Intros Pulse list, not this badge.
    */
   const attentionCount = useMemo(() => {
     const actionableAskIds = new Set(
       intros.filter(isActionableReceivedIntro).map((i) => i.id)
     );
+    const inviteConfirms = notifications.filter(
+      (n) => n.action === 'invite_confirm' && n.askId
+    );
+    const inviteAskIds = new Set(
+      inviteConfirms.map((n) => n.askId).filter((id): id is string => !!id)
+    );
     const unreadNotifs = notifications.filter(
       (n) =>
         n.unread &&
         !isBridgeContactNotice(n, intros) &&
-        !(n.askId && actionableAskIds.has(n.askId))
+        !(n.askId && actionableAskIds.has(n.askId)) &&
+        !(n.askId && inviteAskIds.has(n.askId))
     );
-    const notifThreadIds = new Set(
-      unreadNotifs.map((n) => n.askId).filter((id): id is string => !!id && id.startsWith('note_'))
-    );
-    const pendingNotes = notes.filter(
-      (t) => t.unread && t.status === 'open' && !notifThreadIds.has(t.id)
-    ).length;
-    return unreadNotifs.length + pendingIntroCount + pendingNotes;
-  }, [intros, notifications, pendingIntroCount, notes]);
+    return unreadNotifs.length + pendingIntroCount + inviteConfirms.length;
+  }, [intros, notifications, pendingIntroCount]);
 
   useEffect(() => {
     if (!onboardingReady || !hasSignedUp || demoMode) return;
@@ -2135,6 +2377,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       unreadCount,
       notificationSettings,
       toggleNotificationSetting,
+      notificationSaving,
+      notificationError,
       privacy,
       togglePrivacy,
       privacySaving,
@@ -2220,6 +2464,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       unreadCount,
       notificationSettings,
       toggleNotificationSetting,
+      notificationSaving,
+      notificationError,
       privacy,
       togglePrivacy,
       privacySaving,

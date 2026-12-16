@@ -1,8 +1,8 @@
 /**
  * Two-layer model — plain language for members.
  * Known = saved from contacts (phone identity)
- * Circle = deliberate connect via phrase / QR / invite
- * Both Known → one proof finishes Circle; otherwise both sides act.
+ * Circle = mutual Known, or phrase / QR / invite when only one side saved the other.
+ * Both Known → Circle lands automatically.
  */
 
 export const ADD_COPY = {
@@ -14,26 +14,26 @@ export const ADD_COPY = {
 
   addToCircle: 'Add to Circle',
   circleSection: 'Circle',
-  addToCircleBlurb: 'Phrase, QR, or invite. Faster when you’re both already Known.',
+  addToCircleBlurb: 'If you both save each other as Known, Circle lands on its own. Otherwise use phrase, QR, or invite.',
 
   sendInvite: 'Invite',
   sendInviteBlurb:
-    'Share your invite. They’re saved as Known for you; when they join, you’re on their Known.',
+    'Share your invite. They’re saved as Known for you; when they join and save you back, Circle lands.',
   rowAdd: 'Add',
 
   makeMutual: 'Add to Circle',
   makeMutualBlurb:
-    'If you’re both Known, either of you finishes with phrase / QR / invite. If not, both confirm.',
+    'If you both save each other as Known, Circle lands automatically. If only one of you saved the other, use phrase / QR / invite.',
 
   softLabel: 'Known',
   hardLabel: 'Circle',
   softHint: 'Saved · matched by phone',
-  hardHint: 'Deliberate · phrase, QR, or invite',
+  hardHint: 'Mutual Known, or phrase / QR / invite',
 
   explainerTitle: 'Known or Circle?',
   explainerLead:
-    'Known is people you’ve saved from contacts. Circle is deliberate. Both Known → one proof. Otherwise both sides confirm.',
+    'Known is people you’ve saved from contacts. If you both save each other, Circle lands automatically. Otherwise use phrase, QR, or invite.',
 
-  inviteLandsInKnown: 'Invites start as Known. Circle still needs a phrase, QR, or invite confirm.',
-  reconnectPerk: 'When they join, you’ll be notified to add them to Circle.',
+  inviteLandsInKnown: 'Invites start as Known. If they save you back, Circle lands automatically.',
+  reconnectPerk: 'When they join, you’ll be notified. Save each other as Known to land in Circle.',
 } as const;

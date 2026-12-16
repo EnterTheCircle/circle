@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { PrimaryButton } from '@/components/ui';
@@ -18,11 +18,34 @@ import { stashPendingJoin } from '@/lib/pendingJoin';
 export default function JoinLink() {
   const { code } = useLocalSearchParams<{ code: string }>();
   const router = useRouter();
-  const { showToast, hasSignedUp, refreshNetwork } = useApp();
+  const { showToast, hasSignedUp, refreshNetwork, networkFirst } = useApp();
   const [busy, setBusy] = useState(false);
+  const [waitingPeer, setWaitingPeer] = useState<{ id: string; name: string } | null>(null);
   const token = decodeURIComponent(String(code || '')).trim();
   const referral = isReferralCode(token);
   const circleInvite = isCircleInviteCode(token);
+
+  useEffect(() => {
+    if (!waitingPeer) return;
+    const t = setInterval(() => {
+      void refreshNetwork();
+    }, 2000);
+    return () => clearInterval(t);
+  }, [refreshNetwork, waitingPeer]);
+
+  useEffect(() => {
+    if (!waitingPeer) return;
+    if (!networkFirst.some((p) => p.id === waitingPeer.id)) return;
+    void refreshNetwork();
+    router.replace({
+      pathname: '/connect-success',
+      params: {
+        name: waitingPeer.name,
+        method: 'One-time link',
+        personId: waitingPeer.id,
+      },
+    });
+  }, [networkFirst, refreshNetwork, router, waitingPeer]);
 
   const ask = async () => {
     if (!token) return;
@@ -52,8 +75,8 @@ export default function JoinLink() {
         }
         void refreshNetwork();
         showToast(
-          res.alreadyConnected
-            ? 'You’re already in Circle'
+          res.alreadyConnected || res.connected
+            ? `You’re in Circle with ${res.inviter?.name || 'them'}`
             : `${res.inviter?.name || 'They’re'} on your Known`
         );
         router.replace('/(tabs)');
@@ -73,7 +96,7 @@ export default function JoinLink() {
       const peerName = res.peer?.name || 'Invite link peer';
       if (res.status === 'pending_confirm') {
         showToast(`Waiting on ${peerName} to confirm`);
-        router.replace('/(tabs)');
+        if (res.peer?.id) setWaitingPeer({ id: res.peer.id, name: peerName });
         return;
       }
       if (res.peer?.id) void refreshNetwork();
@@ -95,17 +118,27 @@ export default function JoinLink() {
       <Text style={styles.kicker}>{referral ? 'Invite' : 'Circle'}</Text>
       <Text style={styles.title}>{referral ? 'Join' : 'Connect'}</Text>
       <Text style={styles.body}>
-        {referral
-          ? 'Opens Known with the person who invited you — not Circle yet.'
-          : 'One-time link. Both Known → either finishes. Otherwise they confirm.'}
+        {waitingPeer
+          ? `Waiting on ${waitingPeer.name} to confirm. You’ll land in Circle as soon as they do.`
+          : referral
+            ? 'Opens Known with the person who invited you — not Circle yet.'
+            : 'One-time link. Mutual Known already lands Circle. Otherwise they confirm.'}
       </Text>
       <View style={styles.slug}>
         <Text style={styles.slugTxt}>{token || '—'}</Text>
       </View>
       <PrimaryButton
-        title={busy ? 'Working…' : referral ? 'Add to Known' : 'Connect'}
+        title={
+          waitingPeer
+            ? 'Waiting…'
+            : busy
+              ? 'Working…'
+              : referral
+                ? 'Add to Known'
+                : 'Connect'
+        }
         onPress={() => void ask()}
-        disabled={busy || !token}
+        disabled={busy || !token || !!waitingPeer}
       />
       <Pressable onPress={() => router.replace('/')} style={{ marginTop: 16 }}>
         <Text style={styles.back}>Back to Circle</Text>
