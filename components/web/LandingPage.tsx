@@ -16,10 +16,18 @@ import { router } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AccountState, useApp } from '@/context/AppContext';
+import { Ionicons } from '@expo/vector-icons';
 import { LocationPicker } from '@/components/LocationPicker';
 import { PhoneField } from '@/components/PhoneField';
-import { ContactPreference } from '@/components/ContactPreference';
+import { OtpDigitBoxes } from '@/components/OtpDigitBoxes';
+import { MagneticButton, PillGlide } from '@/components/motionPrimitives';
 import { Colors, Fonts, Radii } from '@/constants/theme';
+import {
+  PASSWORD_REQUIREMENTS,
+  passwordChecks,
+  passwordMeetsPolicy,
+  passwordPolicyError,
+} from '@/lib/passwordPolicy';
 import {
   getApiToken,
   checkOptionalEmail,
@@ -118,6 +126,8 @@ export default function LandingPage() {
   /** Sign-in / OTP identifier — phone only. */
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authInfo, setAuthInfo] = useState('');
   const [otpCode, setOtpCode] = useState('');
@@ -365,8 +375,13 @@ export default function LandingPage() {
           setAuthError('Choose a city or state.');
           return;
         }
-        if (password.length < 6) {
-          setAuthError('Password must be at least 6 characters.');
+        const passwordError = passwordPolicyError(password);
+        if (passwordError) {
+          setAuthError(passwordError);
+          return;
+        }
+        if (password !== confirmPassword) {
+          setAuthError('Those passwords don’t match.');
           return;
         }
         const phoneError = checkPhone(phone);
@@ -390,9 +405,7 @@ export default function LandingPage() {
         setOtpIntent('signup');
         setOtpCode('');
         setOtpError('');
-        setOtpInfo(
-          `Code sent to ${maskPhone(phone)}.`
-        );
+        setOtpInfo('');
         setResendIn(OTP_RESEND_COOLDOWN_SEC);
         setPhase('otp');
         return;
@@ -416,9 +429,7 @@ export default function LandingPage() {
         setOtpIntent('login');
         setOtpCode('');
         setOtpError('');
-        setOtpInfo(
-          `Code sent to ${maskPhone(email)}.`
-        );
+        setOtpInfo('');
         setResendIn(OTP_RESEND_COOLDOWN_SEC);
         setPhase('otp');
         return;
@@ -452,13 +463,16 @@ export default function LandingPage() {
     });
   };
 
-  const submitOtp = async () => {
+  const submitOtp = async (codeOverride?: string) => {
     if (busy) return;
+    const code = (codeOverride ?? otpCode).replace(/[^\d]/g, '').slice(0, OTP_LENGTH);
+    if (code.length !== OTP_LENGTH) return;
+    setOtpCode(code);
     setOtpError('');
     setBusy(true);
     try {
       const targetPhone = otpIntent === 'signup' ? phone.trim() : email.trim() || phone.trim();
-      const res = await verifyPhoneOtp(targetPhone, otpCode);
+      const res = await verifyPhoneOtp(targetPhone, code);
       if (!res.ok) {
         setOtpError(res.error);
         return;
@@ -508,9 +522,7 @@ export default function LandingPage() {
         return;
       }
       setOtpCode('');
-      setOtpInfo(
-        `New code sent to ${maskPhone(targetPhone)}.`
-      );
+      setOtpInfo('New code sent.');
       setResendIn(OTP_RESEND_COOLDOWN_SEC);
     } finally {
       setBusy(false);
@@ -545,17 +557,12 @@ export default function LandingPage() {
               Code sent to {maskPhone(otpIntent === 'signup' ? phone : email || phone)}.
             </Text>
 
-            <TextInput
+            <OtpDigitBoxes
+              length={OTP_LENGTH}
               value={otpCode}
-              onChangeText={(t) => setOtpCode(t.replace(/[^\d]/g, '').slice(0, OTP_LENGTH))}
-              placeholder={`${OTP_LENGTH}-digit code`}
-              placeholderTextColor={Colors.textMuted}
-              keyboardType="number-pad"
-              textContentType="oneTimeCode"
-              autoComplete="sms-otp"
-              maxLength={OTP_LENGTH}
-              style={[styles.input, styles.otpInput]}
-              onSubmitEditing={() => void submitOtp()}
+              onChange={setOtpCode}
+              autoFocus
+              onComplete={(code) => void submitOtp(code)}
             />
 
             {otpInfo ? <Text style={styles.authInfo}>{otpInfo}</Text> : null}
@@ -597,7 +604,9 @@ export default function LandingPage() {
               }}
               style={styles.linkBtn}
             >
-              <Text style={styles.linkTxt}>Back to sign up</Text>
+              <Text style={styles.linkTxt}>
+                {otpIntent === 'signup' ? 'Back to sign up' : 'Back to sign in'}
+              </Text>
             </Pressable>
 
           </View>
@@ -737,112 +746,203 @@ export default function LandingPage() {
               ? 'We’ll text a one-time code to your phone. No new password.'
               : authMode === 'otp_login'
                 ? 'Sign in with a one-time code to your phone — password optional.'
-                : BRAND.tagline}
+                : authMode === 'signup'
+                  ? 'A private circle, starting with people you already know.'
+                  : BRAND.tagline}
           </Text>
 
           {authMode === 'signin' || authMode === 'signup' ? (
-            <View style={styles.authTabs}>
-              <Pressable
-                onPress={() => {
-                  setAuthMode('signin');
-                  setAuthError('');
-                }}
-                style={[styles.authTab, authMode === 'signin' && styles.authTabOn]}
-              >
-                <Text style={[styles.authTabTxt, authMode === 'signin' && styles.authTabTxtOn]}>
-                  Sign in
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  setAuthMode('signup');
-                  setAuthError('');
-                }}
-                style={[styles.authTab, authMode === 'signup' && styles.authTabOn]}
-              >
-                <Text style={[styles.authTabTxt, authMode === 'signup' && styles.authTabTxtOn]}>
-                  Sign up
-                </Text>
-              </Pressable>
-            </View>
+            <PillGlide
+              style={styles.authPill}
+              items={[
+                { key: 'signin', label: 'Sign in' },
+                { key: 'signup', label: 'Sign up' },
+              ]}
+              value={authMode}
+              onChange={(next) => {
+                setAuthMode(next);
+                setAuthError('');
+                setAuthInfo('');
+                if (next === 'signin') setConfirmPassword('');
+                setPasswordVisible(false);
+              }}
+            />
           ) : null}
 
           {authMode === 'signup' ? (
-            <>
+            <View style={styles.form}>
               <View style={styles.nameRow}>
-                <TextInput
-                  value={firstName}
-                  onChangeText={(t) => setFirstName(t.slice(0, LIMITS.firstName))}
-                  placeholder="First name"
-                  placeholderTextColor={Colors.textMuted}
-                  autoCapitalize="words"
-                  autoComplete="given-name"
-                  textContentType="givenName"
-                  maxLength={LIMITS.firstName}
-                  style={[styles.input, styles.nameInput]}
-                />
-                <TextInput
-                  value={lastName}
-                  onChangeText={(t) => setLastName(t.slice(0, LIMITS.lastName))}
-                  placeholder="Last name"
-                  placeholderTextColor={Colors.textMuted}
-                  autoCapitalize="words"
-                  autoComplete="family-name"
-                  textContentType="familyName"
-                  maxLength={LIMITS.lastName}
-                  style={[styles.input, styles.nameInput]}
-                />
+                <View style={styles.nameCol}>
+                  <Text style={styles.fieldLabel}>First name</Text>
+                  <TextInput
+                    value={firstName}
+                    onChangeText={(t) => setFirstName(t.slice(0, LIMITS.firstName))}
+                    placeholder="First name"
+                    placeholderTextColor={Colors.textMuted}
+                    autoCapitalize="words"
+                    autoComplete="given-name"
+                    textContentType="givenName"
+                    maxLength={LIMITS.firstName}
+                    style={styles.input}
+                  />
+                  {firstName.length > 0 && firstName.trim().length < 1 ? (
+                    <Text style={styles.fieldLiveError}>Enter your first name.</Text>
+                  ) : null}
+                </View>
+                <View style={styles.nameCol}>
+                  <Text style={styles.fieldLabel}>Last name</Text>
+                  <TextInput
+                    value={lastName}
+                    onChangeText={(t) => setLastName(t.slice(0, LIMITS.lastName))}
+                    placeholder="Last name"
+                    placeholderTextColor={Colors.textMuted}
+                    autoCapitalize="words"
+                    autoComplete="family-name"
+                    textContentType="familyName"
+                    maxLength={LIMITS.lastName}
+                    style={styles.input}
+                  />
+                  {lastName.length > 0 && lastName.trim().length < 1 ? (
+                    <Text style={styles.fieldLiveError}>Enter your last name.</Text>
+                  ) : null}
+                </View>
               </View>
-              <PhoneField value={phone} onChange={setPhone} />
-              <LocationPicker
-                value={city}
-                onChange={setCity}
-                hideLabel
-                placeholder="City or state"
-                style={{ marginBottom: 0, alignSelf: 'stretch', width: '100%' }}
-                inputStyle={styles.input}
-              />
-              <TextInput
-                value={signupEmail}
-                onChangeText={(t) => setSignupEmail(t.slice(0, LIMITS.email))}
-                placeholder="Email (optional)"
-                placeholderTextColor={Colors.textMuted}
-                autoCapitalize="none"
-                keyboardType="email-address"
-                autoComplete="email"
-                textContentType="emailAddress"
-                maxLength={LIMITS.email}
-                style={styles.input}
-              />
-              <ContactPreference />
-            </>
+              <View style={styles.field}>
+                <Text style={styles.fieldLabel}>Phone</Text>
+                <PhoneField value={phone} onChange={setPhone} />
+                {phone.trim().length > 0 && checkPhone(phone) ? (
+                  <Text style={styles.fieldLiveError}>{checkPhone(phone)}</Text>
+                ) : null}
+              </View>
+              <View style={styles.field}>
+                <Text style={styles.fieldLabel}>City</Text>
+                <LocationPicker
+                  value={city}
+                  onChange={setCity}
+                  hideLabel
+                  placeholder="City or state"
+                  style={{ marginBottom: 0, alignSelf: 'stretch', width: '100%' }}
+                  inputStyle={styles.input}
+                />
+                {city.length > 0 && city.trim().length < 2 ? (
+                  <Text style={styles.fieldLiveError}>Choose a city or state.</Text>
+                ) : null}
+              </View>
+              <View style={styles.field}>
+                <Text style={styles.fieldLabel}>Email</Text>
+                <TextInput
+                  value={signupEmail}
+                  onChangeText={(t) => setSignupEmail(t.slice(0, LIMITS.email))}
+                  placeholder="Optional"
+                  placeholderTextColor={Colors.textMuted}
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  autoComplete="email"
+                  textContentType="emailAddress"
+                  maxLength={LIMITS.email}
+                  style={styles.input}
+                />
+                {signupEmail.trim().length > 0 && checkOptionalEmail(signupEmail) ? (
+                  <Text style={styles.fieldLiveError}>{checkOptionalEmail(signupEmail)}</Text>
+                ) : null}
+              </View>
+            </View>
           ) : null}
 
           {authMode === 'signin' || authMode === 'forgot' || authMode === 'otp_login' ? (
-            <PhoneField value={email} onChange={setEmail} />
+            <View style={styles.field}>
+              <PhoneField value={email} onChange={setEmail} />
+              {email.trim().length > 0 && checkPhone(email) ? (
+                <Text style={styles.fieldLiveError}>{checkPhone(email)}</Text>
+              ) : null}
+            </View>
           ) : null}
 
           {(authMode === 'signin' || authMode === 'signup') ? (
-            <>
-              <TextInput
-                value={password}
-                onChangeText={(t) => setPassword(t.slice(0, LIMITS.password))}
-                placeholder="Password"
-                placeholderTextColor={Colors.textMuted}
-                secureTextEntry
-                autoComplete={authMode === 'signup' ? 'new-password' : 'password'}
-                textContentType={authMode === 'signup' ? 'newPassword' : 'password'}
-                passwordRules={
-                  authMode === 'signup' ? 'minlength: 6; maxlength: 64;' : undefined
-                }
-                maxLength={LIMITS.password}
-                style={styles.input}
-                onSubmitEditing={authMode === 'signup' ? undefined : () => void submitAuth()}
-              />
+            <View style={styles.form}>
+              {authMode === 'signup' ? <Text style={styles.fieldLabel}>Password</Text> : null}
+              <View style={styles.passwordWrap}>
+                <TextInput
+                  value={password}
+                  onChangeText={(t) => setPassword(t.slice(0, LIMITS.password))}
+                  placeholder="Password"
+                  placeholderTextColor={Colors.textMuted}
+                  secureTextEntry={!passwordVisible}
+                  autoComplete={authMode === 'signup' ? 'new-password' : 'password'}
+                  textContentType={authMode === 'signup' ? 'newPassword' : 'password'}
+                  passwordRules={
+                    authMode === 'signup'
+                      ? 'minlength: 13; maxlength: 23; required: special;'
+                      : undefined
+                  }
+                  maxLength={LIMITS.password}
+                  style={[styles.input, styles.passwordInput]}
+                  onSubmitEditing={authMode === 'signup' ? undefined : () => void submitAuth()}
+                />
+                <Pressable
+                  onPress={() => setPasswordVisible((v) => !v)}
+                  accessibilityRole="button"
+                  accessibilityLabel={passwordVisible ? 'Hide password' : 'Show password'}
+                  style={styles.passwordEye}
+                  hitSlop={8}
+                >
+                  <Ionicons
+                    name={passwordVisible ? 'eye-off-outline' : 'eye-outline'}
+                    size={20}
+                    color={Colors.textSecondary}
+                  />
+                </Pressable>
+              </View>
               {authMode === 'signup' ? (
-                <Text style={styles.passwordHint}>At least 6 characters. Up to 64.</Text>
+                <>
+                  <View style={styles.pwChecklist}>
+                    {PASSWORD_REQUIREMENTS.map((req) => {
+                      const checks = passwordChecks(password);
+                      const met = checks[req.key];
+                      const show = password.length > 0;
+                      return (
+                        <View key={req.key} style={styles.pwCheckRow}>
+                          <Ionicons
+                            name={met ? 'checkmark-circle' : 'ellipse-outline'}
+                            size={14}
+                            color={met ? Colors.success : Colors.textMuted}
+                          />
+                          <Text
+                            style={[
+                              styles.pwCheckTxt,
+                              show && met && styles.pwCheckTxtMet,
+                              show && !met && styles.pwCheckTxtMiss,
+                            ]}
+                          >
+                            {req.label}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                  <Text style={styles.fieldLabel}>Confirm password</Text>
+                  <View style={styles.passwordWrap}>
+                    <TextInput
+                      value={confirmPassword}
+                      onChangeText={(t) => setConfirmPassword(t.slice(0, LIMITS.password))}
+                      placeholder="Confirm password"
+                      placeholderTextColor={Colors.textMuted}
+                      secureTextEntry={!passwordVisible}
+                      autoComplete="new-password"
+                      textContentType="newPassword"
+                      maxLength={LIMITS.password}
+                      style={[styles.input, styles.passwordInput]}
+                    />
+                  </View>
+                  {confirmPassword.length > 0 && confirmPassword !== password ? (
+                    <Text style={styles.fieldLiveError}>Those passwords don’t match.</Text>
+                  ) : null}
+                  {password.length > 0 && !passwordMeetsPolicy(password) ? (
+                    <Text style={styles.fieldLiveError}>{passwordPolicyError(password)}</Text>
+                  ) : null}
+                </>
               ) : null}
-            </>
+            </View>
           ) : null}
 
           {authError ? <Text style={styles.authError}>{authError}</Text> : null}
@@ -876,28 +976,16 @@ export default function LandingPage() {
           ) : null}
 
           {authMode === 'signin' ? (
-            <>
-              <Pressable
-                onPress={() => {
-                  setAuthMode('forgot');
-                  setAuthError('');
-                  setAuthInfo('');
-                }}
-                style={styles.linkBtn}
-              >
-                <Text style={styles.linkTxt}>Get a code</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  setAuthMode('otp_login');
-                  setAuthError('');
-                  setAuthInfo('');
-                }}
-                style={styles.linkBtn}
-              >
-                <Text style={styles.linkTxt}>One-time code</Text>
-              </Pressable>
-            </>
+            <Pressable
+              onPress={() => {
+                setAuthMode('otp_login');
+                setAuthError('');
+                setAuthInfo('');
+              }}
+              style={styles.linkBtn}
+            >
+              <Text style={styles.linkTxt}>Log in using one-time OTP</Text>
+            </Pressable>
           ) : null}
 
           {authMode === 'forgot' || authMode === 'otp_login' ? (
@@ -909,7 +997,7 @@ export default function LandingPage() {
               }}
               style={styles.linkBtn}
             >
-              <Text style={styles.linkTxt}>Back</Text>
+              <Text style={styles.linkTxt}>Back to sign in</Text>
             </Pressable>
           ) : null}
         </View>
@@ -952,13 +1040,16 @@ export default function LandingPage() {
         </View>
 
         <View style={styles.landingBottom}>
-          <Pressable
+          <MagneticButton
             onPress={startEnter}
-            style={({ pressed }) => [styles.cta, pressed && styles.ctaPressed]}
+            accessibilityLabel="Enter the Circle"
+            style={styles.cta}
           >
-            <Text style={styles.ctaTxt}>Enter the Circle</Text>
-            <Text style={styles.ctaArrow}>→</Text>
-          </Pressable>
+            <View style={styles.ctaInner}>
+              <Text style={styles.ctaTxt}>Enter the Circle</Text>
+              <Text style={styles.ctaArrow}>→</Text>
+            </View>
+          </MagneticButton>
         </View>
       </Animated.View>
 
@@ -1227,6 +1318,9 @@ const styles = StyleSheet.create({
     shadowColor: Colors.accent,
     shadowOpacity: 0.35,
     shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+  },
+  ctaInner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1237,9 +1331,9 @@ const styles = StyleSheet.create({
   ctaPressed: { transform: [{ scale: 0.98 }], opacity: 0.92 },
   ctaTxt: {
     color: Colors.bg,
+    fontFamily: Fonts.sansSemi,
     fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: 0.2,
+    letterSpacing: 0,
   },
   ctaArrow: {
     color: Colors.bg,
@@ -1418,12 +1512,14 @@ const styles = StyleSheet.create({
   authCard: {
     width: '100%',
     overflow: 'visible',
-    maxWidth: 480,
-    backgroundColor: Colors.bgCard,
+    maxWidth: 440,
+    backgroundColor: '#12100E',
     borderWidth: 1,
-    borderColor: Colors.borderStrong,
-    borderRadius: Radii.xl,
-    padding: 28,
+    borderColor: 'rgba(214, 180, 119, 0.22)',
+    borderRadius: 28,
+    paddingHorizontal: 24,
+    paddingTop: 28,
+    paddingBottom: 26,
     gap: 12,
     alignItems: 'center',
     zIndex: 2,
@@ -1438,44 +1534,34 @@ const styles = StyleSheet.create({
   authTitle: {
     color: Colors.text,
     fontFamily: Fonts.serifBold,
-    fontSize: 26,
-    marginTop: 4,
+    fontSize: 28,
+    letterSpacing: -0.4,
+    marginTop: 2,
   },
   authSub: {
-    color: Colors.textMuted,
-    fontSize: 13,
+    color: Colors.textSecondary,
+    fontFamily: Fonts.sans,
+    fontSize: 14,
+    lineHeight: 20,
     textAlign: 'center',
-    marginBottom: 8,
+    marginBottom: 6,
+    maxWidth: 300,
   },
-  authTabs: {
-    flexDirection: 'row',
+  authPill: {
     alignSelf: 'stretch',
-    gap: 8,
-    marginBottom: 4,
+    marginBottom: 6,
   },
-  authTab: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: Radii.md,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    alignItems: 'center',
-  },
-  authTabOn: {
-    borderColor: 'rgba(214,180,119,0.5)',
-    backgroundColor: Colors.accentSoft,
-  },
-  authTabTxt: { color: Colors.textMuted, fontWeight: '700', fontSize: 13 },
-  authTabTxtOn: { color: Colors.accent },
+  form: { alignSelf: 'stretch', gap: 8 },
+  field: { alignSelf: 'stretch', gap: 6 },
   nameRow: { flexDirection: 'row', gap: 10, alignSelf: 'stretch' },
+  nameCol: { flex: 1, gap: 6 },
   nameInput: { flex: 1 },
   fieldLabel: {
     alignSelf: 'stretch',
-    color: Colors.textMuted,
+    color: Colors.textSecondary,
+    fontFamily: Fonts.sansMedium,
     fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 0.4,
-    marginTop: 4,
+    letterSpacing: 0.3,
   },
   fieldHint: {
     alignSelf: 'stretch',
@@ -1484,27 +1570,61 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     marginBottom: 4,
   },
+  fieldLiveError: {
+    alignSelf: 'stretch',
+    color: Colors.danger,
+    fontFamily: Fonts.sans,
+    fontSize: 12,
+    lineHeight: 16,
+    marginTop: 2,
+  },
+  pwChecklist: {
+    alignSelf: 'stretch',
+    gap: 6,
+    marginTop: 2,
+    marginBottom: 4,
+  },
+  pwCheckRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  pwCheckTxt: {
+    color: Colors.textMuted,
+    fontFamily: Fonts.sans,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  pwCheckTxtMet: { color: Colors.success },
+  pwCheckTxtMiss: { color: Colors.textSecondary },
   input: {
     alignSelf: 'stretch',
-    backgroundColor: Colors.bgElevated,
+    backgroundColor: '#0C0B0A',
     borderWidth: 1,
-    borderColor: Colors.borderStrong,
-    borderRadius: Radii.md,
+    borderColor: 'rgba(244, 240, 232, 0.1)',
+    borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 14,
     color: Colors.text,
+    fontFamily: Fonts.sans,
     fontSize: 16,
+  },
+  passwordWrap: {
+    alignSelf: 'stretch',
+    justifyContent: 'center',
+  },
+  passwordInput: {
+    paddingRight: 46,
+  },
+  passwordEye: {
+    position: 'absolute',
+    right: 12,
+    height: 44,
+    justifyContent: 'center',
   },
   phoneInput: {
     letterSpacing: 0.4,
     fontVariant: ['tabular-nums'],
-  },
-  passwordHint: {
-    alignSelf: 'stretch',
-    marginTop: -6,
-    color: Colors.textMuted,
-    fontSize: 12,
-    lineHeight: 16,
   },
   legalLine: {
     alignSelf: 'stretch',
@@ -1526,12 +1646,6 @@ const styles = StyleSheet.create({
     color: Colors.accent,
     fontSize: 12,
     lineHeight: 18,
-  },
-  otpInput: {
-    textAlign: 'center',
-    letterSpacing: 8,
-    fontSize: 22,
-    fontWeight: '700',
   },
   linkBtn: { marginTop: 4, paddingVertical: 6 },
   linkTxt: { color: Colors.textMuted, fontSize: 13, fontWeight: '600' },

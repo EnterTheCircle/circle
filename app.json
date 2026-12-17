@@ -22,7 +22,8 @@
       "infoPlist": {
         "NSContactsUsageDescription": "Circle uses your contacts to help you find people already in your circle.",
         "NSPhotoLibraryUsageDescription": "Circle uses your photos so you can set a profile picture.",
-        "NSCameraUsageDescription": "Circle uses the camera so you can take a profile picture."
+        "NSCameraUsageDescription": "Circle uses the camera so you can take a profile picture.",
+        "NSLocationWhenInUseUsageDescription": "Circle uses your location so people nearby can recognize where you’re based."
       }
     },
     "android": {
@@ -66,7 +67,8 @@
         "expo-image-picker",
         {
           "photosPermission": "Circle uses your photos so you can set a profile picture.",
-          "cameraPermission": "Circle uses the camera so you can take a profile picture."
+          "cameraPermission": "Circle uses the camera so you can take a profile picture.",
+          "microphonePermission": false
         }
       ],
       [
@@ -76,7 +78,13 @@
           "enableBackgroundRemoteNotifications": true
         }
       ],
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Circle uses your location so people nearby can recognize where you’re based."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

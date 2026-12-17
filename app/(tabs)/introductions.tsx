@@ -3,7 +3,6 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/ui';
-import { ListCta, PersonListCard } from '@/components/PersonListCard';
 import { IntroNoteSheet } from '@/components/IntroNoteSheet';
 import { ShareContactConfirm } from '@/components/ShareContactConfirm';
 import {
@@ -13,7 +12,8 @@ import {
 } from '@/constants/mockData';
 import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
-import type { NoteThreadDto } from '@/lib/api';
+import { api, type NoteThreadDto } from '@/lib/api';
+import { getApiToken } from '@/lib/circleAuth';
 import { hasRealPhoto } from '@/lib/avatars';
 import IntroductionsWeb from '@/components/web/IntroductionsPage';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
@@ -21,6 +21,8 @@ import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from '@/lib/f
 import { introNoteLines, quoteIntroNote } from '@/lib/introNote';
 import { PremiumBackdrop } from '@/components/PremiumBackdrop';
 import { Logo } from '@/components/Logo';
+import { PillGlide } from '@/components/motionPrimitives';
+import { SwipeActionRow } from '@/components/SwipeActionRow';
 
 export default function IntroductionsScreen() {
   const narrowWeb = useIsNarrowWeb();
@@ -133,29 +135,33 @@ function IntroFaces({
   const primary = faceFor(primaryId, primaryName, hidePrimary);
   if (!secondaryId && !secondaryName) {
     return (
-      <Avatar
-        initials={primary.initials}
-        color={primary.color}
-        photo={primary.photo}
-        size={46}
-      />
+      <View style={styles.faceSingle}>
+        <Avatar
+          initials={primary.initials}
+          color={primary.color}
+          photo={primary.photo}
+          size={52}
+        />
+      </View>
     );
   }
   const secondary = faceFor(secondaryId, secondaryName || '');
   return (
     <View style={styles.faces}>
-      <Avatar
-        initials={primary.initials}
-        color={primary.color}
-        photo={primary.photo}
-        size={38}
-      />
+      <View style={styles.faceRing}>
+        <Avatar
+          initials={primary.initials}
+          color={primary.color}
+          photo={primary.photo}
+          size={42}
+        />
+      </View>
       <View style={styles.faceSecond}>
         <Avatar
           initials={secondary.initials}
           color={secondary.color}
           photo={secondary.photo}
-          size={38}
+          size={42}
         />
       </View>
     </View>
@@ -190,6 +196,45 @@ function dedupeIntros(list: IntroRequest[]): IntroRequest[] {
   return out;
 }
 
+function IntroButton({
+  title,
+  onPress,
+  tone = 'gold',
+}: {
+  title: string;
+  onPress: () => void;
+  tone?: 'gold' | 'quiet' | 'soft';
+}) {
+  return (
+    <Pressable
+      onPress={(e) => {
+        e.stopPropagation?.();
+        onPress();
+      }}
+      accessibilityRole="button"
+      style={({ pressed }) => [
+        styles.btn,
+        tone === 'gold' && styles.btnGold,
+        tone === 'quiet' && styles.btnQuiet,
+        tone === 'soft' && styles.btnSoft,
+        pressed && styles.btnPressed,
+      ]}
+    >
+      <Text
+        style={[
+          styles.btnTxt,
+          tone === 'gold' && styles.btnTxtGold,
+          tone === 'quiet' && styles.btnTxtQuiet,
+          tone === 'soft' && styles.btnTxtSoft,
+        ]}
+        numberOfLines={1}
+      >
+        {title}
+      </Text>
+    </Pressable>
+  );
+}
+
 function IntroductionsNative() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -202,12 +247,37 @@ function IntroductionsNative() {
     refreshNotes,
     networkFirst,
     profile,
+    showToast,
   } = useApp();
   const [tab, setTab] = useState<'received' | 'sent' | 'pulse'>('received');
   const [shareIntro, setShareIntro] = useState<IntroRequest | null>(null);
   const [shareBusy, setShareBusy] = useState(false);
   const [noteIntro, setNoteIntro] = useState<IntroRequest | null>(null);
   const [noteBusy, setNoteBusy] = useState(false);
+  const [hiddenPulse, setHiddenPulse] = useState<string[]>([]);
+
+  const closePulseThread = async (threadId?: string, peerId?: string) => {
+    if (peerId) setHiddenPulse((prev) => (prev.includes(peerId) ? prev : [...prev, peerId]));
+    if (!threadId) {
+      showToast('Chat closed', { tone: 'warm' });
+      return;
+    }
+    try {
+      const token = await getApiToken();
+      if (!token) return;
+      const res = await api.closeNote(token, threadId);
+      if (!res.ok) {
+        showToast(res.error || 'Couldn’t close chat', { tone: 'error' });
+        if (peerId) setHiddenPulse((prev) => prev.filter((id) => id !== peerId));
+        return;
+      }
+      await refreshNotes();
+      showToast('Chat closed', { tone: 'warm' });
+    } catch {
+      showToast('Couldn’t close chat', { tone: 'error' });
+      if (peerId) setHiddenPulse((prev) => prev.filter((id) => id !== peerId));
+    }
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -239,6 +309,12 @@ function IntroductionsNative() {
       return (b.createdAt || 0) - (a.createdAt || 0);
     });
   }, [intros, tab]);
+
+  const receivedWaiting = useMemo(
+    () => dedupeIntros(intros.filter((i) => isActionableReceivedIntro(i))).length,
+    [intros]
+  );
+  const pulseUnread = useMemo(() => notes.filter((n) => n.unread).length, [notes]);
 
   const messageable = useMemo(() => {
     const byId = new Map<
@@ -353,6 +429,12 @@ function IntroductionsNative() {
     }
   };
 
+  const tabCount = (t: 'received' | 'sent' | 'pulse') => {
+    if (t === 'received') return receivedWaiting;
+    if (t === 'pulse') return pulseUnread;
+    return 0;
+  };
+
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
       <PremiumBackdrop />
@@ -372,7 +454,7 @@ function IntroductionsNative() {
         visible={!!noteIntro}
         title={`Approve intro with ${firstName(noteIntro?.fromName || 'them')}`}
         body="One short note goes to both people with your approval — or approve without one."
-        placeholder="e.g. Great fit — happy to connect you"
+        placeholder="Short note"
         confirmLabel="Approve with note"
         skipLabel="Approve without a note"
         busy={noteBusy}
@@ -396,29 +478,30 @@ function IntroductionsNative() {
       />
       <View style={styles.header}>
         <Logo size={28} markOnly />
-        <Text style={styles.title}>Intros</Text>
+        <View style={styles.headerCopy}>
+          <Text style={styles.title}>Intros</Text>
+          <Text style={styles.headerHint}>Asks, replies, and Pulse</Text>
+        </View>
       </View>
 
-      <View style={styles.tabs}>
-        {(['received', 'sent', 'pulse'] as const).map((t) => (
-          <Pressable
-            key={t}
-            onPress={() => {
-              hapticLight();
-              setTab(t);
-            }}
-            style={[styles.tab, tab === t && styles.tabActive]}
-          >
-            <Text style={[styles.tabText, tab === t && styles.tabTextActive]} numberOfLines={1}>
-              {t === 'received' ? 'Received' : t === 'sent' ? 'Sent' : 'Pulse'}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
+      <PillGlide
+        value={tab}
+        onChange={(next) => {
+          hapticLight();
+          setTab(next);
+        }}
+        items={[
+          { key: 'received', label: 'Received', count: tabCount('received') },
+          { key: 'sent', label: 'Sent', count: tabCount('sent') },
+          { key: 'pulse', label: 'Pulse', count: tabCount('pulse') },
+        ]}
+      />
 
       <ScrollView contentContainerStyle={{ paddingBottom: 120 }} showsVerticalScrollIndicator={false}>
         {tab === 'pulse'
-          ? messageable.map((p) => {
+          ? messageable
+              .filter((p) => !hiddenPulse.includes(p.id))
+              .map((p) => {
               const thread = notes.find((n) => n.peer.id === p.id);
               const openPulse = () => {
                 hapticLight();
@@ -431,165 +514,207 @@ function IntroductionsNative() {
                   });
               };
               return (
-                <PersonListCard
+                <SwipeActionRow
                   key={p.id}
-                  avatar={
-                    <Avatar
-                      initials={(p.firstName[0] || '?').toUpperCase()}
-                      photo={hasRealPhoto(p.photo) ? p.photo : thread ? notePhoto(thread) : ''}
-                      size={44}
-                    />
-                  }
-                  title={p.firstName || p.name}
-                  subtitle={thread ? noteLine(thread) : 'Pulse'}
-                  right={
-                    <>
-                      {thread?.unread ? <View style={styles.noteUnread} /> : null}
-                      <ListCta title="Message" variant="outline" onPress={openPulse} />
-                    </>
-                  }
-                  onPress={openPulse}
-                />
+                  right={{
+                    label: 'Delete',
+                    tone: 'danger',
+                    auto: true,
+                    onPress: () => {
+                      hapticWarning();
+                      void closePulseThread(thread?.id, p.id);
+                    },
+                  }}
+                >
+                  <Pressable
+                    onPress={openPulse}
+                    style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+                  >
+                    <View style={styles.cardTop}>
+                      <View style={styles.faceSingle}>
+                        <Avatar
+                          initials={(p.firstName[0] || '?').toUpperCase()}
+                          photo={hasRealPhoto(p.photo) ? p.photo : thread ? notePhoto(thread) : ''}
+                          size={52}
+                        />
+                      </View>
+                      <View style={styles.cardCopy}>
+                        <View style={styles.titleRow}>
+                          <Text style={styles.cardTitle} numberOfLines={1}>
+                            {p.firstName || p.name}
+                          </Text>
+                          {thread?.unread ? <View style={styles.noteUnread} /> : null}
+                        </View>
+                        <Text style={styles.cardSub} numberOfLines={2}>
+                          {thread ? noteLine(thread) : 'Open a Pulse'}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.actionRow}>
+                      <IntroButton title="Message" tone="soft" onPress={openPulse} />
+                    </View>
+                  </Pressable>
+                </SwipeActionRow>
               );
             })
           : list.map((item) => {
-          const canAct = tab === 'received' && isActionableReceivedIntro(item);
-          const tone = statusTone(item);
-          const title = cardTitle(item, tab);
-          const line = subtitle(item, tab, tone);
-          const profileId = cardPersonId(item, tab);
-          const noteLines = introNoteLines(item, tab);
-          const showNoteApprove = canAct && item.status !== 'awaiting_target';
-          const pairBridge = item.viewerRole === 'bridge';
-          const canMessageIntro =
-            ['approved', 'connected'].includes(tone) &&
-            item.viewerRole !== 'bridge';
+              const canAct = tab === 'received' && isActionableReceivedIntro(item);
+              const tone = statusTone(item);
+              const title = cardTitle(item, tab);
+              const line = subtitle(item, tab, tone);
+              const profileId = cardPersonId(item, tab);
+              const noteLines = introNoteLines(item, tab);
+              const showNoteApprove = canAct && item.status !== 'awaiting_target';
+              const pairBridge = item.viewerRole === 'bridge';
+              const canMessageIntro =
+                ['approved', 'connected'].includes(tone) && item.viewerRole !== 'bridge';
 
-          const avatar = (
-            <IntroFaces
-              primaryId={profileId}
-              primaryName={title}
-              secondaryId={pairBridge ? item.toId : undefined}
-              secondaryName={pairBridge ? item.toName : undefined}
-              hidePrimary={
-                tab === 'sent' &&
-                !!item.targetConfidential &&
-                !introIdentityOpen(item)
-              }
-            />
-          );
-
-          const openMessage = () => {
-            hapticLight();
-            const peerId = item.viewerRole === 'target' ? item.fromId : item.toId;
-            if (!peerId) return;
-            router.push({
-              pathname: '/pulse/[id]',
-              params: { id: 'new', peerId, introId: item.id },
-            });
-          };
-
-          return (
-            <PersonListCard
-              key={item.id}
-              avatar={avatar}
-              title={title}
-              subtitle={line}
-              badge={
-                canAct ? null : (
-                  <View
-                    style={[
-                      styles.statusPill,
-                      tone === 'connected' && styles.statusPillConnected,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.status,
-                        tone === 'connected' && styles.statusConnected,
-                      ]}
-                    >
-                      {statusLabel(tone)}
-                    </Text>
-                  </View>
-                )
-              }
-              right={
-                canAct ? (
-                  <>
-                    <ListCta
-                      title="Dismiss"
-                      variant="outline"
-                      onPress={() => void onRespond(item.id, 'decline')}
-                    />
-                    <ListCta
-                      title={item.status === 'awaiting_target' ? 'Open Pulse' : 'Approve'}
-                      onPress={() => onTapShareOrApprove(item)}
-                    />
-                  </>
-                ) : canMessageIntro ? (
-                  <>
-                    {profileId ? (
-                      <ListCta
-                        title="Profile"
-                        variant="outline"
-                        onPress={() => {
-                          hapticLight();
-                          router.push(`/person/${profileId}`);
-                        }}
-                      />
-                    ) : null}
-                    <ListCta title="Message" variant="outline" onPress={openMessage} />
-                  </>
-                ) : profileId ? (
-                  <ListCta
-                    title="Profile"
-                    variant="outline"
-                    onPress={() => {
-                      hapticLight();
-                      router.push(`/person/${profileId}`);
-                    }}
-                  />
-                ) : null
-              }
-              footer={
-                noteLines.length > 0 || showNoteApprove ? (
-                  <>
-                    {noteLines.map((n) => (
-                      <Text key={`${item.id}-${n.label}-${n.text}`} style={styles.noteQuote} numberOfLines={2}>
-                        <Text style={styles.noteLabel}>{n.label} · </Text>
-                        {quoteIntroNote(n.text)}
-                      </Text>
-                    ))}
-                    {showNoteApprove ? (
-                      <ListCta
-                        title="Approve with a note"
-                        variant="outline"
-                        onPress={() => {
-                          hapticLight();
-                          setNoteIntro(item);
-                        }}
-                      />
-                    ) : null}
-                  </>
-                ) : null
-              }
-              onPress={() => {
+              const openProfile = () => {
                 if (!profileId) return;
                 hapticLight();
                 router.push(`/person/${profileId}`);
-              }}
-            />
-          );
-        })}
+              };
+
+              const openMessage = () => {
+                hapticLight();
+                const peerId = item.viewerRole === 'target' ? item.fromId : item.toId;
+                if (!peerId) return;
+                router.push({
+                  pathname: '/pulse/[id]',
+                  params: { id: 'new', peerId, introId: item.id },
+                });
+              };
+
+              return (
+                <Pressable
+                  key={item.id}
+                  onPress={openProfile}
+                  style={({ pressed }) => [
+                    styles.card,
+                    canAct && styles.cardLive,
+                    tone === 'rejected' && styles.cardDim,
+                    pressed && styles.cardPressed,
+                  ]}
+                >
+                  <View style={styles.cardTop}>
+                    <IntroFaces
+                      primaryId={profileId}
+                      primaryName={title}
+                      secondaryId={pairBridge ? item.toId : undefined}
+                      secondaryName={pairBridge ? item.toName : undefined}
+                      hidePrimary={
+                        tab === 'sent' &&
+                        !!item.targetConfidential &&
+                        !introIdentityOpen(item)
+                      }
+                    />
+                    <View style={styles.cardCopy}>
+                      <View style={styles.titleRow}>
+                        <Text style={styles.cardTitle} numberOfLines={1}>
+                          {title}
+                        </Text>
+                        {!canAct ? (
+                          <View
+                            style={[
+                              styles.statusPill,
+                              tone === 'connected' && styles.statusPillConnected,
+                              tone === 'approved' && styles.statusPillApproved,
+                              tone === 'rejected' && styles.statusPillDismissed,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.status,
+                                tone === 'connected' && styles.statusConnected,
+                                tone === 'approved' && styles.statusApproved,
+                              ]}
+                            >
+                              {statusLabel(tone)}
+                            </Text>
+                          </View>
+                        ) : (
+                          <View style={styles.statusPillLive}>
+                            <Text style={styles.statusLive}>Needs you</Text>
+                          </View>
+                        )}
+                      </View>
+                      <Text style={styles.cardSub} numberOfLines={2}>
+                        {line}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {noteLines.length > 0 ? (
+                    <View style={styles.noteBlock}>
+                      {noteLines.map((n) => (
+                        <Text
+                          key={`${item.id}-${n.label}-${n.text}`}
+                          style={styles.noteQuote}
+                          numberOfLines={3}
+                        >
+                          <Text style={styles.noteLabel}>{n.label}  </Text>
+                          {quoteIntroNote(n.text)}
+                        </Text>
+                      ))}
+                    </View>
+                  ) : null}
+
+                  {canAct ? (
+                    <View style={styles.actions}>
+                      <IntroButton
+                        title={item.status === 'awaiting_target' ? 'Open Pulse' : 'Approve'}
+                        tone="gold"
+                        onPress={() => onTapShareOrApprove(item)}
+                      />
+                      <View style={styles.actionPair}>
+                        <IntroButton
+                          title="Dismiss"
+                          tone="quiet"
+                          onPress={() => void onRespond(item.id, 'decline')}
+                        />
+                        {showNoteApprove ? (
+                          <IntroButton
+                            title="With a note"
+                            tone="soft"
+                            onPress={() => {
+                              hapticLight();
+                              setNoteIntro(item);
+                            }}
+                          />
+                        ) : null}
+                      </View>
+                    </View>
+                  ) : (
+                    <View style={styles.actionRow}>
+                      {profileId ? (
+                        <IntroButton title="Profile" tone="quiet" onPress={openProfile} />
+                      ) : null}
+                      {canMessageIntro ? (
+                        <IntroButton title="Message" tone="soft" onPress={openMessage} />
+                      ) : null}
+                    </View>
+                  )}
+                </Pressable>
+              );
+            })}
 
         {tab === 'pulse' && messageable.length === 0 ? (
-          <Text style={styles.empty}>People you can Pulse show up here.</Text>
+          <View style={styles.emptyWrap}>
+            <Text style={styles.emptyTitle}>No Pulse yet</Text>
+            <Text style={styles.empty}>People you can message show up here.</Text>
+          </View>
         ) : null}
         {tab !== 'pulse' && list.length === 0 ? (
-          <Text style={styles.empty}>
-            {tab === 'received' ? 'Nothing waiting.' : 'Nothing sent yet.'}
-          </Text>
+          <View style={styles.emptyWrap}>
+            <Text style={styles.emptyTitle}>
+              {tab === 'received' ? 'Nothing waiting' : 'Nothing sent yet'}
+            </Text>
+            <Text style={styles.empty}>
+              {tab === 'received'
+                ? 'Intro asks land here when someone wants a connection.'
+                : 'Asks you send will stay here until they resolve.'}
+            </Text>
+          </View>
         ) : null}
       </ScrollView>
     </View>
@@ -601,44 +726,132 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    marginBottom: 14,
+    gap: 12,
+    marginBottom: 16,
   },
+  headerCopy: { flex: 1, minWidth: 0 },
   title: {
     color: Colors.text,
-    fontSize: 28,
+    fontSize: 30,
+    lineHeight: 34,
     fontFamily: Fonts.serifBold,
+    letterSpacing: -0.4,
+  },
+  headerHint: {
+    color: Colors.textMuted,
+    fontFamily: Fonts.sans,
+    fontSize: 13,
+    marginTop: 1,
   },
   tabs: {
     flexDirection: 'row',
-    backgroundColor: 'rgba(22,20,18,0.9)',
+    backgroundColor: 'rgba(22,20,18,0.92)',
     borderRadius: Radii.full,
     borderWidth: 1,
-    borderColor: Colors.borderStrong,
+    borderColor: 'rgba(214, 180, 119, 0.22)',
     padding: 4,
     marginBottom: 16,
     gap: 4,
   },
-  tab: { flex: 1, paddingVertical: 10, borderRadius: Radii.full, alignItems: 'center', minWidth: 0 },
+  tab: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 9,
+    paddingHorizontal: 6,
+    borderRadius: Radii.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 6,
+  },
   tabActive: { backgroundColor: Colors.accent },
   tabText: { color: Colors.textSecondary, fontFamily: Fonts.sansSemi, fontSize: 13 },
   tabTextActive: { color: Colors.bg },
-  faces: {
-    width: 62,
-    height: 46,
+  tabCount: {
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 5,
+    borderRadius: 9,
+    alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: 'rgba(214, 180, 119, 0.18)',
+  },
+  tabCountActive: { backgroundColor: 'rgba(11, 11, 11, 0.16)' },
+  tabCountText: {
+    color: Colors.accent,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 11,
+  },
+  tabCountTextActive: { color: Colors.bg },
+  card: {
+    backgroundColor: '#141210',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(244, 240, 232, 0.08)',
+    padding: 16,
+    marginBottom: 12,
+  },
+  cardLive: {
+    borderColor: 'rgba(214, 180, 119, 0.34)',
+    backgroundColor: '#171410',
+  },
+  cardDim: { opacity: 0.78 },
+  cardPressed: { opacity: 0.92 },
+  cardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  cardCopy: { flex: 1, minWidth: 0 },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0,
+  },
+  cardTitle: {
+    color: Colors.text,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 17,
+    lineHeight: 22,
+    letterSpacing: -0.2,
+    flexShrink: 1,
+  },
+  cardSub: {
+    color: Colors.textSecondary,
+    fontFamily: Fonts.sans,
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 3,
+  },
+  faceSingle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(214, 180, 119, 0.28)',
+  },
+  faces: {
+    width: 72,
+    height: 56,
+    justifyContent: 'center',
+  },
+  faceRing: {
+    borderRadius: 23,
   },
   faceSecond: {
     position: 'absolute',
-    left: 22,
-    top: 4,
-    borderRadius: 21,
+    left: 26,
+    top: 7,
+    borderRadius: 23,
     borderWidth: 2,
-    borderColor: Colors.bgCard,
+    borderColor: '#141210',
   },
   statusPill: {
     paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingVertical: 3,
     borderRadius: Radii.full,
     backgroundColor: 'rgba(244,240,232,0.06)',
     flexShrink: 0,
@@ -646,35 +859,118 @@ const styles = StyleSheet.create({
   statusPillConnected: {
     backgroundColor: 'rgba(52,211,153,0.14)',
   },
+  statusPillApproved: {
+    backgroundColor: 'rgba(214, 180, 119, 0.14)',
+  },
+  statusPillDismissed: {
+    backgroundColor: 'rgba(201, 123, 123, 0.12)',
+  },
+  statusPillLive: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: Radii.full,
+    backgroundColor: 'rgba(214, 180, 119, 0.16)',
+    flexShrink: 0,
+  },
   status: {
     color: Colors.textMuted,
     fontFamily: Fonts.sansSemi,
     fontSize: 11,
   },
   statusConnected: { color: Colors.success },
+  statusApproved: { color: Colors.accent },
+  statusLive: {
+    color: Colors.accent,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 11,
+  },
+  noteBlock: {
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 16,
+    backgroundColor: 'rgba(244, 240, 232, 0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(244, 240, 232, 0.06)',
+    gap: 6,
+  },
   noteQuote: {
     color: Colors.textSecondary,
     fontSize: 13,
     lineHeight: 18,
-    marginTop: 8,
     fontFamily: Fonts.sans,
   },
   noteLabel: {
-    color: Colors.textMuted,
+    color: Colors.accent,
     fontFamily: Fonts.sansSemi,
-    fontSize: 11,
+    fontSize: 12,
+  },
+  actions: {
+    marginTop: 14,
+    gap: 8,
+  },
+  actionRow: {
+    marginTop: 14,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  actionPair: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  btn: {
+    minHeight: 44,
+    borderRadius: Radii.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderWidth: 1,
+  },
+  btnGold: {
+    backgroundColor: Colors.accent,
+    borderColor: Colors.accent,
+  },
+  btnQuiet: {
+    flex: 1,
+    backgroundColor: 'transparent',
+    borderColor: 'rgba(244, 240, 232, 0.14)',
+  },
+  btnSoft: {
+    flex: 1,
+    backgroundColor: 'rgba(214, 180, 119, 0.1)',
+    borderColor: 'rgba(214, 180, 119, 0.42)',
+  },
+  btnPressed: { opacity: 0.82, transform: [{ scale: 0.985 }] },
+  btnTxt: {
+    fontFamily: Fonts.sansSemi,
+    fontSize: 14,
+    letterSpacing: 0.1,
+  },
+  btnTxtGold: { color: '#1A140C' },
+  btnTxtQuiet: { color: Colors.textSecondary },
+  btnTxtSoft: { color: Colors.accent },
+  emptyWrap: {
+    marginTop: 48,
+    alignItems: 'center',
+    paddingHorizontal: 18,
+  },
+  emptyTitle: {
+    color: Colors.text,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 16,
+    marginBottom: 6,
   },
   empty: {
     color: Colors.textMuted,
     textAlign: 'center',
-    marginTop: 56,
     fontFamily: Fonts.sans,
+    fontSize: 14,
+    lineHeight: 20,
   },
   noteUnread: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
     backgroundColor: Colors.accent,
-    marginTop: 4,
   },
 });

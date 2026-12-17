@@ -198,6 +198,10 @@ export default function NotificationsScreen() {
       router.push('/(tabs)/introductions');
       return;
     }
+    if (n.action === 'pulse_link') {
+      router.push('/privacy-settings');
+      return;
+    }
     if (n.action === 'connect') {
       if (n.personId) {
         router.push(`/person/${n.personId}`);

@@ -6,12 +6,10 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   Person,
@@ -26,7 +24,9 @@ import { Colors, Fonts, Radii, Spacing, Typography } from '@/constants/theme';
 import { OrbitAvatar } from '@/components/OrbitAvatar';
 import { IntroByPicker } from '@/components/IntroByPicker';
 import { IntroNoteSheet } from '@/components/IntroNoteSheet';
-import { ListCta, ListSectionLabel, PersonListCard } from '@/components/PersonListCard';
+import { ListSectionLabel, PersonListCard } from '@/components/PersonListCard';
+import { ExpandSearch, HoldToConfirm } from '@/components/motionPrimitives';
+import { SwipeActionRow } from '@/components/SwipeActionRow';
 import { Logo } from '@/components/Logo';
 import { rankDiscoverResults } from '@/lib/discoverRank';
 import { locationStateAbbr } from '@/lib/usLocations';
@@ -34,6 +34,7 @@ import { orbitLayerTone } from '@/lib/orbitVisual';
 import {
   allowsIntroRequests,
   allowsMakingIntros,
+  askIntroToMessageTip,
   canMessagePerson,
   canRequestIntroTo,
   eligibleIntroBridges,
@@ -41,7 +42,7 @@ import {
   pendingIntroAskMessage,
   shouldShowAskIntro,
 } from '@/lib/introGate';
-import { personWorkLine } from '@/lib/profileDisplay';
+import { realProfession } from '@/lib/profileDisplay';
 import { useApp } from '@/context/AppContext';
 import DiscoverWeb from '@/components/web/DiscoverPage';
 import { PremiumBackdrop } from '@/components/PremiumBackdrop';
@@ -66,18 +67,29 @@ function displayName(person: Person) {
   return person.name;
 }
 
-function roleLine(person: Person) {
-  return personWorkLine(person) || null;
-}
-
 function placeLine(person: Person) {
   if (person.showLocation === false) return null;
   return locationStateAbbr(person.location) || person.location || null;
 }
 
+function interestLine(person: Person) {
+  const tags = (person.interests || []).filter(Boolean).slice(0, 2);
+  return tags.length ? tags.join(', ') : null;
+}
+
 function subtitleFor(person: Person, bucket: 'circle' | 'known' | 'network') {
   const hidden = isGhostToSecond(person) || isConfidential(person);
-  const publicMeta = [roleLine(person), placeLine(person)].filter(Boolean).join(' · ');
+  const profession = person.showProfession === false ? '' : realProfession(person.profession);
+  const company = person.company?.trim() || '';
+  const city = placeLine(person);
+  const interests = interestLine(person);
+  const workBits = [profession, company].filter(Boolean);
+  const metaBits = [
+    city,
+    workBits.length ? workBits.join(' · ') : null,
+    interests,
+  ].filter(Boolean);
+  const publicMeta = metaBits.join(' · ');
   if (hidden) return publicMeta || 'In your network';
   const bridges = personBridges(person);
   if (bucket === 'circle') {
@@ -85,9 +97,9 @@ function subtitleFor(person: Person, bucket: 'circle' | 'known' | 'network') {
   }
   if (bucket === 'known') return publicMeta || 'Known';
   const via = bridges.length
-    ? `via ${bridges.map((b) => bridgeFirstName(b)).join(', ')}`
+    ? `via ${bridges.map((b) => `${bridgeFirstName(b)}’s Circle`).join(', ')}`
     : null;
-  return [roleLine(person), via || placeLine(person)].filter(Boolean).join(' · ') || 'In your network';
+  return [publicMeta, via].filter(Boolean).join(' · ') || 'In your network';
 }
 
 function isCircle(person: Person) {
@@ -105,10 +117,12 @@ function DiscoverNative() {
     requestIntro,
     networkFirst,
     networkSecond,
+    knownPeople,
     refreshNetwork,
     intros,
     notes,
     showToast,
+    removeFromKnown,
   } = useApp();
   const [query, setQuery] = useState('');
   const [dismissed, setDismissed] = useState<string[]>([]);
@@ -144,13 +158,14 @@ function DiscoverNative() {
     () => {
       void networkFirst;
       void networkSecond;
+      void knownPeople;
       return discoverPool()
         .map(enrichPerson)
         .filter((p) => p.discoverable !== 'hidden')
         .filter((p) => !dismissed.includes(p.id))
         .filter((p) => p.id !== 'founder');
     },
-    [networkFirst, networkSecond, dismissed]
+    [networkFirst, networkSecond, knownPeople, dismissed]
   );
 
   const q = query.trim();
@@ -165,6 +180,15 @@ function DiscoverNative() {
     () => results.filter((p) => !isCircle(p) && !isKnown(p)),
     [results]
   );
+
+  const [openSections, setOpenSections] = useState({
+    circle: true,
+    known: true,
+    network: true,
+  });
+  const toggleSection = (key: 'circle' | 'known' | 'network') => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const [introAsk, setIntroAsk] = useState<{
     person: Person;
@@ -181,23 +205,28 @@ function DiscoverNative() {
       return;
     }
     if (pendingIntroAsk(p.id, intros)) {
-      showToast(pendingIntroAskMessage(pendingIntroAsk(p.id, intros), p.firstName || p.name));
+      showToast(pendingIntroAskMessage(pendingIntroAsk(p.id, intros), p.firstName || p.name), {
+        tone: 'warm',
+      });
       return;
     }
     if (!allowsIntroRequests(p)) {
-      showToast(`${p.firstName || p.name} is not taking intro requests`);
+      showToast(`${p.firstName || p.name} is not taking intro requests`, { tone: 'error' });
       return;
     }
     const chosen = bridge?.id ? getPerson(bridge.id) : undefined;
     if (chosen && !allowsMakingIntros(chosen)) {
-      showToast(`${chosen.firstName || chosen.name} is not making introductions`);
+      showToast(`${chosen.firstName || chosen.name} is not making introductions`, {
+        tone: 'error',
+      });
       return;
     }
     if (!eligibleIntroBridges(p, bridge?.id).length) {
-      showToast('No one in your Circle can make this intro right now');
+      showToast('No one in your Circle can make this intro right now', { tone: 'error' });
       return;
     }
     if (!canRequestIntroTo(p.id, notes, intros)) {
+      showToast('You can’t ask for an intro right now', { tone: 'error' });
       return;
     }
     setIntroAsk({ person: p, bridge });
@@ -226,6 +255,8 @@ function DiscoverNative() {
     introAsk?.person.name?.split(/\s+/)[0] ||
     'them';
 
+  const [pickerFor, setPickerFor] = useState<string | null>(null);
+
   const renderCard = (person: Person, bucket: 'circle' | 'known' | 'network') => {
     const hidden = isGhostToSecond(person) || isConfidential(person);
     const pending = pendingIntroAsk(person.id, intros);
@@ -235,57 +266,85 @@ function DiscoverNative() {
       allowsIntroRequests(person) &&
       (bridges.length > 0 || !!pending);
     const manyBridges = bridges.length > 1;
+    const canMsg = canMessagePerson(person, intros, notes);
+    const gateMsg = !canMsg && showAsk;
 
-    let right: React.ReactNode = null;
+    let left:
+      | { label: string; onPress: () => void; tone?: 'accent' | 'danger' | 'muted' }
+      | null = null;
+    let right:
+      | { label: string; onPress: () => void; tone?: 'accent' | 'danger' | 'muted' }
+      | null = null;
+    let rightNode: React.ReactNode = null;
     let footer: React.ReactNode = null;
+
     if (bucket === 'circle') {
-      right = (
-        <>
-          <ListCta
-            title="Message"
-            variant="outline"
-            onPress={() => openNote(person)}
-          />
-          {allowsMakingIntros(person) ? (
-            <ListCta
-              title="Ask for intro"
-              onPress={() => askForIntro(person)}
-            />
-          ) : null}
-        </>
-      );
+      left = { label: 'Message', onPress: () => openNote(person), tone: 'accent' };
+      if (allowsMakingIntros(person)) {
+        right = {
+          label: 'Ask for intro',
+          onPress: () => askForIntro(person),
+          tone: 'accent',
+        };
+      }
     } else if (bucket === 'known') {
-      right = (
-        <ListCta title="Connect" onPress={() => askForIntro(person)} />
+      left = {
+        label: 'Connect',
+        onPress: () => askForIntro(person),
+        tone: 'accent',
+      };
+      rightNode = (
+        <HoldToConfirm
+          label="Hold to remove"
+          holdingLabel="Hold…"
+          doneLabel="Removed"
+          onConfirm={() => {
+            void removeFromKnown(person.id);
+          }}
+          durationMs={900}
+          style={styles.holdRemove}
+        />
       );
     } else {
-      right = (
-        <>
-          {canMessagePerson(person, intros, notes) ? (
-            <ListCta
-              title="Message"
-              variant="outline"
-              onPress={() => openNote(person)}
-            />
-          ) : null}
-          {showAsk && !manyBridges ? (
-            <ListCta
-              title="Ask for intro"
-              disabled={!!pending}
-              onPress={() => {
-                if (pending) {
-                  showToast(
-                    pendingIntroAskMessage(pending, person.firstName || person.name)
-                  );
-                  return;
-                }
-                askForIntro(person);
-              }}
-            />
-          ) : null}
-        </>
-      );
+      if (canMsg || gateMsg) {
+        left = {
+          label: 'Message',
+          tone: gateMsg ? 'muted' : 'accent',
+          onPress: () => {
+            if (gateMsg) {
+              showToast(askIntroToMessageTip(person.firstName || person.name), {
+                tone: 'warm',
+              });
+              return;
+            }
+            openNote(person);
+          },
+        };
+      }
+      if (showAsk && !manyBridges) {
+        right = {
+          label: 'Ask for intro',
+          tone: pending ? 'muted' : 'accent',
+          onPress: () => {
+            if (pending) {
+              showToast(
+                pendingIntroAskMessage(pending, person.firstName || person.name),
+                { tone: 'warm' }
+              );
+              return;
+            }
+            askForIntro(person);
+          },
+        };
+      }
       if (showAsk && manyBridges) {
+        right = {
+          label: 'Ask for intro',
+          tone: 'accent',
+          onPress: () => setPickerFor(person.id),
+        };
+      }
+      if (pickerFor === person.id && showAsk && manyBridges) {
         footer = (
           <View style={{ marginTop: 10 }}>
             <IntroByPicker
@@ -298,7 +357,10 @@ function DiscoverNative() {
                   pendingIntroAskMessage(pending, person.firstName || person.name)
                 )
               }
-              onRequest={(bridge) => askForIntro(person, bridge)}
+              onRequest={(bridge) => {
+                setPickerFor(null);
+                askForIntro(person, bridge);
+              }}
             />
           </View>
         );
@@ -306,23 +368,28 @@ function DiscoverNative() {
     }
 
     return (
-      <PersonListCard
+      <SwipeActionRow
         key={person.id}
-        avatar={
-          <OrbitAvatar
-            photo={person.photo}
-            size={46}
-            tone={orbitLayerTone(person)}
-            hidden={hidden}
-          />
-        }
-        title={displayName(person)}
-        titleGhost={hidden}
-        subtitle={subtitleFor(person, bucket)}
+        left={left}
         right={right}
-        footer={footer}
-        onPress={() => openProfile(person)}
-      />
+        rightNode={rightNode}
+      >
+        <PersonListCard
+          avatar={
+            <OrbitAvatar
+              photo={person.photo}
+              size={46}
+              tone={orbitLayerTone(person)}
+              hidden={hidden}
+            />
+          }
+          title={displayName(person)}
+          titleGhost={hidden}
+          subtitle={subtitleFor(person, bucket)}
+          footer={footer}
+          onPress={() => openProfile(person)}
+        />
+      </SwipeActionRow>
     );
   };
 
@@ -343,31 +410,18 @@ function DiscoverNative() {
 
         {showFirstRun && reach.length > 0 ? (
           <Pressable style={styles.firstRun} onPress={dismissFirstRun}>
-            <Text style={styles.firstRunTxt}>Search by name, place, or profession.</Text>
+            <Text style={styles.firstRunTxt}>
+              Swipe right to Message or Connect · swipe left to Ask for intro or Remove.
+            </Text>
             <Text style={styles.firstRunDismiss}>Got it</Text>
           </Pressable>
         ) : null}
 
-        <View style={styles.search}>
-          <Ionicons name="search" size={17} color={Colors.textMuted} />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Name, place, or profession"
-            placeholderTextColor={Colors.textMuted}
-            style={styles.searchInput}
-            returnKeyType="search"
-            clearButtonMode="never"
-            maxLength={40}
-            autoCorrect={false}
-            autoCapitalize="words"
-          />
-          {q ? (
-            <Pressable onPress={() => setQuery('')} hitSlop={10} accessibilityLabel="Clear search">
-              <Ionicons name="close-circle" size={18} color={Colors.textMuted} />
-            </Pressable>
-          ) : null}
-        </View>
+        <ExpandSearch
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Name, place, or profession"
+        />
 
         <ScrollView
           style={{ flex: 1 }}
@@ -384,20 +438,41 @@ function DiscoverNative() {
             <>
               {circle.length ? (
                 <>
-                  <ListSectionLabel title="In Circle" />
-                  {circle.map((p) => renderCard(p, 'circle'))}
+                  <ListSectionLabel
+                    title="In Circle"
+                    count={circle.length}
+                    open={openSections.circle}
+                    onToggle={() => toggleSection('circle')}
+                  />
+                  {openSections.circle
+                    ? circle.map((p) => renderCard(p, 'circle'))
+                    : null}
                 </>
               ) : null}
               {known.length ? (
                 <>
-                  <ListSectionLabel title="Known" />
-                  {known.map((p) => renderCard(p, 'known'))}
+                  <ListSectionLabel
+                    title="Known"
+                    count={known.length}
+                    open={openSections.known}
+                    onToggle={() => toggleSection('known')}
+                  />
+                  {openSections.known
+                    ? known.map((p) => renderCard(p, 'known'))
+                    : null}
                 </>
               ) : null}
               {network.length ? (
                 <>
-                  <ListSectionLabel title="In Network" />
-                  {network.map((p) => renderCard(p, 'network'))}
+                  <ListSectionLabel
+                    title="In Network"
+                    count={network.length}
+                    open={openSections.network}
+                    onToggle={() => toggleSection('network')}
+                  />
+                  {openSections.network
+                    ? network.map((p) => renderCard(p, 'network'))
+                    : null}
                 </>
               ) : null}
             </>
@@ -408,7 +483,7 @@ function DiscoverNative() {
         visible={!!introAsk}
         title={`Get introduced to ${askName}`}
         body="Optional short note for your bridge — or send without one."
-        placeholder="e.g. Looking to learn about their work"
+        placeholder="Optional note"
         confirmLabel="Send with note"
         skipLabel="Send without a note"
         requireNote
@@ -452,26 +527,12 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.sansSemi,
     fontSize: 13,
   },
-  search: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: Colors.bgElevated,
-    borderRadius: Radii.full,
-    borderWidth: 1,
-    borderColor: Colors.borderStrong,
-    paddingHorizontal: 14,
-    paddingVertical: 4,
-    minHeight: 48,
-    marginBottom: 8,
-  },
-  searchInput: {
-    flex: 1,
-    color: Colors.text,
-    fontFamily: Fonts.sans,
-    fontSize: 16,
-    lineHeight: 22,
-    paddingVertical: 10,
+  holdRemove: {
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    alignSelf: 'center',
+    minWidth: 118,
   },
   empty: {
     ...Typography.bodySm,

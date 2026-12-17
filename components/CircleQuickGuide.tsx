@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors, Fonts, Radii } from '@/constants/theme';
 import { ORBIT_LAYER_RING } from '@/lib/orbitVisual';
+import { useApp } from '@/context/AppContext';
 
 const NATIVE = Platform.OS !== 'web';
 
@@ -25,10 +26,12 @@ const NATIVE = Platform.OS !== 'web';
 export function CircleQuickGuide({ onClose }: { onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  const { firstMutualLanded, demoMode } = useApp();
+  const simple = !demoMode && !firstMutualLanded;
   const [page, setPage] = useState(0);
   const [fade] = useState(() => new Animated.Value(1));
   const cardW = Math.min(width - 28, 392);
-  const last = 2;
+  const last = simple ? 1 : 2;
 
   const go = (next: number) => {
     Animated.timing(fade, { toValue: 0, duration: 100, useNativeDriver: NATIVE }).start(() => {
@@ -37,7 +40,7 @@ export function CircleQuickGuide({ onClose }: { onClose: () => void }) {
     });
   };
 
-  const kickers = ['Orbit', 'Connect', 'Tabs'] as const;
+  const kickers = simple ? (['People', 'Orbit'] as const) : (['Orbit', 'Connect', 'Tabs'] as const);
 
   return (
     <View style={styles.layer} pointerEvents="box-none">
@@ -59,7 +62,7 @@ export function CircleQuickGuide({ onClose }: { onClose: () => void }) {
             <View style={styles.top}>
               <Text style={styles.kicker}>{kickers[page]}</Text>
               <View style={styles.dots}>
-                {[0, 1, 2].map((i) => (
+                {(simple ? [0, 1] : [0, 1, 2]).map((i) => (
                   <Pressable key={i} onPress={() => go(i)} hitSlop={8}>
                     <View style={[styles.dot, page === i && styles.dotOn]} />
                   </Pressable>
@@ -71,9 +74,11 @@ export function CircleQuickGuide({ onClose }: { onClose: () => void }) {
             </View>
 
             <Animated.View style={{ opacity: fade }}>
-              {page === 0 ? <OrbitExplain /> : null}
-              {page === 1 ? <ConnectExplain /> : null}
-              {page === 2 ? <TabsExplain /> : null}
+              {simple && page === 0 ? <FirstPeopleExplain /> : null}
+              {simple && page === 1 ? <FirstOrbitExplain /> : null}
+              {!simple && page === 0 ? <OrbitExplain /> : null}
+              {!simple && page === 1 ? <ConnectExplain /> : null}
+              {!simple && page === 2 ? <TabsExplain /> : null}
             </Animated.View>
 
             <View style={styles.actions}>
@@ -100,6 +105,39 @@ export function CircleQuickGuide({ onClose }: { onClose: () => void }) {
   );
 }
 
+function FirstPeopleExplain() {
+  return (
+    <View>
+      <Text style={styles.title}>Three ways to add</Text>
+      <Text style={styles.sub}>Tap + anytime — pick the path that fits.</Text>
+      <Row
+        ring="known"
+        title="Known"
+        body="Add contacts you know. When you both add each other, you’re in Circle."
+      />
+      <Row
+        ring="circle"
+        title="Circle"
+        body="Not both in Known yet? Connect in person with phrase or QR."
+      />
+      <Row
+        ring="you"
+        title="Pulse link"
+        body="Let people message you without Circle or an intro."
+      />
+    </View>
+  );
+}
+
+function FirstOrbitExplain() {
+  return (
+    <View>
+      <Text style={styles.title}>See your orbit</Text>
+      <Text style={styles.sub}>People you add show up around you.</Text>
+    </View>
+  );
+}
+
 function OrbitExplain() {
   return (
     <View>
@@ -109,12 +147,12 @@ function OrbitExplain() {
       <Row
         ring="circle"
         title="Circle"
-        body="People you both confirmed. Solid green. Intros start here."
+        body="People you’re both connected with. Solid green. Intros start here."
       />
       <Row
         ring="known"
         title="Known"
-        body="Soft-added from contacts by phone. Dimmer ring — not Circle yet."
+        body="People you’ve added from contacts. Dimmer ring — not Circle yet."
       />
       <Row ring="you" title="You" body="Center of your orbit. Champagne gold." />
     </View>
@@ -122,56 +160,62 @@ function OrbitExplain() {
 }
 
 /**
- * Visual: mutual Known lands Circle automatically.
- * One-way Known still uses phrase / QR / invite.
+ * Visual: both in Known → Circle. In-person QR/phrase. Pulse for messaging.
  */
 function ConnectExplain() {
   return (
     <View>
-      <Text style={styles.title}>Known → Circle</Text>
-      <Text style={styles.sub}>Add people you know — that’s how Circle starts</Text>
+      <Text style={styles.title}>How adding works</Text>
+      <Text style={styles.sub}>Known · Circle · Pulse link</Text>
 
       <View style={[styles.scene, styles.sceneEasy]}>
         <View style={styles.sceneHead}>
           <View style={styles.easePillEasy}>
-            <Text style={styles.easePillEasyTxt}>Easier</Text>
+            <Text style={styles.easePillEasyTxt}>Known</Text>
           </View>
-          <Text style={styles.sceneLabel}>You both add each other to Known</Text>
+          <Text style={styles.sceneLabel}>
+            You add them. They add you. You’re both in Circle.
+          </Text>
         </View>
         <View style={styles.sceneRow}>
           <MiniNode kind="known" label="You" />
           <View style={styles.sceneMid}>
-            <Ionicons name="person-outline" size={15} color={Colors.accent} />
-            <Text style={styles.sceneChip}>Circle lands</Text>
-            <Text style={styles.sceneHint}>automatic</Text>
+            <Ionicons name="swap-horizontal" size={15} color={Colors.accent} />
+            <Text style={styles.sceneChip}>Both add</Text>
+            <Text style={styles.sceneHint}>→ Circle</Text>
           </View>
           <MiniNode kind="known" label="Them" />
         </View>
-        <Ionicons name="arrow-down" size={14} color={Colors.accent} style={styles.sceneArrow} />
+      </View>
+
+      <View style={[styles.scene, styles.sceneEasy]}>
+        <View style={styles.sceneHead}>
+          <View style={styles.easePillEasy}>
+            <Text style={styles.easePillEasyTxt}>Circle</Text>
+          </View>
+          <Text style={styles.sceneLabel}>
+            Haven’t both added each other in Known? Meet in person and scan QR.
+          </Text>
+        </View>
         <View style={styles.sceneRow}>
-          <MiniNode kind="circle" label="Circle" />
+          <MiniNode kind="alone" label="You" />
+          <View style={styles.sceneMid}>
+            <Ionicons name="qr-code-outline" size={15} color={Colors.accent} />
+            <Text style={styles.sceneChip}>In person</Text>
+            <Text style={styles.sceneHint}>QR · phrase</Text>
+          </View>
+          <MiniNode kind="circle" label="Them" />
         </View>
       </View>
 
-      <View style={[styles.scene, styles.sceneAlt]}>
+      <View style={[styles.scene, styles.sceneEasy]}>
         <View style={styles.sceneHead}>
-          <View style={styles.easePillHard}>
-            <Text style={styles.easePillHardTxt}>Both act</Text>
+          <View style={styles.easePillEasy}>
+            <Text style={styles.easePillEasyTxt}>Pulse link</Text>
           </View>
-          <Text style={styles.sceneLabel}>Not both Known yet</Text>
-        </View>
-        <View style={styles.sceneRow}>
-          <MiniNode kind="known" label="You" />
-          <View style={styles.sceneMid}>
-            <Ionicons name="people-outline" size={15} color={Colors.textSecondary} />
-            <Text style={styles.sceneChipMuted}>You + them confirm</Text>
-            <Text style={styles.sceneHintMuted}>same phrase · QR · invite</Text>
-          </View>
-          <MiniNode kind="alone" label="Them" />
-        </View>
-        <Ionicons name="arrow-down" size={14} color={Colors.textMuted} style={styles.sceneArrow} />
-        <View style={styles.sceneRow}>
-          <MiniNode kind="circle" label="Circle" />
+          <Text style={styles.sceneLabel}>
+            Share so people can message you — no Circle or intro needed.
+          </Text>
         </View>
       </View>
     </View>
@@ -187,12 +231,12 @@ function TabsExplain() {
       <TabRow
         icon="compass-outline"
         title="Discover"
-        body="People you can reach through your Circle."
+        body="Swipe right to Message or Connect · left to Ask for intro or Remove."
       />
       <TabRow
         icon="git-network-outline"
         title="Intros"
-        body="Ask for introductions. Pulse is warm reach-out in Circle — no cold email."
+        body="Asks and replies. Swipe Pulse chats left to close them."
       />
       <TabRow
         icon="person-outline"
@@ -202,7 +246,7 @@ function TabsExplain() {
       <TabRow
         icon="person-add-outline"
         title="Add +"
-        body="If you both save each other as Known, Circle lands. Otherwise phrase, QR, or link."
+        body="Known from contacts · Circle via phrase or QR · Pulse link to message without Circle."
         accent
       />
     </View>
@@ -351,10 +395,6 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(214,180,119,0.42)',
     backgroundColor: 'rgba(214,180,119,0.07)',
   },
-  sceneAlt: {
-    borderColor: 'rgba(244,240,232,0.12)',
-    backgroundColor: 'rgba(0,0,0,0.18)',
-  },
   sceneHead: {
     alignItems: 'center',
     gap: 4,
@@ -368,19 +408,6 @@ const styles = StyleSheet.create({
   },
   easePillEasyTxt: {
     color: Colors.bg,
-    fontFamily: Fonts.sansBold,
-    fontSize: 9,
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-  },
-  easePillHard: {
-    backgroundColor: 'rgba(244,240,232,0.1)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  easePillHardTxt: {
-    color: Colors.textSecondary,
     fontFamily: Fonts.sansBold,
     fontSize: 9,
     letterSpacing: 0.8,
@@ -410,23 +437,11 @@ const styles = StyleSheet.create({
     fontSize: 11,
     textAlign: 'center',
   },
-  sceneChipMuted: {
-    color: Colors.textSecondary,
-    fontFamily: Fonts.sansSemi,
-    fontSize: 11,
-    textAlign: 'center',
-  },
   sceneHint: {
     color: 'rgba(214,180,119,0.75)',
     fontSize: 9,
     textAlign: 'center',
   },
-  sceneHintMuted: {
-    color: Colors.textMuted,
-    fontSize: 9,
-    textAlign: 'center',
-  },
-  sceneArrow: { marginVertical: 4 },
   miniWrap: { alignItems: 'center', gap: 4, width: 52 },
   mini: {
     width: 22,
@@ -445,10 +460,10 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   miniAlone: {
-    borderColor: 'rgba(244,240,232,0.28)',
+    borderColor: 'rgba(214,180,119,0.45)',
     borderStyle: 'dashed',
     borderWidth: 1.5,
-    opacity: 0.55,
+    backgroundColor: 'rgba(214,180,119,0.06)',
   },
   miniLabel: {
     color: Colors.textMuted,

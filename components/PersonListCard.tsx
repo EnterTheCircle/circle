@@ -7,21 +7,40 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Colors, Fonts, Radii } from '@/constants/theme';
+import { SkeletonHandoffButton } from '@/components/motionPrimitives';
 
 export function ListCta({
   title,
   onPress,
   variant = 'primary',
   disabled,
+  muted,
   compact,
+  handoff,
 }: {
   title: string;
   onPress: () => void;
   variant?: 'primary' | 'outline' | 'ghost';
   disabled?: boolean;
+  /** Looks inactive but still receives presses (gated Message tip). */
+  muted?: boolean;
   compact?: boolean;
+  /** Skeleton handoff on lead actions (Connect, Ask, etc.). */
+  handoff?: boolean;
 }) {
+  if (handoff && variant === 'primary' && !disabled && !muted) {
+    return (
+      <SkeletonHandoffButton
+        title={title}
+        onPress={onPress}
+        variant="primary"
+        compact={compact}
+        style={compact ? undefined : { alignSelf: 'flex-end' }}
+      />
+    );
+  }
   return (
     <Pressable
       onPress={(e) => {
@@ -31,15 +50,15 @@ export function ListCta({
       }}
       disabled={disabled}
       accessibilityRole="button"
-      accessibilityState={{ disabled: !!disabled }}
+      accessibilityState={{ disabled: !!(disabled || muted) }}
       style={({ pressed }) => [
         styles.cta,
         compact && styles.ctaCompact,
         variant === 'primary' && styles.ctaPrimary,
         variant === 'outline' && styles.ctaOutline,
         variant === 'ghost' && styles.ctaGhost,
-        disabled && styles.ctaDisabled,
-        pressed && !disabled && { opacity: 0.82 },
+        (disabled || muted) && styles.ctaDisabled,
+        pressed && !disabled && { opacity: muted ? 0.9 : 0.82 },
       ]}
     >
       <Text
@@ -49,7 +68,7 @@ export function ListCta({
           variant === 'primary' && styles.ctaTxtPrimary,
           variant === 'outline' && styles.ctaTxtOutline,
           variant === 'ghost' && styles.ctaTxtGhost,
-          disabled && styles.ctaTxtDisabled,
+          (disabled || muted) && styles.ctaTxtDisabled,
         ]}
         numberOfLines={1}
       >
@@ -59,8 +78,42 @@ export function ListCta({
   );
 }
 
-export function ListSectionLabel({ title }: { title: string }) {
-  return <Text style={styles.section}>{title}</Text>;
+export function ListSectionLabel({
+  title,
+  count,
+  open,
+  onToggle,
+}: {
+  title: string;
+  count?: number;
+  open?: boolean;
+  onToggle?: () => void;
+}) {
+  if (!onToggle) {
+    return <Text style={[styles.section, styles.sectionStatic]}>{title}</Text>;
+  }
+  const expanded = open !== false;
+  return (
+    <Pressable
+      onPress={onToggle}
+      style={styles.sectionToggle}
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      accessibilityLabel={`${title}${typeof count === 'number' ? `, ${count}` : ''}`}
+    >
+      <View style={styles.sectionToggleLeft}>
+        <Text style={styles.section}>{title}</Text>
+        {typeof count === 'number' ? (
+          <Text style={styles.sectionCount}>{count}</Text>
+        ) : null}
+      </View>
+      <Ionicons
+        name={expanded ? 'chevron-up' : 'chevron-down'}
+        size={16}
+        color={Colors.textMuted}
+      />
+    </Pressable>
+  );
 }
 
 export function PersonListCard({
@@ -178,8 +231,38 @@ const styles = StyleSheet.create({
     fontSize: 11,
     letterSpacing: 1.1,
     textTransform: 'uppercase',
+  },
+  sectionStatic: {
     marginTop: 8,
     marginBottom: 10,
+  },
+  sectionToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 10,
+    marginTop: 4,
+    marginBottom: 2,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(214,180,119,0.14)',
+  },
+  sectionToggleLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sectionCount: {
+    color: Colors.accent,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 12,
+    minWidth: 22,
+    textAlign: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: Radii.full,
+    backgroundColor: 'rgba(214, 180, 119, 0.16)',
+    overflow: 'hidden',
+    letterSpacing: 0.2,
   },
   footer: {
     marginTop: 4,
