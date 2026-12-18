@@ -2054,6 +2054,7 @@ app.post('/connect/phrase/activate', async (req, res) => {
       pending: result.pending || null,
       connected: !!result.connected,
       mutualKnown: !!result.mutualKnown,
+      alreadyConnected: !!result.alreadyConnected,
       peer: result.peer || undefined,
     });
   } catch (err) {
@@ -2116,6 +2117,7 @@ app.post('/connect/invite/consume', async (req, res) => {
       method: result.method,
       status: result.status || 'connected',
       mutualKnown: !!result.mutualKnown,
+      alreadyConnected: !!result.alreadyConnected,
       pendingId: result.pendingId || undefined,
     });
   } catch (err) {

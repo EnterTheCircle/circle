@@ -339,6 +339,13 @@ export async function confirmPhrase({ user, theirPhrase, myName }) {
     };
   }
   await linkUsers(hit.activator_id, user.id);
+  // Both may have typed at once; close the twin window so no phone keeps "Waiting on…".
+  await query(
+    `UPDATE phrase_pending SET status = 'connected'
+     WHERE status = 'pending' AND id <> $1
+       AND ((activator_id = $2 AND peer_id = $3) OR (activator_id = $3 AND peer_id = $2))`,
+    [hit.id, hit.activator_id, user.id]
+  );
   const myLabel = myName || user.name || 'Member';
   await insertNotification({
     userId: hit.activator_id,
