@@ -73,7 +73,7 @@ export const PRIVACY_HTML = page('Privacy Policy', 'December 2026', [
 export const TERMS_HTML = page('Terms of Use', 'December 2026', [
   {
     title: 'The product',
-    body: 'Circle helps you see real-world connections and ask for warm introductions. Reach-out happens in Circle Pulse — warm intros, no cold email or cold pitches.',
+    body: 'Circle helps you see real-world connections and ask for warm introductions. Reaching out happens in Circle Pulse. Warm intros only, no cold pitches.',
   },
   {
     title: 'Your account',

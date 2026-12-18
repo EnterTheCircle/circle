@@ -5,6 +5,15 @@ export function hashPassword(password, salt) {
   return crypto.createHash('sha256').update(`${salt}:${password}`).digest('hex');
 }
 
+/** New passwords only. Existing shorter passwords can still sign in. */
+export function passwordMeetsPolicy(password) {
+  const value = String(password || '');
+  if (value.length <= 12 || value.length >= 24) return false;
+  return /[^A-Za-z0-9]/.test(value);
+}
+
+export const PASSWORD_REJECTED = 'That password won’t work. Try a different one.';
+
 export function newId(prefix) {
   return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
 }

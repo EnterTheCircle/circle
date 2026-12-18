@@ -173,18 +173,17 @@ async function findPhraseOwner(phrase) {
   return rows[0] || null;
 }
 
-export async function activatePhrase({ user, theirPhrase, myPhrase, myName }) {
+export async function activatePhrase({ user, theirPhrase, myName }) {
   const their = normalizeWord(theirPhrase);
-  const mine = normalizeWord(myPhrase) || (await registerLivePhrase(user)).phrase;
   if (!their.includes(' ')) {
     return { ok: false, status: 400, error: 'Enter their two-word phrase.' };
   }
+  // Freeze the words this user's screen is showing. Never trust a client-sent phrase:
+  // older builds sent a device-local word the other person never saw.
+  const mine = (await registerLivePhrase(user)).phrase;
   if (their === normalizeWord(mine)) {
     return { ok: false, status: 400, error: 'That’s your phrase. Type theirs.' };
   }
-
-  // Ensure our phrase is registered so they can confirm later.
-  await registerLivePhrase(user);
 
   const peer = await findPhraseOwner(their);
   if (!peer) {
@@ -282,7 +281,7 @@ export async function confirmPhrase({ user, theirPhrase, myName }) {
   }
 
   // Completing: I must be the named peer (never match peer_id IS NULL — hijack risk).
-  let { rows } = await query(
+  const { rows } = await query(
     `SELECT * FROM phrase_pending
      WHERE status = 'pending' AND expires_at > NOW()
        AND activator_phrase = $1
@@ -292,7 +291,24 @@ export async function confirmPhrase({ user, theirPhrase, myName }) {
     [typed, user.id]
   );
 
-  const hit = rows[0];
+  let hit = rows[0];
+  if (!hit) {
+    // People read out whatever is on screen now, which may have rotated since they started.
+    // Accept the activator's current live words too, still scoped to me as the named peer.
+    const owner = await findPhraseOwner(typed);
+    if (owner && owner.user_id !== user.id) {
+      const { rows: live } = await query(
+        `SELECT * FROM phrase_pending
+         WHERE status = 'pending' AND expires_at > NOW()
+           AND activator_id = $1
+           AND peer_id = $2
+         ORDER BY activated_at DESC
+         LIMIT 1`,
+        [owner.user_id, user.id]
+      );
+      hit = live[0];
+    }
+  }
   if (!hit) {
     return {
       ok: false,
@@ -304,7 +320,7 @@ export async function confirmPhrase({ user, theirPhrase, myName }) {
     return {
       ok: false,
       status: 400,
-      error: 'You’re waiting on them — they need to enter your phrase.',
+      error: 'Waiting on them to enter your phrase.',
     };
   }
 
@@ -520,7 +536,7 @@ export async function consumeInviteToken({ user, token }) {
   await insertNotification({
     userId: row.owner_id,
     title: 'Confirm Circle',
-    body: `${myLabel} used your invite — confirm to add them to Circle.`,
+    body: `${myLabel} used your invite. Confirm to add them to Circle.`,
     personId: user.id,
     action: 'invite_confirm',
     askId: id,
@@ -563,7 +579,7 @@ export async function confirmInvitePending({ user, pendingId }) {
   await insertNotification({
     userId: row.redeemer_id,
     title: 'You’re connected',
-    body: `${ownerLabel} confirmed — you’re in their Circle.`,
+    body: `${ownerLabel} confirmed. You’re in their Circle.`,
     personId: row.owner_id,
     action: 'connect',
   });

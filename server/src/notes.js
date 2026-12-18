@@ -4,6 +4,12 @@
 import { newId } from './auth.js';
 import { query } from './db.js';
 import { insertNotification } from './people.js';
+import {
+  PULSE_LINK_RESET_ERROR,
+  destroyStrangerPulse,
+  pulseLinkAllows,
+  recordPulseOnLink,
+} from './pulseLink.js';
 
 export const NOTE_MAX = 300;
 export const NOTE_STREAK = 2;
@@ -62,6 +68,7 @@ export async function ensureNoteTables() {
   await query(`
     ALTER TABLE note_threads ADD COLUMN IF NOT EXISTS a_open_to TEXT NOT NULL DEFAULT '';
     ALTER TABLE note_threads ADD COLUMN IF NOT EXISTS b_open_to TEXT NOT NULL DEFAULT '';
+    ALTER TABLE note_threads ADD COLUMN IF NOT EXISTS pulse_link_id TEXT;
   `).catch(() => {});
 }
 
@@ -75,7 +82,10 @@ function firstName(full) {
     .split(/\s+/)[0] || 'Them';
 }
 
-/** Party / dating / nightlife — only OK when Events (or similar) is selected. */
+export const OPEN_TO_IDS = ['Catch-up', 'Work', 'Job-referral', 'Advice', 'Invite', 'Pitches'];
+export const OPEN_TO_DEFAULT = 'Catch-up, Work, Job-referral';
+
+/** Party / dating / nightlife — only OK when Invite is selected. */
 const SOCIAL_OFFTOPIC =
   /\b(party|parties|rave|club|nightlife|hook\s*up|hookup|netflix and chill|dtf|down bad|booty|netflix\s*&\s*chill|one[\s-]?night|friends with benefits|fwb|tinder|hinge|bumble|dating|date me|wanna date|let'?s date|come over|come thru|come through|drinks tonight|get drinks|get wasted|get lit|smash|netflix)\b/i;
 
@@ -90,6 +100,10 @@ const PROFANITY_BLOCK =
 export function isOpenFloor(openTo) {
   return /\bopen[\s-]?floor\b/i.test(String(openTo || ''));
 }
+
+/** Crypto / get-rich / bulk-sales spam. Blocked on every Open to, including Open floor. */
+const HARD_SPAM =
+  /\b(crypto|bitcoin|btc|ethereum|nft|airdrop|presale|memecoin|new token|this token|to the moon|moonshot|\d{3,}x\b|(?:going to|gonna|will|could) \d+x\b|\d+x (?:returns?|gains?)|guaranteed returns|wire transfer|click here|buy now|limited(?: time)? offer|act now|free money)\b/i;
 
 function looksLikeAttachment(text) {
   if (ATTACHMENT_BLOCK.test(text)) return true;
@@ -108,14 +122,24 @@ export function heuristicCheck(body, openTo) {
     return {
       ok: false,
       code: 'attachment',
-      reason: 'Pulse is text only for now — no attachments.',
+      reason: 'Pulse is text only for now.',
+    };
+  }
+  if (!/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(text)) {
+    return { ok: false, code: 'empty', reason: 'Write a short Pulse first.' };
+  }
+  if (HARD_SPAM.test(text)) {
+    return {
+      ok: false,
+      code: 'spam',
+      reason: 'Not sent. That reads like spam.',
     };
   }
   if (PROFANITY_BLOCK.test(text)) {
     return {
       ok: false,
       code: 'profanity',
-      reason: 'Keep it respectful — that language isn’t allowed on Pulse.',
+      reason: 'Please keep it respectful.',
     };
   }
   // Open floor: after safety checks, skip topic / social blocks.
@@ -123,25 +147,23 @@ export function heuristicCheck(body, openTo) {
     return { ok: true, code: 'ok', reason: '' };
   }
   // Email, phone, LinkedIn, and personal links are allowed in Circle Pulse.
-  // Hard-block party/dating when Events isn’t in Open to (Catch-up is not a loophole).
-  const allow = String(openTo || '').toLowerCase();
-  const eventsOpen = /\bevent/.test(allow);
-  if (!eventsOpen && SOCIAL_OFFTOPIC.test(text)) {
+  // Hard-block party/dating when Invite is off. Catch-up is not a loophole.
+  if (!topicIsOpen(openTo, 'Invite') && SOCIAL_OFFTOPIC.test(text)) {
     return {
       ok: false,
       code: 'off_topic',
-      reason: 'That reads like a social / party invite — they’re not open to Events.',
+      reason: 'That reads like an invite. They’re not open to invites.',
     };
   }
   return { ok: true, code: 'ok', reason: '' };
 }
 
-/** Short clarifying questions that keep a Warm Pulse conversation moving. */
+/** Short clarifying questions that keep a live Pulse conversation moving. */
 const NATURAL_FOLLOW_UP =
   /(?:^|[.!?]\s*)(what|how|why|where|when|who|which|do you|did you|are you|have you|can you|could you|would you|tell me|curious|interested)\b[\s\S]{0,160}$/i;
 
 const BACKGROUND_OR_FIT =
-  /\b(background|experience|resume|cv|career|path|journey|qualify|qualified|good fit|a fit|tell me about (you|yourself|your)|what('?s| is) your|how did you|walk me through)\b/i;
+  /\b(background|experience|resume|cv|path|journey|qualify|qualified|good fit|a fit|tell me about (you|yourself|your)|what('?s| is) your|how did you|walk me through)\b/i;
 
 /** Soft keep-alive replies in a live thread (not a topic claim on their own). */
 const CONVERSATIONAL_ACK =
@@ -155,85 +177,210 @@ const WARM_OPENER =
 const CONTACT_SHARE =
   /\b(linkedin|email|phone|my number|reach me|here'?s my|send (?:me |it |over |your )?(?:my )?resume|send (?:it|over)|share (?:your |my )?resume|resume|cv)\b/i;
 
-/** Asking for / sharing a resume in Opportunities or Work is normal — not a cold pitch. */
+/** Asking for / sharing a resume on Job referral or Work is normal — not a cold pitch. */
 const RESUME_OR_ROLE_ASK =
-  /\b(resume|cv|background|experience|role|hiring|job|position|opening|opportunit|might be a fit|a fit|intro|send me your|share your)\b/i;
+  /\b(resume|cv|background|experience|role|hiring|job|position|opening|referral|refer|might be a fit|a fit|send me your|share your)\b/i;
 
-const OPPORTUNITY_TALK =
-  /\b(opportunit|role|hiring|open role|recruit|job|position|opening|looking for|might be a fit|a fit|intro|team|fxsales|sales|desk|interview|hiring manager)\b/i;
+const JOB_TALK =
+  /\b(job|jobs|hiring|hire|open roles?|the opening|an opening|position open|recruit|referrals?|refer(?:\s+me)?|interview|hiring manager|role on|might be a fit|good fit|a fit|resume|cv|name forward|put(?:ting)? (?:my|your) name|good word|candidates?|looking for someone)\b/i;
 
 const WORK_TALK =
-  /\b(work|project|collab|meeting|work-related|deadline|ship|client|build|team|working on|product|sync|founders?)\b/i;
+  /\b(work(?:-|\s)?related|work question|project|collab|collaborat|deadline|ship(?:ping)?|client|working on|building|product|on your team|your team|your (?:work|product|craft)|sync on|how (?:do|does) your|how your team)\b/i;
 
 const ADVICE_TALK =
-  /\b(advice|mentor|mentorship|guidance|quick question|could use|thoughts on|open to a quick|thoughts|what('?s| is) on your mind)\b/i;
+  /\b(advice|mentor(?:ing|ship)?|guidance|need some advice|could use (?:a bit of |some )?advice|any advice|your advice|your insights|your take|could really use your|help me think|what would you do|what do you think i should|what should i do|pick your brain|bounce (?:some |a few )?ideas|ideas off you|share (?:some |your )?insights|insights on handling|any pointers|your thoughts on navigating|thoughts on my|latest challenge|offer any insights|roadblocks)\b/i;
 
-const EVENT_TALK =
-  /\b(event|coming up|invite|dinner|meetup|conference|hang|gather|rsvp|party|parties|drinks|count me in)\b/i;
+/** Unambiguous advice/mentorship — not a work question that asks for a take. */
+const HARD_ADVICE =
+  /\b((?:review|look over|critique|look at) my (?:resume|cv|portfolio|deck|pitch deck|plan)|feedback (?:on|about) my|advice|mentor(?:ing|ship)?|guidance|help me think|what would you do|what do you think i should|what should i do|pick your brain|bounce (?:some |a few )?ideas|ideas off you|facing a challenge|challenge at work|share (?:some |your )?insights|insights on handling|struggling with|tough decision|facing a tough|thoughts on my|latest challenge|offer any insights|roadblocks)\b/i;
+
+function adviceTalk(text) {
+  const t = String(text || '');
+  if (ADVICE_TALK.test(t) || HARD_ADVICE.test(t)) return true;
+  if (
+    /\b((?:got|have) any tips|any tips|some tips|share some tips|tips on how)\b/i.test(t) &&
+    !/\b(interview|referral|hiring|role|job|opening)\b/i.test(t)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+const INVITE_TALK =
+  /\b(wedding|birthday|housewarming|baby shower|bbq|barbecue|concert|gala|happy hour|invite|invitation|event|coming up|dinner|meetup|conference|workshop|webinar|gather(?:ing)?|rsvp|party|parties|drinks|count me in|join (?:me|us) for|want to come|for you to join|hope you can make it|care to join|hosting a)\b/i;
+
+/** An invite asks them to show up. Mentioning an event they went to is not an invite. */
+const INVITE_CUE =
+  /\b(invite|invitation|rsvp|join (?:me|us|our)|join\b|come|coming|attend|swing by|stop by|make it|hosting|organi[sz]ing|ticket|you should|would love for you|want to come|care to|open to it|free (?:on|this|next)|there(?:'|’)?s a|(?:this|next|on) (?:week|weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|tonight|tomorrow)\b/i;
+
+function inviteTalk(text) {
+  return INVITE_TALK.test(text) && INVITE_CUE.test(text);
+}
+
+const PITCH_TALK =
+  /\b((?:want|book|get|schedule|give you|show you) (?:a |an |the )?(?:quick |short )?demo|demo (?:of )?(?:our|my|what)|free trial|beta (?:users?|testers?)|(?:explore|discuss|propose|potential) (?:a )?partnership|partner with (?:you|your)|our (?:agency|startup|company helps|course|platform|solution)|my (?:startup|course|newsletter|platform|solution)|(?:our|my) newsletter|subscribe to|discount|promo code|\d+% off|helps? teams like|(?:15|20|30)[\s-]?min(?:ute)? call|need a better|we have one|what (?:we|i)(?:'|’)?(?:re| am|'m|’m)? (?:built|building|made|making)|what (?:we|i) (?:built|made)|raising (?:our|a) (?:seed|pre-seed|series|round)|interested in investing|invest in (?:us|our|my)|pitch|sales pitch|selling|we (?:offer|sell)|our (?:product|services?|pricing|tool|app)|buy (?:my|our)|demo (?:our|my)|book a demo|special offer|would pay for|pay for|built a tool|my tool|my (?:latest |new )?(?:services?|product|app)|(?:a|my|our) new (?:product|app|service)|(?:my|our) latest product|launching (?:an? )?(?:new )?(?:app|product|service)|got a (?:great |new )?idea|idea that could benefit)\b/i;
 
 const CATCH_TALK =
-  /\b(catch(?:ing)?[\s-]*up|how are you|how'?s it going|been a while|long time|checking in|just catching|reconnect|touch base|been meaning to|would love that)\b/i;
+  /\b(catch(?:ing)?[\s-]*up|how are you|how'?s it going|how have you been|been a while|long time|checking in|reconnect|touch base|been meaning to|grab (?:a )?(?:coffee|lunch)|coffee|lunch)\b/i;
+
+const TOPIC_ALIASES = {
+  catch: 'Catch-up',
+  'catch-up': 'Catch-up',
+  'catch up': 'Catch-up',
+  work: 'Work',
+  'work-related': 'Work',
+  'work related discussions': 'Work',
+  'job-referral': 'Job-referral',
+  'job referral': 'Job-referral',
+  referral: 'Job-referral',
+  referrals: 'Job-referral',
+  opportunities: 'Job-referral',
+  opportunity: 'Job-referral',
+  'professional opportunities': 'Job-referral',
+  intro: 'Job-referral',
+  intros: 'Job-referral',
+  advice: 'Advice',
+  mentorship: 'Advice',
+  mentor: 'Advice',
+  'advice and mentorship': 'Advice',
+  invite: 'Invite',
+  invitation: 'Invite',
+  invitations: 'Invite',
+  event: 'Invite',
+  events: 'Invite',
+  'event invitations': 'Invite',
+  pitches: 'Pitches',
+  pitch: 'Pitches',
+  'sales pitch': 'Pitches',
+};
+
+function topicFromToken(token) {
+  const key = String(token || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  if (!key || key === 'open-floor' || key === 'open floor') return null;
+  if (TOPIC_ALIASES[key]) return TOPIC_ALIASES[key];
+  // Canonical ids / labels ("Job-referral", "Job referral", "Advice", …)
+  const byId = OPEN_TO_IDS.find((id) => id.toLowerCase() === key);
+  if (byId) return byId;
+  if (key === 'job referral') return 'Job-referral';
+  if (key === 'advice and mentorship') return 'Advice';
+  return null;
+}
+
+/** Canonical topic ids, including legacy Opportunities / Events strings. */
+export function openTopics(openTo) {
+  const text = String(openTo || '')
+    .replace(/open[\s-]?floor/gi, ' ')
+    .trim();
+  const hits = new Set();
+  if (text) {
+    for (const part of text.split(/[,|/]+/)) {
+      const id = topicFromToken(part);
+      if (id) hits.add(id);
+    }
+    if (!hits.size) {
+      const lower = text.toLowerCase();
+      for (const [alias, id] of Object.entries(TOPIC_ALIASES)) {
+        if (alias.length >= 4 && lower.includes(alias)) hits.add(id);
+      }
+    }
+  }
+  const ordered = OPEN_TO_IDS.filter((id) => hits.has(id));
+  return ordered.length ? ordered : OPEN_TO_DEFAULT.split(', ');
+}
+
+export function topicIsOpen(openTo, topic) {
+  return openTopics(openTo).includes(topic);
+}
+
+function resolvedOpenTo(openTo) {
+  const floor = isOpenFloor(openTo);
+  const topics = openTopics(openTo).join(', ');
+  return floor ? `Open-floor, ${topics}` : topics;
+}
+
+/**
+ * A closed topic stays closed even if the note is also friendly.
+ * Returns the closed topic id, or null.
+ */
+export function closedTopicHit(body, openTo) {
+  if (isOpenFloor(openTo)) return null;
+  const text = String(body || '').trim();
+  if (!text) return null;
+  const open = new Set(openTopics(openTo));
+  if (!open.has('Advice') && adviceTalk(text)) {
+    // Insights/take on their project is Work. Hard advice still stays closed.
+    const aboutTheirWork =
+      /\b(your (?:project|team|work|product|craft)|that project|the project you)\b/i.test(text);
+    const workAsk =
+      open.has('Work') && WORK_TALK.test(text) && aboutTheirWork && !HARD_ADVICE.test(text);
+    if (!workAsk) return 'Advice';
+  }
+  if (!open.has('Job-referral') && JOB_TALK.test(text)) return 'Job-referral';
+  if (!open.has('Invite') && (inviteTalk(text) || SOCIAL_OFFTOPIC.test(text))) return 'Invite';
+  if (!open.has('Pitches') && PITCH_TALK.test(text)) return 'Pitches';
+  if (!open.has('Work') && WORK_TALK.test(text)) {
+    const fitsOpenTopic =
+      (open.has('Advice') && (adviceTalk(text) || BACKGROUND_OR_FIT.test(text))) ||
+      (open.has('Job-referral') && (JOB_TALK.test(text) || BACKGROUND_OR_FIT.test(text))) ||
+      (open.has('Catch-up') && CATCH_TALK.test(text)) ||
+      (open.has('Invite') && INVITE_TALK.test(text)) ||
+      (open.has('Pitches') && PITCH_TALK.test(text));
+    if (!fitsOpenTopic) return 'Work';
+  }
+  return null;
+}
+
+function shortGreeting(text) {
+  return /^(hey|hi|hello|howdy|yo)([,.!]|\s+(there|friend))?[!.?\s]*$/i.test(text);
+}
+
+function greetingCheckIn(text) {
+  return /^(h+|hey|hi|hello|howdy)\b[\s,.!]*\b(how are you|how'?s it going|how have you been)\b[.?!]*$/i.test(
+    text
+  );
+}
 
 /** True when the note fits any selected Open to topic. */
 export function allowedByOpenTo(body, openTo) {
   const text = String(body || '').trim().toLowerCase();
-  const allow = String(openTo || '').toLowerCase();
-  if (!text || !allow) return false;
-  const has = (...needles) => needles.some((n) => allow.includes(n));
+  if (!text) return false;
+  if (closedTopicHit(body, openTo)) return false;
+  const open = new Set(openTopics(openTo));
 
-  // Never count party/dating as Catch-up / Work / Opportunities / Advice.
-  if (SOCIAL_OFFTOPIC.test(text) && !has('event')) return false;
-
-  // Opportunities (+ legacy Intros)
-  if (
-    has('opportunit', 'intro') &&
-    (OPPORTUNITY_TALK.test(text) || BACKGROUND_OR_FIT.test(text) || NATURAL_FOLLOW_UP.test(text))
-  ) {
+  if (open.has('Job-referral') && (JOB_TALK.test(text) || BACKGROUND_OR_FIT.test(text))) {
     return true;
   }
-  // Work
-  if (
-    has('work') &&
-    (WORK_TALK.test(text) || BACKGROUND_OR_FIT.test(text) || NATURAL_FOLLOW_UP.test(text))
-  ) {
+  if (open.has('Work') && (WORK_TALK.test(text) || BACKGROUND_OR_FIT.test(text))) {
     return true;
   }
-  // Events — hangouts / invites (party allowed only here)
-  if (has('event') && EVENT_TALK.test(text)) {
+  if (open.has('Invite') && INVITE_TALK.test(text)) {
     return true;
   }
-  // Advice / mentorship
-  if (
-    has('advice', 'mentor') &&
-    (ADVICE_TALK.test(text) || BACKGROUND_OR_FIT.test(text) || NATURAL_FOLLOW_UP.test(text))
-  ) {
+  if (open.has('Advice') && (adviceTalk(text) || BACKGROUND_OR_FIT.test(text))) {
     return true;
   }
-  // Catch-up — real catch-up language, greeting, or warm ack
-  if (has('catch')) {
-    const shortGreeting = /^(hey|hi|hello|howdy|yo)([,.!]|\s+(there|friend))?[!.?\s]*$/i.test(
-      text
-    );
-    const greetingCheckIn =
-      /^(h+|hey|hi|hello|howdy)\b[\s,.!]*\b(how are you|how'?s it going|how have you been)\b[.?!]*$/i.test(
-        text
-      );
+  if (open.has('Pitches') && PITCH_TALK.test(text)) {
+    return true;
+  }
+  if (open.has('Catch-up')) {
     if (
       CATCH_TALK.test(text) ||
-      shortGreeting ||
-      greetingCheckIn ||
+      shortGreeting(text) ||
+      greetingCheckIn(text) ||
       CONVERSATIONAL_ACK.test(text) ||
       WARM_OPENER.test(text)
     ) {
       return true;
     }
   }
-  // Warm openers when any normal topic is open (typical after Open Pulse).
-  if (has('opportunit', 'intro', 'work', 'advice', 'mentor', 'catch', 'event') && WARM_OPENER.test(text)) {
-    return true;
-  }
-  // Resume / LinkedIn / contact share — professional topics only (not Catch-up-only recruiting).
-  if (has('opportunit', 'intro', 'work', 'advice', 'mentor') && CONTACT_SHARE.test(text)) {
+  if (open.size && WARM_OPENER.test(text)) return true;
+  if (
+    (open.has('Job-referral') || open.has('Work') || open.has('Advice')) &&
+    CONTACT_SHARE.test(text)
+  ) {
     return true;
   }
   return false;
@@ -252,62 +399,85 @@ export function allowedAsThreadFollowUp(body, openTo, recent) {
   if (!Array.isArray(recent) || recent.length === 0) return false;
   const text = String(body || '').trim();
   if (!text || text.length > 180) return false;
-  const allow = String(openTo || '').toLowerCase();
-  if (SOCIAL_OFFTOPIC.test(text) && !/\bevent/.test(allow)) return false;
-  if (!/\b(opportunit|intro|work|advice|mentor|catch|event)/.test(allow)) return false;
+  if (closedTopicHit(text, openTo)) return false;
+  if (SOCIAL_OFFTOPIC.test(text) && !topicIsOpen(openTo, 'Invite')) return false;
 
-  const has = (...needles) => needles.some((n) => allow.includes(n));
-  const proOpen = has('opportunit', 'intro', 'work', 'advice', 'mentor');
-  const catchOpen = has('catch');
-  const eventOpen = has('event');
+  const open = new Set(openTopics(openTo));
+  if (!open.size) return false;
+  const proOpen = open.has('Job-referral') || open.has('Work') || open.has('Advice');
 
   // Soft acks always OK once a thread is live (keeps Pulse feeling human).
   if (CONVERSATIONAL_ACK.test(text)) return true;
 
-  // Catch-up-only: warm keep-alives, not opportunity/work pitches.
-  if (catchOpen && !proOpen && !eventOpen) {
+  // Catch-up-only: warm keep-alives. A closed topic still blocks above.
+  if (open.has('Catch-up') && !proOpen && !open.has('Invite') && !open.has('Pitches')) {
     return CATCH_TALK.test(text) || NATURAL_FOLLOW_UP.test(text);
   }
 
-  // Professional topics open — clarifying Qs + background, or continue prior topic.
+  // Professional topics open — clarifying questions, or continue the prior topic.
   if (proOpen) {
     if (BACKGROUND_OR_FIT.test(text) || NATURAL_FOLLOW_UP.test(text)) return true;
     if (
       priorHad(
         recent,
-        /\b(role|job|hiring|opportunit|team|work|project|fit|background|experience|advice|desk|interview|product)\b/i
+        /\b(role|job|hiring|referral|team|work(?:ing)?|project|fit|background|experience|advice|interview|product)\b/i
       ) &&
       text.length <= 160
     ) {
-      // Don't let a role pitch sneak into a catch-heavy thread unless Opportunities/Work open
-      // (already gated by proOpen).
       return true;
     }
   }
 
-  // Events thread keep-alive
-  if (eventOpen && (EVENT_TALK.test(text) || priorHad(recent, EVENT_TALK))) {
+  if (open.has('Invite') && (INVITE_TALK.test(text) || priorHad(recent, INVITE_TALK))) {
+    return true;
+  }
+  if (open.has('Pitches') && (PITCH_TALK.test(text) || priorHad(recent, PITCH_TALK))) {
     return true;
   }
 
   return false;
 }
 
-function offTopicError(peerName, openTo) {
-  const who = String(peerName || '').trim() || 'They';
-  const open = String(openTo || '').trim() || 'Catch-up, Opportunities, Work';
-  return `${who} is open to ${open}, and we believe this message sits outside those topics, so it wasn’t sent.`;
+const TOPIC_PHRASE = {
+  'Catch-up': 'catching up',
+  Work: 'work questions',
+  'Job-referral': 'job referrals',
+  Advice: 'advice',
+  Invite: 'invites',
+  Pitches: 'pitches',
+};
+
+function joinTopics(ids) {
+  const words = ids.map((id) => TOPIC_PHRASE[id] || id);
+  if (words.length <= 1) return words[0] || '';
+  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
+
+function firstOf(peerName) {
+  return String(peerName || '').trim().split(/\s+/)[0] || 'They';
+}
+
+/** Names the closed topic when we know it, then what they do accept. */
+function offTopicError(peerName, openTo, closedTopic = null) {
+  const who = firstOf(peerName);
+  const accepts = joinTopics(openTopics(openTo));
+  if (closedTopic && TOPIC_PHRASE[closedTopic]) {
+    return `Not sent. ${who} isn’t open to ${TOPIC_PHRASE[closedTopic]} right now. They’re open to ${accepts}.`;
+  }
+  return `Not sent. This doesn’t fit what ${who} is open to: ${accepts}.`;
 }
 
 function pitchSpamError(peerName, openTo, ai) {
-  const who = String(peerName || '').trim() || 'They';
-  const open = String(openTo || '').trim() || 'Catch-up, Opportunities, Work';
-  return `${ai?.reason || 'That looks like spam.'} ${who} is open to ${open}, so it wasn’t sent.`;
+  if (String(ai?.code || '') === 'pitch' && !topicIsOpen(openTo, 'Pitches')) {
+    return offTopicError(peerName, openTo, 'Pitches');
+  }
+  return 'Not sent. That reads like spam.';
 }
 
 /** Keyword / thread match — used as fast-path allow and as AI-timeout fallback. */
 export function keywordTopicOk(body, openTo, recent = []) {
-  const open = String(openTo || '').trim() || 'Catch-up, Opportunities, Work';
+  const open = resolvedOpenTo(openTo);
+  if (closedTopicHit(body, open)) return false;
   return allowedByOpenTo(body, open) || allowedAsThreadFollowUp(body, open, recent);
 }
 
@@ -320,15 +490,16 @@ const FORCE_AI_SCAN =
  * Cuts latency/cost on the common path (greetings, role talk, resume, acks).
  */
 export function canFastPathAllow(body, openTo, recent = []) {
-  const open = String(openTo || '').trim() || 'Catch-up, Opportunities, Work';
+  const open = resolvedOpenTo(openTo);
   if (isOpenFloor(open)) return true;
+  if (closedTopicHit(body, open)) return false;
   if (!keywordTopicOk(body, open, recent)) return false;
   if (FORCE_AI_SCAN.test(String(body || ''))) return false;
   return true;
 }
 
 function proTopicOpen(openTo) {
-  return /opportunit|intro|work|advice|mentor/.test(String(openTo || '').toLowerCase());
+  return topicIsOpen(openTo, 'Job-referral') || topicIsOpen(openTo, 'Work') || topicIsOpen(openTo, 'Advice');
 }
 
 function pitchException(body, openTo) {
@@ -337,29 +508,41 @@ function pitchException(body, openTo) {
   return RESUME_OR_ROLE_ASK.test(text) || CONTACT_SHARE.test(text);
 }
 
+function personalPitchAllowed(body, openTo, ai = null) {
+  if (!topicIsOpen(openTo, 'Pitches')) return false;
+  if (FORCE_AI_SCAN.test(String(body || ''))) return false;
+  if (PITCH_TALK.test(String(body || ''))) return true;
+  return String(ai?.topic || '') === 'Pitches' || String(ai?.code || '') === 'pitch';
+}
+
 /**
  * AI-first topic gate with keyword fast-path + fallback.
  *
  * Order:
  * 1) Hard safety (empty/length/attachments/profanity/party)
  * 2) Open floor → allow
- * 3) If AI says ok → allow (conversational pass)
- * 4) If AI says pitch/spam → block (resume/role/contact exceptions on pro topics)
- * 5) If AI says off_topic → allow only when keywords/thread clearly match
- * 6) If AI missing/timeout → keywords/thread decide
+ * 3) Closed topic → block, even if the model says ok
+ * 4) If AI says ok and names an open topic (or no closed topic) → allow
+ * 5) If AI says pitch/spam → block, except job/resume asks or an allowed pitch
+ * 6) If AI says off_topic → allow only when keywords/thread clearly match an open topic
+ * 7) If AI missing/timeout → keywords/thread decide
  */
 export function gateNoteBody(body, openTo, ai = null, peerName = null, recent = []) {
-  const open =
-    String(openTo || '').trim() || 'Catch-up, Opportunities, Work';
+  const open = resolvedOpenTo(openTo);
   const heur = heuristicCheck(body, open);
   if (!heur.ok) {
     if (heur.code === 'off_topic') {
-      return { ok: false, code: 'off_topic', error: offTopicError(peerName, open) };
+      return { ok: false, code: 'off_topic', error: offTopicError(peerName, open, 'Invite') };
     }
     return { ok: false, code: heur.code, error: heur.reason };
   }
   if (isOpenFloor(open)) {
     return { ok: true, code: 'ok', error: '' };
+  }
+
+  const closed = closedTopicHit(body, open);
+  if (closed) {
+    return { ok: false, code: 'off_topic', error: offTopicError(peerName, open, closed) };
   }
 
   const keywordOk = keywordTopicOk(body, open, recent);
@@ -381,21 +564,39 @@ export function gateNoteBody(body, openTo, ai = null, peerName = null, recent = 
       : { ok: false, code: 'off_topic', error: offTopicError(peerName, open) };
   }
 
-  // AI allows → pass (this is the conversational path).
-  if (ai.ok) {
+  const aiTopic = String(ai.topic || '').trim();
+  const aiTopicOpen = OPEN_TO_IDS.includes(aiTopic) && topicIsOpen(open, aiTopic);
+
+  // Model may allow a note only when it names a topic the recipient has open.
+  // Keywords can still rescue a plain ok that did not name a closed topic.
+  if (ai.ok && aiTopicOpen) {
     return { ok: true, code: 'ok', error: '' };
+  }
+  if (ai.ok && !aiTopic && keywordOk) {
+    return { ok: true, code: 'ok', error: '' };
+  }
+  if (ai.ok && aiTopic && !aiTopicOpen) {
+    return { ok: false, code: 'off_topic', error: offTopicError(peerName, open, aiTopic) };
   }
 
   const code = String(ai.code || 'off_topic').toLowerCase();
 
-  // Hard spam / mass pitch — keywords cannot override (except resume/role on pro topics).
-  if (code === 'pitch' || code === 'spam') {
-    if (code === 'pitch' && pitchException(body, open)) {
+  // Model blocked but named a topic the recipient has open: the Open to list wins.
+  if (!ai.ok && aiTopicOpen && code === 'off_topic' && !forceScan) {
+    return { ok: true, code: 'ok', error: '' };
+  }
+
+  // Hard spam stays blocked. A personal pitch can pass only when Pitches is on.
+  if (code === 'pitch' || code === 'spam' || forceScan) {
+    if (code !== 'spam' && !forceScan && pitchException(body, open)) {
+      return { ok: true, code: 'ok', error: '' };
+    }
+    if (code !== 'spam' && !forceScan && personalPitchAllowed(body, open, ai)) {
       return { ok: true, code: 'ok', error: '' };
     }
     return {
       ok: false,
-      code,
+      code: forceScan ? 'spam' : code,
       error: pitchSpamError(peerName, open, ai),
     };
   }
@@ -407,7 +608,7 @@ export function gateNoteBody(body, openTo, ai = null, peerName = null, recent = 
   return {
     ok: false,
     code: code || 'off_topic',
-    error: offTopicError(peerName, open),
+    error: offTopicError(peerName, open, aiTopic && !aiTopicOpen ? aiTopic : null),
   };
 }
 
@@ -416,16 +617,34 @@ export async function aiCheck({ body, topic, recent, peerName }) {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) return null;
   const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
-  const system = `Gate one short Circle Pulse note. Open to = allowed topics (ANY one is enough): Catch up, Professional opportunities, Work, Events, Advice.
-ALLOW: greetings/catch-up; role/job/fit talk + resume/CV/background asks when Opportunities or Work is on; work/project questions; event invites only if Events on; advice questions; short acks ("thanks","sure","sounds good"); natural follow-ups that continue Recent; email/phone/LinkedIn shares.
-BLOCK only: party/dating/nightlife when Events off; clear mass pitch / fundraising / crypto spam; notes that fit NONE of Open to.
-Never mark resume/background/role questions as pitch when Opportunities or Work is selected.
-JSON only: {"ok":true|false,"code":"ok"|"off_topic"|"pitch"|"spam","reason":"max 80 chars"}`;
+  const open = resolvedOpenTo(topic);
+  const system = `You gate one short Circle Pulse note.
+Pulse is a warm reach-out between people who already know each other. It is not open chat, not a feed, and not cold outreach.
+The recipient's Open to list is the only authority. A topic that is listed is open. A topic that is not listed is closed. Friendliness does not open a closed topic.
+If the draft is mainly about a closed topic, set ok false and code off_topic, even when the sentence is polite.
+If the draft fits a listed topic, set ok true. Do not call a listed topic closed. Mentoring is Advice. Putting someone’s name forward for an opening is Job-referral. Selling, or asking someone to pay for a tool, is Pitches.
+
+Topics:
+- Catch-up: hello, how are you, reconnecting, coffee or lunch with someone you know. Not a job ask, not advice, not a pitch, not an event invite.
+- Work: a question about their actual work, project, team, or craft, including how they keep a team motivated. Not hiring, not mentorship, not selling. Asking for a take on a challenge they are facing is Advice.
+- Job-referral: jobs, hiring, referrals, "put me forward", resume for a role, interview process. Not a sales pitch. If Job-referral is listed, asking who is hiring or seeking referrals is allowed.
+- Advice: asking for guidance or mentorship, "need some advice", "what would you do", "what should I do", bouncing ideas off them, or asking for tips on a challenge they are facing. Closed unless Advice is listed. Asking what they think of their own project is Work, not Advice. Work is a question about the recipient's work, not a request for tips.
+- Invite: an event, dinner, talk, or gathering invitation. Closed unless Invite is listed. Party or dating language needs Invite.
+- Pitches: offering or selling a product, service, or idea that could benefit their team. Closed unless Pitches is listed. If Pitches is listed, allow a personal pitch. Crypto, fundraising blasts, and mass spam stay blocked even if Pitches is listed.
+
+ALLOW only when the draft fits at least one listed topic, or is a short ack / natural follow-up that continues Recent without introducing a closed topic.
+If Closed topics is (none), do not block for topic reasons. Still block crypto, fundraising, and spam.
+Sharing email, phone, LinkedIn, or a resume is allowed when Job-referral, Work, or Advice is listed.
+BLOCK gibberish, closed-topic asks, and spam.
+Name the topic the draft is mainly about.
+
+JSON only: {"ok":true|false,"code":"ok"|"off_topic"|"pitch"|"spam","topic":"Catch-up"|"Work"|"Job-referral"|"Advice"|"Invite"|"Pitches"|"none","reason":"max 80 chars"}`;
   const recentLines = (recent || [])
     .slice(-4)
     .map((m) => `${m.from}: ${String(m.body || '').slice(0, 160)}`)
     .join('\n');
-  const user = `Open to: ${topic || 'Catch-up, Opportunities, Work'}
+  const user = `Open to: ${open}
+Closed topics: ${OPEN_TO_IDS.filter((id) => !topicIsOpen(open, id)).join(', ') || '(none)'}
 Peer: ${peerName || 'them'}
 Recent:
 ${recentLines || '(none)'}
@@ -436,11 +655,11 @@ Draft: ${String(body || '').slice(0, 300)}`;
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
     },
-    signal: AbortSignal.timeout(3500),
+    signal: AbortSignal.timeout(5000),
     body: JSON.stringify({
       model,
       temperature: 0,
-      max_tokens: 80,
+      max_tokens: 120,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: system },
@@ -453,9 +672,11 @@ Draft: ${String(body || '').slice(0, 300)}`;
   const content = data?.choices?.[0]?.message?.content || '{}';
   try {
     const parsed = JSON.parse(content);
+    const named = String(parsed.topic || '').trim();
     return {
       ok: !!parsed.ok,
       code: String(parsed.code || (parsed.ok ? 'ok' : 'off_topic')),
+      topic: OPEN_TO_IDS.includes(named) ? named : '',
       reason: String(parsed.reason || '').slice(0, 120),
     };
   } catch {
@@ -502,6 +723,12 @@ export async function assertCanNote(userId, peerId, introId) {
   const circle = (await areCircle(userId, peerId)) && (await areCircle(peerId, userId));
   const intro = await findIntroBetween(userId, peerId, introId);
   if (!circle && !intro) {
+    const link = await pulseLinkAllows(userId, peerId);
+    if (link.ok) return { ok: true, intro: null, circle: false, link: true, linkId: link.linkId };
+    if (link.reset) {
+      return { ok: false, code: 'link_reset', error: link.error || PULSE_LINK_RESET_ERROR };
+    }
+    if (link.error) return { ok: false, error: link.error };
     return { ok: false, error: 'Write after you’re in Circle, or after an intro opens a channel.' };
   }
   return { ok: true, intro, circle };
@@ -586,7 +813,7 @@ async function openToFor(userId) {
     `SELECT COALESCE(open_to, '') AS open_to FROM profiles WHERE user_id = $1`,
     [userId]
   );
-  return String(rows[0]?.open_to || '').trim() || 'Catch-up, Opportunities, Work';
+  return normalizeOpenTo(rows[0]?.open_to || OPEN_TO_DEFAULT);
 }
 
 export function serializeThread(thread, messages, meId, peer, extras = {}) {
@@ -603,8 +830,8 @@ export function serializeThread(thread, messages, meId, peer, extras = {}) {
     expiresAt: new Date(thread.expires_at).getTime(),
     updatedAt: thread.updated_at ? new Date(thread.updated_at).getTime() : undefined,
     peer,
-    openTo: extras.openTo || 'Catch-up, Opportunities, Work',
-    myOpenTo: extras.myOpenTo || 'Catch-up, Opportunities, Work',
+    openTo: extras.openTo || OPEN_TO_DEFAULT,
+    myOpenTo: extras.myOpenTo || OPEN_TO_DEFAULT,
     canSend,
     waitingOnThem,
     relationshipEnded: false,
@@ -628,7 +855,7 @@ function threadOpenToFor(thread, userId, profileFallback) {
       : thread.b_id === userId
         ? thread.b_open_to
         : '';
-  return String(raw || '').trim() || profileFallback;
+  return normalizeOpenTo(String(raw || '').trim() || profileFallback);
 }
 
 async function hydrateThread(thread, userId) {
@@ -678,8 +905,19 @@ export async function getThread(userId, threadId) {
   return hydrateThread(thread, userId);
 }
 
-export async function openThread(userId, peerId, introId) {
-  const gate = await assertCanNote(userId, peerId, introId);
+export async function openThread(userId, peerId, introId, linkCode) {
+  let gate = await assertCanNote(userId, peerId, introId);
+  let linkId = gate.linkId || null;
+  if (!gate.ok && linkCode) {
+    const { openPulseLink } = await import('./pulseLink.js');
+    const opened = await openPulseLink({ senderId: userId, token: linkCode });
+    if (!opened.ok) return opened;
+    if (opened.peerId !== peerId) {
+      return { ok: false, error: 'That Pulse link doesn’t match this person.' };
+    }
+    gate = { ok: true, intro: null, circle: false, link: true, linkId: opened.linkId };
+    linkId = opened.linkId;
+  }
   if (!gate.ok) return gate;
   const key = pairKey(userId, peerId);
   const { rows: existing } = await query(`SELECT * FROM note_threads WHERE pair_key = $1`, [key]);
@@ -691,7 +929,7 @@ export async function openThread(userId, peerId, introId) {
       const closedAt = thread.updated_at ? new Date(thread.updated_at).getTime() : 0;
       const introAt = gate.intro?.created_at ? new Date(gate.intro.created_at).getTime() : 0;
       const newerIntro = !!gate.intro && introAt > closedAt;
-      if (!gate.circle && !newerIntro) {
+      if (!gate.circle && !newerIntro && !gate.link) {
         const fresh = await getThread(userId, thread.id);
         return {
           ok: false,
@@ -721,6 +959,9 @@ export async function openThread(userId, peerId, introId) {
         gate.intro.id,
       ]);
     }
+    if (linkId && thread.pulse_link_id !== linkId) {
+      await query(`UPDATE note_threads SET pulse_link_id = $2 WHERE id = $1`, [thread.id, linkId]);
+    }
     // Seed per-chat Open to from profiles once (legacy rows / empty columns).
     if (!String(thread.a_open_to || '').trim() || !String(thread.b_open_to || '').trim()) {
       const [aOpen, bOpen] = await Promise.all([openToFor(thread.a_id), openToFor(thread.b_id)]);
@@ -743,8 +984,8 @@ export async function openThread(userId, peerId, introId) {
   try {
     await query(
       `INSERT INTO note_threads
-         (id, pair_key, intro_id, a_id, b_id, topic, status, expires_at, a_open_to, b_open_to)
-       VALUES ($1,$2,$3,$4,$5,$6,'open', NOW() + ($7 || ' days')::interval, $8, $9)`,
+         (id, pair_key, intro_id, a_id, b_id, topic, status, expires_at, a_open_to, b_open_to, pulse_link_id)
+       VALUES ($1,$2,$3,$4,$5,$6,'open', NOW() + ($7 || ' days')::interval, $8, $9, $10)`,
       [
         id,
         key,
@@ -755,6 +996,7 @@ export async function openThread(userId, peerId, introId) {
         String(NOTE_TTL_DAYS),
         aOpen,
         bOpen,
+        linkId,
       ]
     );
   } catch (err) {
@@ -762,7 +1004,7 @@ export async function openThread(userId, peerId, introId) {
     if (err && (err.code === '23505' || /unique|duplicate/i.test(String(err.message || '')))) {
       const { rows: raced } = await query(`SELECT * FROM note_threads WHERE pair_key = $1`, [key]);
       if (raced[0]) {
-        return openThread(userId, peerId, introId);
+        return openThread(userId, peerId, introId, linkCode);
       }
     }
     throw err;
@@ -779,7 +1021,7 @@ export async function sendMessage(userId, threadId, body) {
   }
   const thread = await maybeExpire(raw);
   if (thread.status !== 'open') {
-    return { ok: false, error: 'This conversation has ended.' };
+    return { ok: false, code: 'closed', error: 'This conversation has ended.' };
   }
   const peerId = thread.a_id === userId ? thread.b_id : thread.a_id;
   // Re-check relationship on every send (don’t rely on an old open thread alone).
@@ -813,8 +1055,7 @@ export async function sendMessage(userId, threadId, body) {
     return { ok: false, code: 'closed', error: `${peer.firstName} isn’t taking Pulse on Circle.` };
   }
   // Per-chat topics for the recipient (fallback to their profile Open to).
-  const profileOpen =
-    String(prefs.open_to || '').trim() || 'Catch-up, Opportunities, Work';
+  const profileOpen = normalizeOpenTo(prefs.open_to || OPEN_TO_DEFAULT);
   const openTo = threadOpenToFor(thread, peerId, profileOpen);
   const recent = messages.slice(-4).map((m) => ({
     from: m.from_id === userId ? 'you' : peer.firstName,
@@ -823,7 +1064,8 @@ export async function sendMessage(userId, threadId, body) {
   const draft = String(body).trim();
   // Efficient path: Open floor or clear keyword allow → skip model.
   // Otherwise AI decides topic pass/fail; keywords remain the timeout fallback.
-  const skipAi = isOpenFloor(openTo) || canFastPathAllow(draft, openTo, recent);
+  const skipAi =
+    isOpenFloor(openTo) || !!closedTopicHit(draft, openTo) || canFastPathAllow(draft, openTo, recent);
   const ai = skipAi
     ? null
     : await aiCheck({
@@ -838,6 +1080,16 @@ export async function sendMessage(userId, threadId, body) {
   }
   const mid = newId('nmsg');
   const text = String(body).trim().slice(0, NOTE_MAX);
+  if (thread.pulse_link_id && rel.link && !rel.circle && userId !== peerId) {
+    const counted = await recordPulseOnLink(thread.pulse_link_id, userId);
+    if (counted && counted.ok === false) {
+      return {
+        ok: false,
+        code: 'link_spent',
+        error: PULSE_LINK_RESET_ERROR,
+      };
+    }
+  }
   await query(`INSERT INTO note_messages (id, thread_id, from_id, body) VALUES ($1,$2,$3,$4)`, [
     mid,
     thread.id,
@@ -919,9 +1171,14 @@ export async function agentReviewGateReport(reportId) {
   if (apiKey) {
     const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
     const system = `You review Circle Pulse messages that were blocked, then flagged by the sender as a mistake.
-Circle Pulse is short, on-topic, reciprocal. Open to topics may include Catch up, Professional opportunities, Work-related discussions, Event invitations, Advice and mentorship.
-Recommend "allow" only if the draft clearly fits at least one selected Open to topic and is not a pitch, recruit spam, fundraising, dating, or a party/nightlife invite when Events is not selected.
-Catch up is checking in — not "hey let's party". Sharing email, phone, LinkedIn, or personal links is ALLOWED.
+Circle Pulse is a short warm reach-out between people who already know each other. It is not open chat.
+Open to topics are Catch up, Work, Job referral, Advice and mentorship, Invite, and Pitches.
+The recipient's Open to list is the authority. A topic that is not listed is closed, even if the note is friendly.
+Recommend "allow" only if the draft clearly fits at least one selected topic.
+Advice asks need Advice. Job or referral asks need Job referral. Invites need Invite. Selling a product or service needs Pitches.
+Catch up is checking in — not an invite, not a job ask, not advice.
+Sharing email, phone, LinkedIn, or a resume is allowed when Job referral, Work, or Advice is selected.
+Crypto, fundraising blasts, and mass spam stay blocked.
 Recommend "block" if it clearly violates those rules.
 Recommend "unsure" when judgment is close.
 Return ONLY JSON: {"verdict":"allow"|"block"|"unsure","reason":"max 140 chars","confidence":0-1}`;
@@ -1154,26 +1411,9 @@ export async function decideGateReport(reportId, { decision, note } = {}) {
   };
 }
 
-const OPEN_TO_IDS = ['Catch-up', 'Opportunities', 'Work', 'Events', 'Advice'];
-const OPEN_TO_DEFAULT = 'Catch-up, Opportunities, Work';
-
 /** Normalize Open-to chip list; keep at least one topic. Preserves Open floor. */
 export function normalizeOpenTo(raw) {
-  const floor = isOpenFloor(raw);
-  const lower = String(raw || '').toLowerCase();
-  const hits = [];
-  for (const id of OPEN_TO_IDS) {
-    if (lower.includes(id.toLowerCase())) hits.push(id);
-  }
-  // Aliases
-  if (/\bcatch/.test(lower) && !hits.includes('Catch-up')) hits.unshift('Catch-up');
-  if (/\bopportunit|\bintro/.test(lower) && !hits.includes('Opportunities')) hits.push('Opportunities');
-  if (/\bwork/.test(lower) && !hits.includes('Work')) hits.push('Work');
-  if (/\bevent/.test(lower) && !hits.includes('Events')) hits.push('Events');
-  if (/\badvice|\bmentor/.test(lower) && !hits.includes('Advice')) hits.push('Advice');
-  const ordered = OPEN_TO_IDS.filter((id) => hits.includes(id));
-  const topics = (ordered.length ? ordered : OPEN_TO_DEFAULT.split(', ')).join(', ');
-  return floor ? `Open-floor, ${topics}` : topics;
+  return resolvedOpenTo(raw);
 }
 
 /** Update what *I* accept in this Pulse (does not change the peer's prefs). */
@@ -1205,6 +1445,11 @@ export async function closeThread(userId, threadId) {
   const raw = rows[0];
   if (!raw || (raw.a_id !== userId && raw.b_id !== userId)) {
     return { ok: false, error: 'Not found' };
+  }
+  // Stranger-link Pulse: close from either side wipes the connection entirely.
+  if (raw.pulse_link_id) {
+    await destroyStrangerPulse(raw);
+    return { ok: true, destroyed: true, thread: null };
   }
   if (raw.status === 'closed') {
     const fresh = await getThread(userId, raw.id);

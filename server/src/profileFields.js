@@ -83,7 +83,7 @@ export function sanitizeProfileBody(b = {}) {
   if (has('location')) {
     const location = clamp(b.location, LIMITS.location);
     if (location.length < 2) errors.push('Location is required.');
-    else if (looksWeird(location) || HAS_URL.test(location)) errors.push('Location looks invalid.');
+    else if (HAS_URL.test(location)) errors.push('Location looks invalid.');
     else out.location = location;
   }
 
@@ -143,7 +143,7 @@ export function sanitizeProfileBody(b = {}) {
 
   if (has('dateOfBirth') || has('date_of_birth') || has('dob')) {
     const raw = scrubText(b.dateOfBirth ?? b.date_of_birth ?? b.dob ?? '');
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
     if (!m) {
       errors.push('Date of birth is required.');
     } else {
@@ -166,7 +166,7 @@ export function sanitizeProfileBody(b = {}) {
         if (!hadBirthday) age -= 1;
         if (age < 18) errors.push('You must be 18 or older to join Circle.');
         else if (age > 120) errors.push('Enter a valid date of birth.');
-        else out.dateOfBirth = raw;
+        else out.dateOfBirth = `${m[1]}-${m[2]}-${m[3]}`;
       }
     }
   }

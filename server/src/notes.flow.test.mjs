@@ -4,11 +4,11 @@
  */
 import { gateNoteBody } from './notes.js';
 
-const open = 'Catch-up, Opportunities, Work';
-const oppWork = 'Opportunities, Work';
+const open = 'Catch-up, Work, Job-referral';
+const oppWork = 'Job-referral, Work';
 const catchOnly = 'Catch-up';
 const adviceOnly = 'Advice';
-const events = 'Catch-up, Opportunities, Work, Events';
+const events = 'Catch-up, Work, Job-referral, Invite';
 
 /** @type {{ name: string, open: string, steps: { from: string, body: string, expect: boolean }[] }[]} */
 const flows = [
@@ -86,8 +86,8 @@ const flows = [
     ],
   },
   {
-    name: 'Opportunities hiring chat',
-    open: 'Opportunities',
+    name: 'Job referral hiring chat',
+    open: 'Job-referral',
     steps: [
       { from: 'a', body: 'Saw an open role that might be a fit for you', expect: true },
       { from: 'b', body: 'Interesting — tell me more', expect: true },
@@ -147,8 +147,8 @@ const flows = [
     ],
   },
   {
-    name: 'Interview follow-ups on Opportunities',
-    open: 'Opportunities',
+    name: 'Interview follow-ups on Job referral',
+    open: 'Job-referral',
     steps: [
       { from: 'a', body: 'Are you still hiring for that role?', expect: true },
       { from: 'b', body: 'Yes — what’s your background?', expect: true },
@@ -168,6 +168,24 @@ const flows = [
       { from: 'b', body: 'Would love that', expect: true },
       { from: 'a', body: 'Any open roles on your team?', expect: false },
       { from: 'a', body: 'Can I send my resume?', expect: false },
+    ],
+  },
+  {
+    name: 'Advice stays closed on the default topics',
+    open,
+    steps: [
+      { from: 'a', body: 'Hey — been a while', expect: true },
+      { from: 'b', body: 'Hey! How are you?', expect: true },
+      { from: 'a', body: 'Need some advice', expect: false },
+      { from: 'a', body: 'Could use a bit of advice', expect: false },
+      { from: 'a', body: 'What should I do?', expect: false },
+    ],
+  },
+  {
+    name: 'Pitch stays closed until Pitches is on',
+    open,
+    steps: [
+      { from: 'a', body: 'I’d love to pitch you our new tool', expect: false },
     ],
   },
 ];

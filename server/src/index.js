@@ -7,6 +7,8 @@ import { migrate, query } from './db.js';
 import {
   createSession,
   hashPassword,
+  passwordMeetsPolicy,
+  PASSWORD_REJECTED,
   newId,
   newToken,
   publicUser,
@@ -17,7 +19,6 @@ import {
   addKnownPending,
   applyReferral,
   areConnected,
-  backfillFounderConnections,
   findSurya,
   findUserByFirstName,
   getOrCreateReferralCode,
@@ -73,7 +74,15 @@ import {
   reportGateMistake,
   sendMessage,
   updateThreadOpenTo,
+  normalizeOpenTo,
 } from './notes.js';
+import {
+  ensurePulseLinkTables,
+  openPulseLink,
+  pulseLinkStatus,
+  remintPulseLink,
+  syncPulseLinkForPrivacy,
+} from './pulseLink.js';
 import { activityLog, listAccounts, productKpis } from './founderOps.js';
 import { validateIntroNote } from './introNotes.js';
 import {
@@ -366,8 +375,8 @@ app.post('/auth/signup', async (req, res) => {
       username = `${base}${phoneD.slice(-4)}`.slice(0, 20);
       if (username.length < 3) username = `m${phoneD.slice(-8)}`.slice(0, 20);
     }
-    if (password.length < 6) {
-      return res.status(400).json({ ok: false, error: 'Password must be at least 6 characters.' });
+    if (!passwordMeetsPolicy(password)) {
+      return res.status(400).json({ ok: false, error: PASSWORD_REJECTED });
     }
     if (location.length < 2) {
       return res.status(400).json({ ok: false, error: 'Enter your city.' });
@@ -463,14 +472,6 @@ app.post('/auth/signup', async (req, res) => {
         '', // no stock portrait — client shows neutral silhouette until they upload
       ]
     );
-
-    // Cold start: land founder on Known (one-way), not forced Circle — proof still required.
-    try {
-      const surya = await findSurya();
-      if (surya?.id) await addKnownLink(id, surya.id);
-    } catch (linkErr) {
-      console.error('surya known on signup failed', linkErr);
-    }
 
     // Soft-Known contacts who saved this phone → Known + notify “add them to Circle”.
     try {
@@ -624,8 +625,6 @@ app.get('/me/network', async (req, res) => {
   try {
     const user = await userFromAuth(req);
     if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
-    // Do NOT backfill founder Circle here — that blocked Known→Circle tests with Surya.
-    // New signups still auto-link once in /auth/signup.
     const network = await networkForUser(user.id, user.username);
     const circleIds = new Set((network.first || []).map((p) => p.id));
     const known = (await knownForUser(user.id)).filter((p) => !circleIds.has(p.id));
@@ -968,7 +967,7 @@ app.post('/intros', async (req, res) => {
     if (kind === 'ask_bridge' && !bridgeId) {
       return res.status(400).json({
         ok: false,
-        error: 'Pick who should introduce you — a bridge is required.',
+        error: 'Pick who should introduce you.',
       });
     }
 
@@ -1007,10 +1006,10 @@ app.post('/intros', async (req, res) => {
         ask_bridge: 'Introduction',
       };
       const bodies = {
-        ask_her_circle: `${givenName(user.name)} asked you to introduce them to ${givenName(toName)}${reason ? ` — “${reason}”` : '.'}`,
+        ask_her_circle: `${givenName(user.name)} asked you to introduce them to ${givenName(toName)}${reason ? `: “${reason}”` : '.'}`,
         offer_help: `${givenName(user.name)} offered to help${reason ? `: ${reason}` : '.'}`,
-        introduce_her: `${givenName(user.name)} would like to introduce you to ${givenName(toName)}${reason ? ` — “${reason}”` : '.'}`,
-        ask_bridge: `${givenName(user.name)} asked you to introduce them to ${givenName(toName)}${reason ? ` — “${reason}”` : '.'}`,
+        introduce_her: `${givenName(user.name)} would like to introduce you to ${givenName(toName)}${reason ? `: “${reason}”` : '.'}`,
+        ask_bridge: `${givenName(user.name)} asked you to introduce them to ${givenName(toName)}${reason ? `: “${reason}”` : '.'}`,
       };
       await insertNotification({
         userId: notifyUserId,
@@ -1132,7 +1131,7 @@ app.post('/intros/:id/respond', async (req, res) => {
       const noteCheck = validateIntroNote(req.body.note || req.body.bridgeNote || '');
       if (!noteCheck.ok) return res.status(400).json({ ok: false, error: noteCheck.error });
       const bridgeNote = noteCheck.note;
-      const noteSuffix = bridgeNote ? ` — “${bridgeNote}”` : '';
+      const noteSuffix = bridgeNote ? `: “${bridgeNote}”` : '';
 
       if (intro.kind === 'offer_help') {
         await query(
@@ -1183,7 +1182,7 @@ app.post('/intros/:id/respond', async (req, res) => {
       const noteCheck = validateIntroNote(req.body.note || req.body.targetNote || '');
       if (!noteCheck.ok) return res.status(400).json({ ok: false, error: noteCheck.error });
       const targetNote = noteCheck.note;
-      const thanksSuffix = targetNote ? ` — “${targetNote}”` : '';
+      const thanksSuffix = targetNote ? `: “${targetNote}”` : '';
 
       await query(
         `UPDATE intro_requests
@@ -1255,7 +1254,7 @@ app.put('/me/profile', async (req, res) => {
     const bio = has('bio') ? f.bio ?? null : null;
     const photo = has('photo') ? f.photo ?? null : null;
     const interests = has('interests') ? f.interests ?? [] : null;
-    const openTo = has('openTo') || has('open_to') ? f.openTo ?? null : null;
+    const openTo = has('openTo') || has('open_to') ? normalizeOpenTo(f.openTo ?? '') : null;
     const dateOfBirth =
       has('dateOfBirth') || has('date_of_birth') || has('dob') ? f.dateOfBirth ?? null : null;
     const privacy = b.privacy && typeof b.privacy === 'object' ? b.privacy : null;
@@ -1369,6 +1368,7 @@ app.put('/me/privacy', async (req, res) => {
       'shareProfessionalConnections',
       'ghostToSecond',
       'allowWrites',
+      'allowPulseLink',
     ];
     const patch = {};
     for (const k of allowed) {
@@ -1392,6 +1392,9 @@ app.put('/me/privacy', async (req, res) => {
       `UPDATE profiles SET privacy = $2::jsonb, updated_at = NOW() WHERE user_id = $1`,
       [user.id, JSON.stringify(next)]
     );
+    if (typeof patch.allowPulseLink === 'boolean') {
+      await syncPulseLinkForPrivacy(user.id, patch.allowPulseLink === true);
+    }
     res.json({ ok: true, privacy: next });
   } catch (err) {
     console.error(err);
@@ -1458,6 +1461,27 @@ app.post('/contacts/match', async (req, res) => {
         });
       }
     }
+    const matchedIds = matches.map((m) => m.userId);
+    const addedYou = new Set();
+    if (matchedIds.length) {
+      const { rows } = await query(
+        `SELECT k.user_id
+         FROM known_links k
+         WHERE k.person_id = $1
+           AND k.user_id = ANY($2::text[])
+           AND NOT EXISTS (
+             SELECT 1 FROM known_links mine
+             WHERE mine.user_id = $1 AND mine.person_id = k.user_id
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM connections c
+             WHERE c.user_id = $1 AND c.person_id = k.user_id
+           )`,
+        [user.id, matchedIds]
+      );
+      for (const r of rows) addedYou.add(r.user_id);
+    }
+    for (const m of matches) m.addedYou = addedYou.has(m.userId);
     res.json({ ok: true, matches });
   } catch (err) {
     console.error(err);
@@ -1516,6 +1540,19 @@ app.post('/known', async (req, res) => {
       if (await areConnected(user.id, personId)) {
         return res.json({ ok: true, mode: 'circle', personId, alreadyConnected: true });
       }
+      const knownHit = await query(
+        `SELECT 1 FROM known_links WHERE user_id = $1 AND person_id = $2 LIMIT 1`,
+        [user.id, personId]
+      );
+      if (knownHit.rows[0]) {
+        return res.json({
+          ok: true,
+          mode: 'link',
+          personId,
+          name: exists.rows[0].name,
+          alreadyKnown: true,
+        });
+      }
       await addKnownLink(user.id, personId);
       const promo = await promoteMutualKnown(user.id, personId);
       if (promo.connected) {
@@ -1553,6 +1590,19 @@ app.post('/known', async (req, res) => {
           alreadyConnected: true,
         });
       }
+      const knownHit = await query(
+        `SELECT 1 FROM known_links WHERE user_id = $1 AND person_id = $2 LIMIT 1`,
+        [user.id, hit.id]
+      );
+      if (knownHit.rows[0]) {
+        return res.json({
+          ok: true,
+          mode: 'link',
+          personId: hit.id,
+          name: hit.name,
+          alreadyKnown: true,
+        });
+      }
       await addKnownLink(user.id, hit.id);
       const promo = await promoteMutualKnown(user.id, hit.id);
       if (promo.connected) {
@@ -1566,6 +1616,13 @@ app.post('/known', async (req, res) => {
         });
       }
       return res.json({ ok: true, mode: 'link', personId: hit.id, name: hit.name });
+    }
+    const pendingHit = await query(
+      `SELECT 1 FROM known_pending WHERE user_id = $1 AND phone_key = $2 LIMIT 1`,
+      [user.id, key]
+    );
+    if (pendingHit.rows[0]) {
+      return res.json({ ok: true, mode: 'pending', phoneKey: key, alreadyKnown: true });
     }
     await addKnownPending(user.id, phone, name);
     return res.json({ ok: true, mode: 'pending', phoneKey: key });
@@ -1583,10 +1640,20 @@ app.delete('/known/:personId', async (req, res) => {
     if (!personId || personId === user.id) {
       return res.status(400).json({ ok: false, error: 'Cannot remove that person.' });
     }
-    await query(`DELETE FROM known_links WHERE user_id = $1 AND person_id = $2`, [
-      user.id,
-      personId,
-    ]);
+    const localOnly = personId.startsWith('contact:') || personId.startsWith('invite:');
+    if (!localOnly) {
+      await query(`DELETE FROM known_links WHERE user_id = $1 AND person_id = $2`, [
+        user.id,
+        personId,
+      ]);
+    }
+    const phoneKey = knownPhoneKey(String(req.query.phone || req.body?.phone || ''));
+    if (phoneKey.length >= 10) {
+      await query(`DELETE FROM known_pending WHERE user_id = $1 AND phone_key = $2`, [
+        user.id,
+        phoneKey,
+      ]);
+    }
     res.json({ ok: true });
   } catch (err) {
     console.error(err);
@@ -1871,7 +1938,10 @@ async function handleOtpVerify(req, res) {
       await query(`UPDATE users SET phone = $1 WHERE id = $2`, [phoneE164, user.id]);
     }
     const password = String(req.body.password || '');
-    if (password.length >= 6) {
+    if (password) {
+      if (!passwordMeetsPolicy(password)) {
+        return res.status(400).json({ ok: false, error: PASSWORD_REJECTED });
+      }
       await query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [
         hashPassword(password, user.id),
         user.id,
@@ -1914,8 +1984,8 @@ app.post('/auth/forgot', async (req, res) => {
 app.post('/auth/reset', async (req, res) => {
   const token = String(req.body.token || '').trim();
   const password = String(req.body.password || '');
-  if (password.length < 6) {
-    return res.status(400).json({ ok: false, error: 'Password must be at least 6 characters.' });
+  if (!passwordMeetsPolicy(password)) {
+    return res.status(400).json({ ok: false, error: PASSWORD_REJECTED });
   }
   const { rows } = await query(
     `SELECT * FROM password_resets WHERE token = $1 AND expires_at > NOW()`,
@@ -1942,6 +2012,7 @@ async function boot() {
   await migrate();
   await ensureConnectTables();
   await ensureNoteTables();
+  await ensurePulseLinkTables();
   await ensurePushTables().catch((err) => console.warn('push tables', err));
   await ensureBugTables().catch((err) => console.warn('bug tables', err));
   await expireInactiveThreads().catch((err) => console.warn('expire notes', err));
@@ -1949,25 +2020,6 @@ async function boot() {
     void expireInactiveThreads().catch(() => {});
   }, 60 * 60 * 1000);
   await healConnectionSymmetry().catch((err) => console.warn('heal connections', err));
-  // Do not mass-link every user ↔ founder on boot — that undid Remove from Circle.
-  // Opt-in only: FOUNDER_CIRCLE_BACKFILL=1 (legacy cold-start; prefer Known + proof).
-  if (String(process.env.FOUNDER_CIRCLE_BACKFILL || '').trim() === '1') {
-    try {
-      const surya = await findSurya();
-      if (!surya) {
-        console.warn('Surya Khanna account not found — skip circle backfill');
-      } else {
-        const result = await backfillFounderConnections();
-        const nimish = await findUserByFirstName('Nimish');
-        if (nimish?.id) await unlinkUsers(surya.id, nimish.id);
-        console.log(
-          `FOUNDER_CIRCLE_BACKFILL: ${surya.username || surya.name}; linked=${result.linked}`
-        );
-      }
-    } catch (err) {
-      console.error('surya backfill failed', err);
-    }
-  }
   app.listen(PORT, () => {
     console.log(`circle-api listening on ${PORT}`);
   });
@@ -1994,7 +2046,6 @@ app.post('/connect/phrase/activate', async (req, res) => {
     const result = await activatePhrase({
       user,
       theirPhrase: req.body.theirPhrase,
-      myPhrase: req.body.myPhrase,
       myName: req.body.myName || user.name,
     });
     if (!result.ok) return res.status(result.status || 400).json({ ok: false, error: result.error });
@@ -2115,13 +2166,90 @@ app.get('/notes', async (req, res) => {
   }
 });
 
+async function handlePulseLinkStatus(req, res) {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const status = await pulseLinkStatus(user.id);
+    res.json({
+      ok: true,
+      enabled: !!status.enabled,
+      token: status.token || null,
+      code: status.token || null,
+      used: status.used || 0,
+      limit: status.limit || 5,
+      spent: !!status.spent,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not load Pulse link.' });
+  }
+}
+
+async function handlePulseLinkRemint(req, res) {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const result = await remintPulseLink(user.id, req.body?.limit ?? req.body?.seats);
+    if (!result.ok) {
+      return res.status(400).json({ ok: false, error: result.error });
+    }
+    res.json({
+      ok: true,
+      enabled: true,
+      token: result.token,
+      code: result.token,
+      used: result.used || 0,
+      limit: result.limit || 5,
+      spent: false,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not refresh Pulse link.' });
+  }
+}
+
+async function handlePulseLinkOpen(req, res) {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const code = String(req.body?.code || req.body?.token || req.body?.linkCode || '');
+    const result = await openPulseLink({ senderId: user.id, token: code });
+    if (!result.ok) {
+      return res.status(400).json({
+        ok: false,
+        error: result.error,
+        code: result.code || undefined,
+      });
+    }
+    res.json({
+      ok: true,
+      peerId: result.peerId,
+      peerName: result.peerName,
+      linkId: result.linkId,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not open Pulse link.' });
+  }
+}
+
+// Client calls GET /me/pulse-link and POST /pulse-link/open. Aliases keep both prefixes valid.
+app.get('/me/pulse-link', handlePulseLinkStatus);
+app.get('/pulse-link', handlePulseLinkStatus);
+app.post('/me/pulse-link/remint', handlePulseLinkRemint);
+app.post('/pulse-link/remint', handlePulseLinkRemint);
+app.post('/pulse-link/open', handlePulseLinkOpen);
+app.post('/me/pulse-link/open', handlePulseLinkOpen);
+
 app.post('/notes', async (req, res) => {
   try {
     const user = await userFromAuth(req);
     if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
     const peerId = String(req.body.peerId || '');
     const introId = req.body.introId ? String(req.body.introId) : '';
-    const result = await openThread(user.id, peerId, introId);
+    const linkCode = String(req.body.linkCode || req.body.code || '').trim();
+    const result = await openThread(user.id, peerId, introId, linkCode);
     if (!result.ok) {
       return res.status(400).json({
         ok: false,
@@ -2343,7 +2471,7 @@ app.post('/notes/:id/close', async (req, res) => {
     if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
     const result = await closeThread(user.id, req.params.id);
     if (!result.ok) return res.status(404).json({ ok: false, error: result.error });
-    res.json({ ok: true, thread: result.thread });
+    res.json({ ok: true, destroyed: !!result.destroyed, thread: result.thread || null });
   } catch (err) {
     console.error(err);
     res.status(500).json({ ok: false, error: 'Could not close chat.' });

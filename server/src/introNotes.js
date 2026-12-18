@@ -23,10 +23,10 @@ export function validateIntroNote(raw, { required = false } = {}) {
     return { ok: true, note: '' };
   }
   if (ATTACHMENT.test(note)) {
-    return { ok: false, error: 'Keep notes text-only — no links or attachments.' };
+    return { ok: false, error: 'Notes are text only. No links.' };
   }
   if (PROFANITY.test(note)) {
-    return { ok: false, error: 'Keep it respectful — that language isn’t allowed.' };
+    return { ok: false, error: 'Please keep it respectful.' };
   }
   return { ok: true, note };
 }

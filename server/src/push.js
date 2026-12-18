@@ -44,6 +44,7 @@ export async function removePushToken(userId, token) {
 }
 
 function deepLinkFor({ action, askId, personId }) {
+  if (action === 'pulse_link') return '/privacy-settings';
   if (askId && String(askId).startsWith('note_')) return `/pulse/${askId}`;
   if (action === 'note' && personId) {
     const introQ =
@@ -73,7 +74,9 @@ export function parseNotificationPrefs(raw) {
 }
 
 export function notificationCategory({ action, askId } = {}) {
-  if ((askId && String(askId).startsWith('note_')) || action === 'note') return 'notes';
+  if ((askId && String(askId).startsWith('note_')) || action === 'note' || action === 'pulse_link') {
+    return 'notes';
+  }
   if (action === 'connect' || action === 'invite_confirm') return 'newConnections';
   return 'intros';
 }

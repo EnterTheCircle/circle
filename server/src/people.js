@@ -14,7 +14,7 @@ const COLORS = ['#A78BFA', '#67E8F9', '#34D399', '#F9A8D4', '#FDBA74', '#93C5FD'
 
 /**
  * Match keys for the existing Surya Khanna account in Postgres.
- * Never used to create a new user — only to find the real row for Circle links.
+ * Never used to create a new user — founder lookup only.
  */
 export const SURYA = {
   name: 'Surya Khanna',
@@ -463,7 +463,7 @@ export async function resolveKnownPendingOnSignup(newUserId, phoneRaw, joinerNam
       await insertNotification({
         userId: row.user_id,
         title: `${first} joined Circle`,
-        body: `${first} is on Circle now. Save them as Known — if they save you too, you’re both in Circle.`,
+        body: `${first} is on Circle now. Add them to Known. If they add you too, you’re in Circle.`,
         personId: newUserId,
         action: 'connect',
       });
@@ -519,30 +519,6 @@ export async function findUserByFirstName(firstName) {
     [name]
   );
   return rows[0] || null;
-}
-
-/** Link every member ↔ existing Surya so he is in every Circle (and they appear in his). */
-export async function backfillFounderConnections() {
-  const surya = await findSurya();
-  if (!surya) return { linked: 0, suryaId: null, missing: true };
-  const { rows } = await query(
-    `SELECT id FROM users
-     WHERE id <> $1
-       AND COALESCE(phone, '') NOT IN (
-         '+12125551001', '+12125551002', '2125551001', '2125551002',
-         '+15555228243', '5555228243',
-         '+15554787672', '5554787672',
-         '+15556106679', '5556106679'
-       )
-       AND LOWER(COALESCE(username, '')) NOT IN ('arjunsim1001', 'nimishtester1002')`,
-    [surya.id]
-  );
-  let linked = 0;
-  for (const r of rows) {
-    await linkUsers(r.id, surya.id);
-    linked += 1;
-  }
-  return { linked, suryaId: surya.id };
 }
 
 /** If someone lists `userId`, list them back (and the reverse). */

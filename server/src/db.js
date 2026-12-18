@@ -132,7 +132,8 @@ export async function migrate() {
     ALTER TABLE profiles ADD COLUMN IF NOT EXISTS pronouns TEXT NOT NULL DEFAULT '';
     ALTER TABLE profiles ADD COLUMN IF NOT EXISTS privacy JSONB NOT NULL DEFAULT '{}'::jsonb;
     ALTER TABLE profiles ADD COLUMN IF NOT EXISTS notification_prefs JSONB NOT NULL DEFAULT '{"newConnections":true,"intros":true,"notes":true}'::jsonb;
-    ALTER TABLE profiles ADD COLUMN IF NOT EXISTS open_to TEXT NOT NULL DEFAULT 'Catch-up, Opportunities, Work';
+    ALTER TABLE profiles ADD COLUMN IF NOT EXISTS open_to TEXT NOT NULL DEFAULT 'Catch-up, Work, Job-referral';
+    ALTER TABLE profiles ALTER COLUMN open_to SET DEFAULT 'Catch-up, Work, Job-referral';
     ALTER TABLE profiles ADD COLUMN IF NOT EXISTS date_of_birth TEXT NOT NULL DEFAULT '';
     ALTER TABLE intro_requests ADD COLUMN IF NOT EXISTS bridge_note TEXT NOT NULL DEFAULT '';
     ALTER TABLE intro_requests ADD COLUMN IF NOT EXISTS target_note TEXT NOT NULL DEFAULT '';
