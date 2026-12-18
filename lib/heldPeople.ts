@@ -1,5 +1,8 @@
 /** Phone + id checks so Known / Circle adds stay one-way and unique. */
 
+/** Known is capped so the orbit stays smooth on device. */
+export const MAX_KNOWN = 200;
+
 export function phoneKey10(raw?: string | null): string {
   let d = String(raw || '').replace(/\D/g, '');
   if (!d) return '';

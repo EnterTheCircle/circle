@@ -10,7 +10,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Glyph } from '@/components/Glyph';
@@ -76,6 +76,27 @@ export default function ConnectScreen() {
   const [pulseBusy, setPulseBusy] = useState(false);
   const [pulseSeats, setPulseSeats] = useState(5);
   const [refreshGlow] = useState(() => new Animated.Value(0));
+  const [addedYouIds, setAddedYouIds] = useState<string[]>([]);
+  const addedYouCount = useMemo(() => {
+    const held = new Set(knownPeople.map((p) => p.id));
+    return addedYouIds.filter((id) => !held.has(id)).length;
+  }, [addedYouIds, knownPeople]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!apiEnabled || demoMode) return;
+      let live = true;
+      void (async () => {
+        const token = (await getApiToken()) || undefined;
+        if (!token) return;
+        const res = await api.knownBy(token);
+        if (live && res.ok && res.people) setAddedYouIds(res.people.map((p) => p.userId));
+      })();
+      return () => {
+        live = false;
+      };
+    }, [demoMode])
+  );
 
   useEffect(() => {
     if (!promptKnown) {
@@ -303,6 +324,7 @@ export default function ConnectScreen() {
             glow={promptKnown}
             pulse={knownPulse}
             cta="Open contacts"
+            badge={addedYouCount}
             onPress={() =>
               router.push({
                 pathname: '/connect-contacts',
@@ -488,7 +510,9 @@ function PathCard({
   glow,
   pulse,
   muted,
+  badge,
 }: {
+  badge?: number;
   tone: 'known' | 'circle' | 'pulse';
   icon: keyof typeof Ionicons.glyphMap;
   eyebrow: string;
@@ -524,6 +548,14 @@ function PathCard({
           style={({ pressed }) => [styles.cardCta, { borderColor: accent + '66' }, pressed && { opacity: 0.88 }]}
         >
           <Text style={[styles.cardCtaTxt, { color: accent }]}>{cta}</Text>
+          {badge ? (
+            <View
+              style={styles.ctaBadge}
+              accessibilityLabel={`${badge} ${badge === 1 ? 'person' : 'people'} added you`}
+            >
+              <Text style={styles.ctaBadgeTxt}>{badge > 99 ? '99+' : String(badge)}</Text>
+            </View>
+          ) : null}
           <Ionicons name="arrow-forward" size={16} color={accent} />
         </Pressable>
       ) : null}
@@ -643,6 +675,20 @@ const styles = StyleSheet.create({
   cardCtaTxt: {
     fontFamily: Fonts.sansSemi,
     fontSize: 14,
+  },
+  ctaBadge: {
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    backgroundColor: '#E5484D',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ctaBadgeTxt: {
+    color: '#FFFFFF',
+    fontFamily: Fonts.sansBold,
+    fontSize: 11,
   },
   circleMethods: { gap: 8 },
   methodChip: {

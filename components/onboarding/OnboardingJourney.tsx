@@ -97,7 +97,7 @@ export function OnboardingJourney({ mode }: { mode: 'first' | 'replay' }) {
   const d = useCallback((ms: number) => (reduce ? 1 : ms), [reduce]);
 
   // Geometry
-  const sheetH = Math.round(Math.min(H * 0.5, 460));
+  const sheetH = Math.round(Math.min(H * 0.43, 400));
   const stageTop = insets.top + 52;
   const stageH = H - sheetH - stageTop;
   const cx = W / 2;
@@ -143,6 +143,14 @@ export function OnboardingJourney({ mode }: { mode: 'first' | 'replay' }) {
   const dotOp = useAV(0);
   const exit = useAV(1);
   const scan = useAV(0);
+  const focus = useAV(0);
+  const hintBob = useAV(0);
+  const [moreBelow, setMoreBelow] = useState(false);
+  const scrollBox = useRef({ layout: 0, content: 0, y: 0 });
+  const measureMore = () => {
+    const { layout, content, y } = scrollBox.current;
+    setMoreBelow(layout > 0 && content - layout - y > 12);
+  };
 
   const [chapter, setChapter] = useState<Chapter>('reveal');
   const [revealReady, setRevealReady] = useState(false);
@@ -175,6 +183,52 @@ export function OnboardingJourney({ mode }: { mode: 'first' | 'replay' }) {
   const pop = (x: number, y: number, color: string) => {
     setBurst({ x, y, key: Date.now(), color });
   };
+
+  /** Dim the sheet while the orbit plays a beat, so the eye goes up to the Circle. */
+  const spotlight = (holdMs: number) => {
+    if (reduce) return;
+    focus.stopAnimation();
+    Animated.sequence([
+      Animated.timing(focus, {
+        toValue: 1,
+        duration: 180,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.delay(holdMs),
+      Animated.timing(focus, {
+        toValue: 0,
+        duration: 320,
+        easing: Easing.inOut(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]).start();
+  };
+
+  useEffect(() => {
+    if (!moreBelow || reduce) {
+      hintBob.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(hintBob, {
+          toValue: 1,
+          duration: 700,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(hintBob, {
+          toValue: 0,
+          duration: 700,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [moreBelow, reduce, hintBob]);
 
   // Glow loop
   useEffect(() => {
@@ -273,6 +327,7 @@ export function OnboardingJourney({ mode }: { mode: 'first' | 'replay' }) {
     }).start(() => {
       switching.current = false;
       sheetScroll.current?.scrollTo({ y: 0, animated: false });
+      scrollBox.current.y = 0;
       setChapter(next);
       flip.setValue(1);
       progFill.setValue(0);
@@ -419,6 +474,7 @@ export function OnboardingJourney({ mode }: { mode: 'first' | 'replay' }) {
   const addToKnown = () => {
     if (knownStep) return;
     hapticLight();
+    spotlight(2000);
     setKnownStep(1);
     setGlowAt(null);
     Animated.spring(maya, {
@@ -444,6 +500,7 @@ export function OnboardingJourney({ mode }: { mode: 'first' | 'replay' }) {
   const simulateScan = () => {
     if (circleStep) return;
     hapticLight();
+    spotlight(1500);
     setCircleStep(1);
     scan.setValue(0);
     Animated.timing(scan, {
@@ -476,6 +533,7 @@ export function OnboardingJourney({ mode }: { mode: 'first' | 'replay' }) {
   const generateLink = () => {
     if (pulseLinked) return;
     hapticLight();
+    spotlight(800);
     setPulseLinked(true);
     Animated.spring(alex, {
       toValue: 1,
@@ -500,6 +558,7 @@ export function OnboardingJourney({ mode }: { mode: 'first' | 'replay' }) {
   const showReach = () => {
     if (discoverShown) return;
     hapticLight();
+    spotlight(1500);
     setDiscoverShown(true);
     const s0 = seats[0];
     const t = second[0];
@@ -956,19 +1015,36 @@ export function OnboardingJourney({ mode }: { mode: 'first' | 'replay' }) {
             ],
           }}
         >
+          <Animated.View
+            style={{
+              flex: 1,
+              opacity: focus.interpolate({ inputRange: [0, 1], outputRange: [1, 0.32] }),
+            }}
+          >
           <ScrollView
             ref={sheetScroll}
             style={{ flex: 1 }}
             contentContainerStyle={styles.sheetBody}
             showsVerticalScrollIndicator={false}
             bounces={false}
+            scrollEventThrottle={32}
+            onLayout={(e) => {
+              scrollBox.current.layout = e.nativeEvent.layout.height;
+              measureMore();
+            }}
+            onContentSizeChange={(_, h) => {
+              scrollBox.current.content = h;
+              measureMore();
+            }}
+            onScroll={(e) => {
+              scrollBox.current.y = e.nativeEvent.contentOffset.y;
+              measureMore();
+            }}
           >
             {chapter === 'known' ? (
               <>
                 <Text style={styles.h1}>Start with people you know.</Text>
-                <Text style={styles.lead}>
-                  Your private list. If they add you too, you both move into Circle.
-                </Text>
+                <Text style={styles.lead}>When they add you back, you’re both in Circle.</Text>
                 <View style={styles.contactRow}>
                   <Initials text="MC" photo={FACES.maya} ring={knownStep === 2 ? GREEN : GREY} />
                   <View style={{ flex: 1 }}>
@@ -999,10 +1075,6 @@ export function OnboardingJourney({ mode }: { mode: 'first' | 'replay' }) {
                     />
                   )}
                 </View>
-                <View style={styles.legend}>
-                  <LegendDot color={GREY} dashed label="Known: you added them" />
-                  <LegendDot color={GREEN} label="Circle: you both did" />
-                </View>
                 {knownStep === 2 ? (
                   <Success color={GREEN} text="You’re now in each other’s Circle." />
                 ) : null}
@@ -1012,9 +1084,7 @@ export function OnboardingJourney({ mode }: { mode: 'first' | 'replay' }) {
             {chapter === 'circle' ? (
               <>
                 <Text style={styles.h1}>Met in person? Connect instantly.</Text>
-                <Text style={styles.lead}>
-                  Scan a QR code or share a live phrase. You’re in each other’s Circle instantly.
-                </Text>
+                <Text style={styles.lead}>Scan a QR or swap a phrase.</Text>
                 <View style={styles.tiles}>
                   <View style={styles.tile}>
                     <Ionicons name="qr-code-outline" size={32} color={Colors.text} />
@@ -1081,10 +1151,7 @@ export function OnboardingJourney({ mode }: { mode: 'first' | 'replay' }) {
             {chapter === 'pulse' ? (
               <>
                 <Text style={styles.h1}>Let new people message you.</Text>
-                <Text style={styles.lead}>
-                  Share a link. People message you only about topics you allow, and never land in
-                  Known or Circle.
-                </Text>
+                <Text style={styles.lead}>Share a link. Only topics you allow get through.</Text>
 
                 <View style={styles.linkRow}>
                   <Ionicons name="link" size={16} color={CYAN} />
@@ -1133,7 +1200,7 @@ export function OnboardingJourney({ mode }: { mode: 'first' | 'replay' }) {
                       ))}
                     </View>
 
-                    <Text style={styles.hint}>Alex found your link. See what gets through:</Text>
+                    <Text style={styles.hint}>Try it as Alex:</Text>
 
                     {pulseOk || pulseBlocked ? (
                       <View style={styles.chat}>
@@ -1206,13 +1273,7 @@ export function OnboardingJourney({ mode }: { mode: 'first' | 'replay' }) {
                     ) : null}
 
                     {pulseOk && pulseBlocked ? (
-                      <>
-                        <View style={styles.facts}>
-                          <Fact icon="repeat" text="2 messages in a row, then they wait" />
-                          <Fact icon="close-circle-outline" text="Close any chat" />
-                        </View>
-                        <Success color={CYAN} text="Your conversations. Your boundaries." />
-                      </>
+                      <Success color={CYAN} text="Your conversations. Your boundaries." />
                     ) : null}
                   </>
                 ) : null}
@@ -1259,7 +1320,6 @@ export function OnboardingJourney({ mode }: { mode: 'first' | 'replay' }) {
             {chapter === 'intros' ? (
               <>
                 <Text style={styles.h1}>Turn connections into opportunities.</Text>
-                <Text style={styles.lead}>Warm introductions through people you trust.</Text>
                 <PillGlide
                   items={[
                     { key: 'received', label: 'Received' },
@@ -1304,6 +1364,22 @@ export function OnboardingJourney({ mode }: { mode: 'first' | 'replay' }) {
               </View>
             ) : null}
           </ScrollView>
+          {moreBelow ? (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.moreHint,
+                {
+                  transform: [
+                    { translateY: hintBob.interpolate({ inputRange: [0, 1], outputRange: [0, 4] }) },
+                  ],
+                },
+              ]}
+            >
+              <Ionicons name="chevron-down" size={18} color="rgba(244,240,232,0.42)" />
+            </Animated.View>
+          ) : null}
+          </Animated.View>
 
           <View style={styles.footer}>
             {chapter === 'finish' ? (
@@ -1669,20 +1745,6 @@ function Initials({ text, ring, photo }: { text: string; ring: string; photo?: s
   );
 }
 
-function LegendDot({ color, label, dashed }: { color: string; label: string; dashed?: boolean }) {
-  return (
-    <View style={styles.legendItem}>
-      <View
-        style={[
-          styles.legendRing,
-          { borderColor: color, borderStyle: dashed ? 'dashed' : 'solid' },
-        ]}
-      />
-      <Text style={styles.legendTxt}>{label}</Text>
-    </View>
-  );
-}
-
 function LayerRow({
   color,
   title,
@@ -1704,15 +1766,6 @@ function LayerRow({
       />
       <Text style={styles.layerTitle}>{title}</Text>
       <Text style={styles.layerBody}>{body}</Text>
-    </View>
-  );
-}
-
-function Fact({ icon, text }: { icon: keyof typeof Ionicons.glyphMap; text: string }) {
-  return (
-    <View style={styles.fact}>
-      <Ionicons name={icon} size={13} color={Colors.textSecondary} />
-      <Text style={styles.factTxt}>{text}</Text>
     </View>
   );
 }
@@ -1935,6 +1988,11 @@ const styles = StyleSheet.create({
   progDone: { backgroundColor: 'rgba(214,180,119,0.55)' },
   progNow: { backgroundColor: Colors.accent, borderRadius: 2 },
   sheetBody: { gap: 10, paddingBottom: 10 },
+  moreHint: {
+    position: 'absolute',
+    bottom: 2,
+    alignSelf: 'center',
+  },
   footer: {
     paddingTop: 10,
     borderTopWidth: StyleSheet.hairlineWidth,

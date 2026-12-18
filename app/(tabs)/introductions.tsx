@@ -250,6 +250,7 @@ function IntroductionsNative() {
     showToast,
   } = useApp();
   const [tab, setTab] = useState<'received' | 'sent' | 'pulse'>('received');
+  const [pillTab, setPillTab] = useState(tab);
   const [shareIntro, setShareIntro] = useState<IntroRequest | null>(null);
   const [shareBusy, setShareBusy] = useState(false);
   const [noteIntro, setNoteIntro] = useState<IntroRequest | null>(null);
@@ -479,11 +480,12 @@ function IntroductionsNative() {
       <TabHeader title="Intros" />
 
       <PillGlide
-        value={tab}
+        value={pillTab}
         onChange={(next) => {
           hapticLight();
-          setTab(next);
+          setPillTab(next);
         }}
+        onSettle={setTab}
         items={[
           { key: 'received', label: 'Received', count: tabCount('received') },
           { key: 'sent', label: 'Sent', count: tabCount('sent') },

@@ -27,8 +27,23 @@ import {
   type ContactsAccessPrivileges,
   type DeviceContact,
 } from '@/lib/deviceContacts';
-import { phoneKey10 } from '@/lib/heldPeople';
+import { MAX_KNOWN, phoneKey10 } from '@/lib/heldPeople';
 type MatchInfo = { userId: string; name: string; email?: string; phoneKey?: string; addedYou?: boolean };
+type KnownBy = { userId: string; name: string; phoneKey?: string };
+type AddedRow = {
+  key: string;
+  userId: string;
+  name: string;
+  firstName: string;
+  contact?: DeviceContact;
+};
+const MATCH_CHUNK = 200;
+
+function chunks<T>(list: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
 
 /**
  * Contacts → multi-select Known (default).
@@ -37,7 +52,7 @@ type MatchInfo = { userId: string; name: string; email?: string; phoneKey?: stri
 export default function ConnectContactsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { confirmAddKnownPeople, heldAs, showToast, updateAccount, account } = useApp();
+  const { confirmAddKnownPeople, heldAs, showToast, updateAccount, account, knownPeople } = useApp();
 
   const [loading, setLoading] = useState(true);
   const [permission, setPermission] = useState<'granted' | 'denied' | 'undetermined'>('undetermined');
@@ -50,6 +65,7 @@ export default function ConnectContactsScreen() {
   const [busy, setBusy] = useState(false);
   const [addingBackId, setAddingBackId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
+  const [knownBy, setKnownBy] = useState<KnownBy[]>([]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -64,19 +80,31 @@ export default function ConnectContactsScreen() {
     }
     if (res.error) showToast(res.error);
 
-    if (res.permission === 'granted' && res.contacts.length && apiEnabled) {
-      const emails = Array.from(
-        new Set(res.contacts.flatMap((c) => c.emails).filter(Boolean))
-      ).slice(0, 200);
+    const token = apiEnabled ? (await getApiToken()) || undefined : undefined;
+    if (token) {
+      void api.knownBy(token).then((r) => {
+        if (r.ok && r.people) setKnownBy(r.people);
+      });
+    }
+    if (res.permission === 'granted' && res.contacts.length && token) {
+      const emails = Array.from(new Set(res.contacts.flatMap((c) => c.emails).filter(Boolean)));
       const phones = Array.from(
         new Set(
           res.contacts.flatMap((c) => c.phones).filter((p) => String(p).replace(/\D/g, '').length >= 10)
         )
-      ).slice(0, 200);
+      );
       if (emails.length || phones.length) {
-        const token = (await getApiToken()) || undefined;
-        const matched = await api.matchContacts({ emails, phones }, token);
-        if (matched.ok && matched.matches) {
+        const emailChunks = chunks(emails, MATCH_CHUNK);
+        const phoneChunks = chunks(phones, MATCH_CHUNK);
+        const calls = Math.max(emailChunks.length, phoneChunks.length);
+        const results = await Promise.all(
+          Array.from({ length: calls }, (_, i) =>
+            api.matchContacts({ emails: emailChunks[i] || [], phones: phoneChunks[i] || [] }, token)
+          )
+        );
+        const all = results.flatMap((r) => (r.ok && r.matches ? r.matches : []));
+        const matched = { ok: true, matches: all };
+        if (matched.ok && matched.matches.length) {
           const byEmail: Record<string, MatchInfo> = {};
           const byPhone: Record<string, MatchInfo> = {};
           for (const m of matched.matches) {
@@ -152,19 +180,39 @@ export default function ConnectContactsScreen() {
     [account.phone, heldAs, matches]
   );
 
-  const addedYou = useMemo(
-    () =>
-      filtered.filter((c) => {
-        if (heldFor(c)) return false;
-        return !!matches[c.id]?.addedYou;
-      }),
-    [filtered, heldFor, matches]
-  );
-  const addedYouIds = useMemo(() => new Set(addedYou.map((c) => c.id)), [addedYou]);
+  const knownByIds = useMemo(() => new Set(knownBy.map((k) => k.userId)), [knownBy]);
+
+  /** Everyone who put you in Known, contacts first, then members not in your phone. */
+  const addedYou = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const rows: AddedRow[] = [];
+    const seen = new Set<string>();
+    for (const c of filtered) {
+      const m = matches[c.id];
+      if (!m || heldFor(c)) continue;
+      if (!m.addedYou && !knownByIds.has(m.userId)) continue;
+      if (seen.has(m.userId)) continue;
+      seen.add(m.userId);
+      rows.push({ key: c.id, userId: m.userId, name: c.name, firstName: c.firstName, contact: c });
+    }
+    for (const k of knownBy) {
+      if (seen.has(k.userId) || heldAs(k.userId, k.phoneKey ? [k.phoneKey] : [])) continue;
+      if (q && !k.name.toLowerCase().includes(q)) continue;
+      seen.add(k.userId);
+      const first = k.name.trim().split(/\s+/)[0] || k.name;
+      rows.push({ key: `u:${k.userId}`, userId: k.userId, name: k.name, firstName: first });
+    }
+    return rows;
+  }, [filtered, matches, heldFor, knownBy, knownByIds, heldAs, query]);
+  const addedYouUserIds = useMemo(() => new Set(addedYou.map((r) => r.userId)), [addedYou]);
 
   const mainList = useMemo(
-    () => filtered.filter((c) => !addedYouIds.has(c.id)),
-    [filtered, addedYouIds]
+    () =>
+      filtered.filter((c) => {
+        const m = matches[c.id];
+        return !(m && addedYouUserIds.has(m.userId));
+      }),
+    [filtered, matches, addedYouUserIds]
   );
 
   const selectable = useMemo(
@@ -177,10 +225,16 @@ export default function ConnectContactsScreen() {
     [selectable, selected]
   );
   const selectedCount = selectedList.length;
-  const allSelected = selectable.length > 0 && selectedCount === selectable.length;
+  const room = Math.max(0, MAX_KNOWN - knownPeople.length);
+  const allTarget = Math.min(selectable.length, room);
+  const allSelected = allTarget > 0 && selectedCount >= allTarget;
 
   const toggle = (c: DeviceContact) => {
     if (heldFor(c)) return;
+    if (!selected[c.id] && selectedCount >= room) {
+      showToast(`Known holds ${MAX_KNOWN} people`);
+      return;
+    }
     setSelected((prev) => {
       const next = { ...prev };
       if (next[c.id]) delete next[c.id];
@@ -194,9 +248,14 @@ export default function ConnectContactsScreen() {
       setSelected({});
       return;
     }
+    if (!room) {
+      showToast(`Known is full · ${MAX_KNOWN} people max`);
+      return;
+    }
     const next: Record<string, true> = {};
-    for (const c of selectable) next[c.id] = true;
+    for (const c of selectable.slice(0, room)) next[c.id] = true;
     setSelected(next);
+    if (selectable.length > room) showToast(`Selected ${room} · Known holds ${MAX_KNOWN}`);
   };
 
   const peopleFromContacts = (list: DeviceContact[]) =>
@@ -205,20 +264,30 @@ export default function ConnectContactsScreen() {
       return contactToPerson(c, match?.userId);
     });
 
-  const onAddBack = async (c: DeviceContact) => {
+  const onAddBack = async (row: AddedRow) => {
     if (busy || addingBackId) return;
-    const match = matches[c.id];
-    if (!match?.userId) return;
-    setAddingBackId(c.id);
+    setAddingBackId(row.key);
     setNotice('');
     try {
-      const n = await confirmAddKnownPeople(peopleFromContacts([c]));
+      const contact: DeviceContact = row.contact || {
+        id: row.key,
+        name: row.name,
+        firstName: row.firstName,
+        lastName: '',
+        emails: [],
+        phones: [],
+      };
+      const n = await confirmAddKnownPeople([contactToPerson(contact, row.userId)]);
       if (n > 0) {
-        setMatches((prev) => {
-          const current = prev[c.id];
-          if (!current) return prev;
-          return { ...prev, [c.id]: { ...current, addedYou: false } };
-        });
+        setKnownBy((prev) => prev.filter((k) => k.userId !== row.userId));
+        if (row.contact) {
+          const id = row.contact.id;
+          setMatches((prev) => {
+            const current = prev[id];
+            if (!current) return prev;
+            return { ...prev, [id]: { ...current, addedYou: false } };
+          });
+        }
         return;
       }
       const message = 'Could not add them back';
@@ -246,8 +315,9 @@ export default function ConnectContactsScreen() {
       const n = await confirmAddKnownPeople(peopleFromContacts(withPhoneOrMatch));
       if (n > 0) {
         setSelected({});
-        showToast(`Added ${n} to Known`);
-        router.dismissTo('/(tabs)');
+        showToast(`Adding ${n} to Known`);
+        if (router.canDismiss()) router.dismissAll();
+        router.navigate('/(tabs)');
         return;
       }
       const message = 'Those contacts are already in Known or Circle';
@@ -338,9 +408,9 @@ export default function ConnectContactsScreen() {
                   <View style={styles.addedBlock}>
                     <Text style={styles.addedTitle}>Added you</Text>
                     {addedYou.map((item) => {
-                      const saving = addingBackId === item.id;
+                      const saving = addingBackId === item.key;
                       return (
-                        <View key={item.id} style={styles.addedRow}>
+                        <View key={item.key} style={styles.addedRow}>
                           <View style={styles.avatar}>
                             <Text style={styles.avatarTxt}>
                               {(item.firstName[0] || '?').toUpperCase()}
@@ -430,14 +500,16 @@ export default function ConnectContactsScreen() {
           {selectedCount > 0 ? (
             <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 12) }]}>
               {notice ? <Text style={styles.notice}>{notice}</Text> : null}
-              <Text style={styles.barCount}>{busy ? 'Saving…' : `${selectedCount} selected`}</Text>
+              <Text style={styles.barCount}>
+                {`${selectedCount} selected · ${Math.max(0, room - selectedCount)} spots left`}
+              </Text>
               <View style={styles.barActions}>
                 <Pressable
                   style={[styles.barBtn, styles.barBtnPrimary]}
                   onPress={() => void onAddKnown()}
                   disabled={busy}
                 >
-                  <Text style={styles.barBtnPrimaryTxt}>{busy ? 'Saving…' : 'Add to Known'}</Text>
+                  <Text style={styles.barBtnPrimaryTxt}>Add to Known</Text>
                 </Pressable>
               </View>
             </View>

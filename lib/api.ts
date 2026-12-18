@@ -361,6 +361,10 @@ export const api = {
       token,
       body: JSON.stringify(body),
     }),
+  knownBy: (token?: string) =>
+    request<{ people: { userId: string; name: string; phoneKey?: string }[] }>('/me/known-by', {
+      token,
+    }),
   softKnown: (
     body: { personId?: string; phone?: string; name?: string },
     token?: string

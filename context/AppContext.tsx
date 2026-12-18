@@ -40,7 +40,7 @@ import { getApiToken, getSession, signOut as authSignOut } from '@/lib/circleAut
 import { api, apiEnabled, type NoteThreadDto } from '@/lib/api';
 import { claimLiveWord, getIdentityId, normalizeWord } from '@/lib/identityCode';
 import { hapticSuccess, hapticWarning } from '@/lib/feedback';
-import { heldLayerFor, phoneKey10, type HeldLayer } from '@/lib/heldPeople';
+import { heldLayerFor, MAX_KNOWN, phoneKey10, type HeldLayer } from '@/lib/heldPeople';
 import { isShareablePhoto, toShareablePhoto } from '@/lib/avatars';
 import { validateIntroNote } from '@/lib/introNote';
 import { normalizeDobIso } from '@/lib/dob';
@@ -60,6 +60,9 @@ import {
   pendingIntroAskMessage,
 } from '@/lib/introGate';
 
+const KNOWN_DRIP_BATCH = 6;
+const KNOWN_DRIP_MS = 220;
+const KNOWN_SAVE_CONCURRENCY = 4;
 const ONBOARDING_KEY = 'mycircle.onboarding.v1';
 const PROFILE_KEY = 'mycircle.profile.v1';
 const PRIVACY_KEY = 'mycircle.privacy.v1';
@@ -2103,26 +2106,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const confirmAddKnownPeople = useCallback(
     async (people: Person[]) => {
       const ownPhone = phoneKey10(account.phone);
-      const picks = people
-        .filter(
-          (p) =>
-            p?.id &&
-            p.name?.trim() &&
-            !alreadyHeld(p) &&
-            !(ownPhone && phoneKey10(p.pendingPhone) === ownPhone)
-        )
-        .slice(0, 100)
-        .map((p) => ({
-          ...p,
-          degree: 1 as const,
-          layer: 'known' as const,
-          source: 'contacts' as const,
-          howWeMet: p.howWeMet || 'Contacts',
-        }));
-      if (!picks.length) return 0;
+      const eligible = people.filter(
+        (p) =>
+          p?.id &&
+          p.name?.trim() &&
+          !alreadyHeld(p) &&
+          !(ownPhone && phoneKey10(p.pendingPhone) === ownPhone)
+      );
+      if (!eligible.length) return 0;
+      const room = Math.max(0, MAX_KNOWN - knownPeopleRef.current.length);
+      if (!room) {
+        showToast(`Known is full · ${MAX_KNOWN} people max`);
+        return 0;
+      }
+      if (eligible.length > room) {
+        showToast(`Known holds ${MAX_KNOWN} · added the first ${room}`);
+      }
+      const picks = eligible.slice(0, room).map((p) => ({
+        ...p,
+        degree: 1 as const,
+        layer: 'known' as const,
+        source: 'contacts' as const,
+        howWeMet: p.howWeMet || 'Contacts',
+      }));
       picks.forEach((p) => clearKnownRemoved(p));
-      const nextPeople = [...picks, ...knownPeopleRef.current];
-      const nextRecords: ConnectionRecord[] = [
+      const pickIds = new Set(picks.map((p) => p.id));
+      persistRecords([
         ...picks.map((p) => ({
           personId: p.id,
           layer: 'known' as const,
@@ -2131,87 +2140,108 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           metAt: Date.now(),
           source: 'contacts' as const,
         })),
-        ...connectionRecordsRef.current.filter((r) => !picks.some((p) => p.id === r.personId)),
-      ];
-      persistKnown(nextPeople);
-      persistRecords(nextRecords);
+        ...connectionRecordsRef.current.filter((r) => !pickIds.has(r.personId)),
+      ]);
+
+      // Drip into the orbit a few at a time so bubbles float in instead of one heavy rebuild.
+      const dripped = new Promise<void>((resolve) => {
+        let i = 0;
+        const step = () => {
+          const batch = picks.slice(i, i + KNOWN_DRIP_BATCH);
+          i += KNOWN_DRIP_BATCH;
+          const have = new Set(knownPeopleRef.current.map((p) => p.id));
+          persistKnown([...batch.filter((p) => !have.has(p.id)), ...knownPeopleRef.current]);
+          if (i < picks.length) setTimeout(step, KNOWN_DRIP_MS);
+          else resolve();
+        };
+        step();
+      });
+
       if (demoMode || !apiEnabled) return picks.length;
 
-      knownSaveInFlightRef.current += 1;
-      try {
-        const token = (await getApiToken()) || undefined;
-        if (!token) {
-          showToast('Sign in to save Known');
-          return 0;
-        }
-        let saved = 0;
-        let circled = 0;
-        let failed = 0;
-        for (const p of picks) {
-          const isLocal = p.id.startsWith('contact:') || p.id.startsWith('invite:');
-          const res = await api.softKnown(
-            {
-              personId: isLocal ? undefined : p.id,
-              phone: p.pendingPhone,
-              name: p.name,
-            },
-            token
-          );
-          if (!res.ok) {
-            failed += 1;
-            continue;
+      // Server saves run in the background; the screen never waits on them.
+      void (async () => {
+        knownSaveInFlightRef.current += 1;
+        try {
+          const token = (await getApiToken()) || undefined;
+          if (!token) {
+            showToast('Sign in to save Known');
+            return;
           }
-          if (res.alreadyKnown) {
-            if (res.personId && res.personId !== p.id) {
-              persistKnown([
-                {
-                  ...p,
-                  id: res.personId,
-                  name: res.name || p.name,
-                  layer: 'known',
-                  degree: 1,
-                },
-                ...knownPeopleRef.current.filter((row) => row.id !== p.id && row.id !== res.personId),
-              ]);
+          type Outcome = { p: (typeof picks)[number]; res: Awaited<ReturnType<typeof api.softKnown>> };
+          const outcomes: Outcome[] = [];
+          let next = 0;
+          const worker = async () => {
+            while (next < picks.length) {
+              const p = picks[next++];
+              const isLocal = p.id.startsWith('contact:') || p.id.startsWith('invite:');
+              const res = await api.softKnown(
+                { personId: isLocal ? undefined : p.id, phone: p.pendingPhone, name: p.name },
+                token
+              );
+              outcomes.push({ p, res });
             }
-            continue;
-          }
-          if (res.mode === 'circle' && res.alreadyConnected && res.personId) {
-            persistKnown(
-              knownPeopleRef.current.filter((row) => row.id !== p.id && row.id !== res.personId)
-            );
-            continue;
-          }
-          saved += 1;
-          if (res.mode === 'circle' && res.personId) {
-            circled += 1;
-            landCircleFromKnown(res.personId, res.name || p.name, p.id, { quiet: true });
-          } else if (res.personId && res.personId !== p.id) {
-            persistKnown([
-              {
+          };
+          await Promise.all(
+            Array.from({ length: Math.min(KNOWN_SAVE_CONCURRENCY, picks.length) }, worker)
+          );
+          await dripped;
+
+          let failed = 0;
+          let circled = 0;
+          const drop = new Set<string>();
+          const remap = new Map<string, Person>();
+          for (const { p, res } of outcomes) {
+            if (!res.ok) {
+              failed += 1;
+              continue;
+            }
+            if (res.mode === 'circle' && res.personId) {
+              drop.add(p.id);
+              drop.add(res.personId);
+              if (!res.alreadyConnected) {
+                circled += 1;
+                landCircleFromKnown(res.personId, res.name || p.name, p.id, { quiet: true });
+              }
+              continue;
+            }
+            if (res.personId && res.personId !== p.id) {
+              remap.set(p.id, {
                 ...p,
                 id: res.personId,
                 name: res.name || p.name,
                 layer: 'known',
                 degree: 1,
-              },
-              ...knownPeopleRef.current.filter((row) => row.id !== p.id && row.id !== res.personId),
-            ]);
+              });
+            }
           }
+          if (drop.size || remap.size) {
+            const seen = new Set<string>();
+            const merged: Person[] = [];
+            for (const row of knownPeopleRef.current) {
+              if (drop.has(row.id)) continue;
+              const out = remap.get(row.id) || row;
+              if (seen.has(out.id)) continue;
+              seen.add(out.id);
+              merged.push(out);
+            }
+            persistKnown(merged);
+          }
+          void refreshNetwork();
+          if (failed) {
+            showToast(failed === 1 ? 'One contact didn’t save' : `${failed} contacts didn’t save`);
+          } else if (circled === 1) {
+            hapticSuccess();
+            showToast('Mutual Known · now in Circle');
+          } else if (circled > 1) {
+            hapticSuccess();
+            showToast(`${circled} mutual Knowns · now in Circle`);
+          }
+        } finally {
+          knownSaveInFlightRef.current = Math.max(0, knownSaveInFlightRef.current - 1);
         }
-        if (failed) {
-          showToast(failed === 1 ? 'One contact didn’t save' : `${failed} contacts didn’t save`);
-        } else if (circled === 1) {
-          hapticSuccess();
-          showToast('Mutual Known · now in Circle');
-        } else if (circled > 1) {
-          hapticSuccess();
-          showToast(`${circled} mutual Knowns · now in Circle`);
-        }
-        return saved;
-      } finally {
-        knownSaveInFlightRef.current = Math.max(0, knownSaveInFlightRef.current - 1);
-      }
+      })();
+      return picks.length;
     },
     [persistKnown, persistRecords, demoMode, landCircleFromKnown, refreshNetwork, showToast, account.phone, clearKnownRemoved]
   );

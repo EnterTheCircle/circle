@@ -257,11 +257,14 @@ export function PillGlide<T extends string>({
   items,
   value,
   onChange,
+  onSettle,
   style,
 }: {
   items: PillItem<T>[];
   value: T;
   onChange: (next: T) => void;
+  /** Fires once the thumb lands, so heavy content can swap in without stalling the glide. */
+  onSettle?: (next: T) => void;
   style?: StyleProp<ViewStyle>;
 }) {
   const [widths, setWidths] = useState<number[]>(() => items.map(() => 0));
@@ -284,28 +287,29 @@ export function PillGlide<T extends string>({
     const width = widths[index] || 0;
     const left = leftFor(index);
     if (!width) return;
+    const key = items[index]?.key;
     if (!measured.current) {
       measured.current = true;
       x.setValue(left);
       w.setValue(width);
+      if (key) onSettle?.(key);
       return;
     }
+    const glide = { duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: false };
     Animated.parallel([
-      Animated.spring(x, { toValue: left, friction: 8, tension: 120, useNativeDriver: false }),
-      Animated.spring(w, { toValue: width, friction: 8, tension: 120, useNativeDriver: false }),
-      Animated.sequence([
-        Animated.timing(stretch, {
-          toValue: 1.14,
-          duration: 90,
-          useNativeDriver: false,
-        }),
-        Animated.spring(stretch, {
-          toValue: 1,
-          friction: 6,
-          tension: 180,
-          useNativeDriver: false,
-        }),
-      ]),
+      Animated.timing(x, { toValue: left, ...glide }),
+      Animated.timing(w, { toValue: width, ...glide }),
+    ]).start(({ finished }) => {
+      if (finished && key) onSettle?.(key);
+    });
+    Animated.sequence([
+      Animated.timing(stretch, { toValue: 1.08, duration: 90, useNativeDriver: false }),
+      Animated.timing(stretch, {
+        toValue: 1,
+        duration: 170,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: false,
+      }),
     ]).start();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index, widths.join('|')]);

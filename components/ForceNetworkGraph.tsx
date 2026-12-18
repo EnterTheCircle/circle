@@ -32,6 +32,7 @@ import {
 import { Colors, Fonts } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { avatarSource } from '@/lib/avatars';
+import { MAX_KNOWN } from '@/lib/heldPeople';
 import { orbitFirstLabel } from '@/lib/inputLimits';
 import { isKnownPathPerson, layerIsKnown, ORBIT_LAYER_RING } from '@/lib/orbitVisual';
 
@@ -271,6 +272,7 @@ function liveRootPeople(
       directs: networkFirst.map((p) => ({ ...p, degree: 1 as const, layer: 'circle' as const })),
       known: knownPeople
         .filter((p) => !circleIds.has(p.id))
+        .slice(0, MAX_KNOWN)
         .map((p) => ({ ...p, degree: 1 as const, layer: 'known' as const })),
     };
   }
@@ -389,6 +391,9 @@ function emptySeatPerson(i: number): Person {
 
 /** Dense-orbit art direction. Constellation won the side-by-side; depth stays available here. */
 const DENSE_LOOK: 'constellation' | 'depth' = 'constellation';
+/** Larger than the widest overlap distance (You + Circle face + gap). */
+const REPEL_CELL = 176;
+const DRIFT_MAX_NODES = 48;
 
 const R_CIRCLE = 128;
 const KNOWN_RING_RADII = [208, 268, 328];
@@ -884,6 +889,10 @@ export function ForceNetworkGraph({
     moved: boolean;
   } | null>(null);
   const pinnedIdsRef = useRef<Set<string>>(new Set());
+  const celebrateRef = useRef(celebrateId);
+  /** Set when Home's dive commits, so the root bloom eases the lens back out. */
+  const settleHomeRef = useRef(false);
+  const exitingRef = useRef(false);
 
   if (!drillId && drillExtra.length) {
     setDrillExtra([]);
@@ -999,7 +1008,9 @@ export function ForceNetworkGraph({
       easing: Easing.out(Easing.quad),
       useNativeDriver: NATIVE,
     }).start();
-    if (drillId) {
+    const settleHome = settleHomeRef.current;
+    settleHomeRef.current = false;
+    if (drillId || settleHome) {
       // The dive left us zoomed on the tapped face; hold that over the new center, then ease out.
       const ax = vw / 2;
       const ay = orbitAnchorY(vh, bottomReserve);
@@ -1087,7 +1098,58 @@ export function ForceNetworkGraph({
     });
   };
 
+  /** Home: same dive as opening someone — zoom onto you, then your orbit blooms back. */
   const exitDrill = () => {
+    if (exitingRef.current) return;
+    if (reduceMotion) {
+      exitDrillNow();
+      return;
+    }
+    const sim = simRef.current;
+    const me = sim?.nodes.find((n) => n.id === 'me') || sim?.nodes.find((n) => n.degree === 0);
+    if (!me) {
+      exitDrillNow();
+      return;
+    }
+    exitingRef.current = true;
+    pendingDrillRef.current = null;
+    activeIdsRef.current = new Set([me.id]);
+    interactUntilRef.current = nowMs() + DIVE_MS + 300;
+    sim?.nodes.forEach((n) => {
+      n.vx = 0;
+      n.vy = 0;
+    });
+    const c = camRef.current;
+    const ax = vw / 2;
+    const ay = orbitAnchorY(vh, bottomReserve);
+    const px = ax + (drawX(me) - c.x) * c.scale;
+    const py = ay + (drawY(me) - c.y) * c.scale;
+    camAnimRef.current = null;
+    lens.tx.setValue(ax - DIVE_SCALE * px);
+    lens.ty.setValue(ay - DIVE_SCALE * py);
+    lens.p.setValue(0);
+    Animated.timing(lens.p, {
+      toValue: 1,
+      duration: DIVE_MS,
+      easing: Easing.inOut(Easing.cubic),
+      useNativeDriver: false,
+    }).start(({ finished }) => {
+      exitingRef.current = false;
+      if (!finished) {
+        lens.p.setValue(0);
+        return;
+      }
+      settleHomeRef.current = true;
+      activeIdsRef.current = null;
+      selectedIdRef.current = 'me';
+      setSelectedId('me');
+      interactUntilRef.current = nowMs() + 400;
+      setDrillId(null);
+      onFocusPerson?.(mePerson || ME);
+    });
+  };
+
+  const exitDrillNow = () => {
     const cx = world / 2;
     const cy = world / 2;
     pendingDrillRef.current = null;
@@ -1171,6 +1233,19 @@ export function ForceNetworkGraph({
 
       const soft = holding ? 0.12 : 1;
       const V_CAP = 2.2;
+      // Idle drift re-renders every frame; big orbits rest once settled so panning stays smooth.
+      const drift = !drillId && nodes.length <= DRIFT_MAX_NODES;
+
+      // Bucket by cell so each bubble only checks its neighbors (overlap range < one cell).
+      const grid = new Map<number, number[]>();
+      for (let i = 0; i < nodes.length; i++) {
+        const a = nodes[i];
+        if (a.empty) continue;
+        const key = Math.floor(a.x / REPEL_CELL) * 4096 + Math.floor(a.y / REPEL_CELL);
+        const bucket = grid.get(key);
+        if (bucket) bucket.push(i);
+        else grid.set(key, [i]);
+      }
 
       for (let i = 0; i < nodes.length; i++) {
         const a = nodes[i];
@@ -1181,9 +1256,15 @@ export function ForceNetworkGraph({
           a.vy += (cy - a.y) * 0.012 * soft;
         }
 
-        for (let j = i + 1; j < nodes.length; j++) {
+        const gx = Math.floor(a.x / REPEL_CELL);
+        const gy = Math.floor(a.y / REPEL_CELL);
+        for (let ox = -1; ox <= 1; ox++) {
+          for (let oy = -1; oy <= 1; oy++) {
+            const bucket = grid.get((gx + ox) * 4096 + (gy + oy));
+            if (!bucket) continue;
+            for (const j of bucket) {
+          if (j <= i) continue;
           const b = nodes[j];
-          if (b.empty) continue;
           const dx = b.x - a.x;
           const dy = b.y - a.y;
           const dist = Math.hypot(dx, dy) || 0.01;
@@ -1198,13 +1279,17 @@ export function ForceNetworkGraph({
             b.vx += nx * push;
             b.vy += ny * push;
           }
+            }
+          }
         }
       }
 
+      const live = new Map<string, SimNode>();
+      for (const n of nodes) live.set(n.id, n);
       edges.forEach((e) => {
         if (e.kind === 3) return; // empty seats stay put
-        const a = nodes.find((n) => n.id === e.a);
-        const b = nodes.find((n) => n.id === e.b);
+        const a = live.get(e.a);
+        const b = live.get(e.b);
         if (!a || !b || a.empty || b.empty) return;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
@@ -1238,7 +1323,7 @@ export function ForceNetworkGraph({
           n.vy = 0;
           return;
         }
-        if (!drillId && n.degree !== 0) {
+        if (drift && n.degree !== 0) {
           const phase = hash(n.id) * 0.017;
           n.vx += Math.sin(now / 1500 + phase) * 0.018;
           n.vy += Math.cos(now / 1750 + phase) * 0.016;
@@ -1263,7 +1348,7 @@ export function ForceNetworkGraph({
         );
       });
 
-      if (maxV > 0.01 || holding || camAnimRef.current || !drillId) {
+      if (maxV > 0.02 || holding || camAnimRef.current || drift || celebrateRef.current) {
         setTick((x) => x + 1);
       }
     };
@@ -1366,6 +1451,7 @@ export function ForceNetworkGraph({
   useLayoutEffect(() => {
     onNodePressRef.current = onNodePress;
     drillIdRef.current = drillId;
+    celebrateRef.current = celebrateId;
   });
 
   /** Raw responders (not PanResponder) — claim before the pinch layer can. */
@@ -1429,8 +1515,6 @@ export function ForceNetworkGraph({
     },
   });
 
-  const sorted = [...nodes].sort((a, b) => a.z - b.z);
-  const t = tick * 0.032;
   /** Wraps a bubble's contents so it pops in on the UI thread while the orbit blooms. */
   const popIn = (id: string, children: React.ReactNode) => {
     const v = bloom?.pops[id];
@@ -1482,6 +1566,480 @@ export function ForceNetworkGraph({
     return () => loop.stop();
   }, [promptKnown, knownPulse]);
   const egoNode = nodes.find((n) => n.degree === 0) || (drillId ? byId[drillId] : byId.me) || null;
+  const zoomedIn = cam.scale >= 0.72;
+  const orbitDense =
+    !drillId && nodes.reduce((c, n) => c + (n.degree === 1 && !n.empty ? 1 : 0), 0) >= 12;
+  // Pan/pinch only move the parent transform; bubbles redraw on sim ticks, not on every camera frame.
+  const layer = useMemo(() => {
+    const sorted = [...nodes].sort((a, b) => a.z - b.z);
+    const t = tick * 0.032;
+    return (
+      <>
+            <Animated.View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { opacity: edgeFade }]}
+            >
+              <Svg width={world} height={world} style={StyleSheet.absoluteFill} pointerEvents="none">
+                <Defs>
+                  <RadialGradient id="nebulaWarm" cx="50%" cy="50%" r="50%">
+                    <Stop offset="0%" stopColor="#E4C98A" stopOpacity="0.16" />
+                    <Stop offset="55%" stopColor="#8A6A3A" stopOpacity="0.05" />
+                    <Stop offset="100%" stopColor="#8A6A3A" stopOpacity="0" />
+                  </RadialGradient>
+                  <RadialGradient id="nebulaCool" cx="50%" cy="50%" r="50%">
+                    <Stop offset="0%" stopColor="#7E93A8" stopOpacity="0.12" />
+                    <Stop offset="62%" stopColor="#314252" stopOpacity="0.05" />
+                    <Stop offset="100%" stopColor="#314252" stopOpacity="0" />
+                  </RadialGradient>
+                </Defs>
+                {/* Sparse starfield — quiet constellation. */}
+                {stars.map((s, i) => (
+                  <Circle
+                    key={`st-${i}`}
+                    cx={s.x}
+                    cy={s.y}
+                    r={s.r}
+                    fill="#F4F0E8"
+                    opacity={s.o * 0.35}
+                  />
+                ))}
+
+                {false &&
+                !drillId &&
+                orbitDense &&
+                egoNode ? (
+                  <>
+                    <Circle
+                      cx={egoNode.x}
+                      cy={egoNode.y}
+                      r={DENSE_LOOK === 'constellation' ? 210 : 188}
+                      fill={DENSE_LOOK === 'constellation' ? 'url(#nebulaWarm)' : 'url(#nebulaCool)'}
+                      opacity={DENSE_LOOK === 'constellation' ? 0.9 : 0.35}
+                    />
+                    <Circle
+                      cx={egoNode.x + (DENSE_LOOK === 'depth' ? Math.sin(t * 0.35) * 6 : 0)}
+                      cy={egoNode.y}
+                      r={DENSE_LOOK === 'constellation' ? 292 : 268}
+                      fill="url(#nebulaCool)"
+                      opacity={DENSE_LOOK === 'constellation' ? 0.85 : 0.55}
+                    />
+                  </>
+                ) : null}
+
+                {edges.map((e, i) => {
+                  const a = byId[e.a];
+                  const b = byId[e.b];
+                  if (!a || !b) return null;
+                  // Hide edges to frozen nodes during transition so the web doesn't thrash visually.
+                  const len = Math.hypot(drawX(b) - drawX(a), drawY(b) - drawY(a)) || 1;
+                  const ux = (drawX(b) - drawX(a)) / len;
+                  const uy = (drawY(b) - drawY(a)) / len;
+                  // Clear name pills too, but never trim more than the gap between the two faces.
+                  const ra = Math.min(edgeTrim(a, ux, uy), len * 0.45);
+                  const rb = Math.min(edgeTrim(b, -ux, -uy), len * 0.45);
+                  if (frozen && (!frozen.has(a.id) || !frozen.has(b.id))) {
+                    return (
+                      <Path
+                        key={`fe-${i}`}
+                        d={spokePath(drawX(a), drawY(a), ra, drawX(b), drawY(b), rb, 0.08)}
+                        stroke="rgba(156,163,175,0.25)"
+                        strokeWidth={0.7}
+                        strokeDasharray="3 7"
+                        fill="none"
+                        opacity={0.12}
+                      />
+                    );
+                  }
+                  const hot = !!highlightId && (a.id === highlightId || b.id === highlightId);
+                  const celebrating =
+                    !!celebrateId &&
+                    ((a.id === celebrateId && (b.id === 'me' || b.degree === 0)) ||
+                      (b.id === celebrateId && (a.id === 'me' || a.degree === 0)));
+                  const blip = celebrating ? 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(t * 7.5)) : 1;
+                  const isDirect = e.kind === 1;
+                  const isEmptySpoke = e.kind === 3;
+                  // Mockup: Circle spokes are straight; Known/empty stay soft curves.
+                  const bend = isDirect
+                    ? 0
+                    : isEmptySpoke
+                      ? 0.02
+                      : 0.08 + Math.sin(t * 0.35 + i) * 0.012;
+                  const spoke = spokePath(drawX(a), drawY(a), ra, drawX(b), drawY(b), rb, bend);
+                  return (
+                    <React.Fragment key={`fe-${i}`}>
+                      <Path
+                        d={spoke}
+                        stroke={
+                          isDirect && !isEmptySpoke
+                            ? ORBIT_LAYER_RING.circle
+                            : ORBIT_LAYER_RING.known
+                        }
+                        strokeWidth={
+                          celebrating
+                            ? 2.4 + blip * 0.5
+                            : hot && isDirect
+                              ? 2.2
+                              : isEmptySpoke
+                                ? 0.9
+                                : isDirect
+                                  ? 1.35
+                                  : 0.85
+                        }
+                        // Circle = solid. Known + empty seats = dashed grey.
+                        {...(!isDirect
+                          ? { strokeDasharray: isEmptySpoke ? '2 6' : '3 6' }
+                          : { strokeDasharray: '0' })}
+                        fill="none"
+                        opacity={
+                          celebrating
+                            ? blip
+                            : orbitDense
+                                ? hot
+                                  ? 0.55
+                                  : isDirect
+                                    ? 0.12
+                                    : 0.06
+                                : hot && isDirect
+                                  ? 0.9
+                                  : isEmptySpoke
+                                    ? 0.28
+                                    : isDirect
+                                      ? 0.58
+                                      : Math.max(0.14, 0.32 - knownPeople.length * 0.006)
+                        }
+                        strokeLinecap="round"
+                      />
+                    </React.Fragment>
+                  );
+                })}
+              </Svg>
+            </Animated.View>
+
+            {sorted.map((n) => {
+              if (n.empty) {
+                const draw = 56;
+                const hit = 78;
+                const glowSize = 64;
+                const labelH = 22;
+                // Only the first empty seat glows — one clear invite cue.
+                const glowSeat = promptKnown && n.id === 'empty-seat-0';
+                const seatOpacity = glowSeat ? 1 : 0.42;
+                return (
+                  <Pressable
+                    key={n.id}
+                    onPress={() => onInvite?.()}
+                    hitSlop={12}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      glowSeat ? 'Add people you know to start your Circle' : 'Add someone'
+                    }
+                    style={[
+                      {
+                        position: 'absolute',
+                        left: drawX(n) - hit / 2,
+                        top: drawY(n) - hit / 2,
+                        width: hit,
+                        height: hit + (glowSeat ? labelH : 0),
+                        zIndex: glowSeat ? 8 : 6,
+                        alignItems: 'center',
+                        justifyContent: 'flex-start',
+                        paddingTop: (hit - draw) / 2,
+                        overflow: 'visible',
+                        opacity: seatOpacity,
+                      },
+                    ]}
+                  >
+                    <View
+                      pointerEvents="none"
+                      style={{
+                        width: glowSeat ? glowSize : draw,
+                        height: glowSeat ? glowSize : draw,
+                        overflow: 'visible',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      {glowSeat ? (
+                        <Animated.View
+                          pointerEvents="none"
+                          style={[
+                            styles.knownGlow,
+                            {
+                              left: 0,
+                              top: 0,
+                              width: glowSize,
+                              height: glowSize,
+                              borderRadius: glowSize / 2,
+                              opacity: knownPulse.interpolate({
+                                inputRange: [0, 1],
+                                outputRange: [0.35, 0.85],
+                              }),
+                              transform: [
+                                {
+                                  scale: knownPulse.interpolate({
+                                    inputRange: [0, 1],
+                                    outputRange: [1, 1.08],
+                                  }),
+                                },
+                              ],
+                            },
+                          ]}
+                        />
+                      ) : null}
+                      <View
+                        pointerEvents="none"
+                        style={[
+                          styles.node,
+                          styles.emptySeat,
+                          glowSeat && styles.emptySeatGlow,
+                          {
+                            width: draw,
+                            height: draw,
+                            borderRadius: draw / 2,
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.emptyPlus, glowSeat && styles.emptyPlusGlow]}>+</Text>
+                      </View>
+                    </View>
+                    {glowSeat ? (
+                      <Text pointerEvents="none" style={styles.knownPrompt}>
+                        Add
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                );
+              }
+
+              const isKnown = layerIsKnown(n.person) || isKnownPathPerson(n.person);
+              const isDrilledYou = !!drillId && n.id === 'me';
+              const isRootYou = !drillId && n.degree === 0;
+              const isYouGold = isRootYou || isDrilledYou;
+              const isHost = !!drillId && n.degree === 0 && n.id !== 'me';
+              const isCircleDirect = n.degree === 1 && !isKnown && !isDrilledYou;
+              const isSecond = n.degree === 2;
+              const depthScale =
+                orbitDense && DENSE_LOOK === 'depth'
+                  ? isKnown
+                    ? 0.86
+                    : isCircleDirect
+                      ? 1.08
+                      : 1
+                  : 1;
+              // Drilled orbit: host + You + their Circle share one face size (no z-inflate).
+              const draw =
+                n.r *
+                (isYouGold || isHost || (drillId && n.degree === 1 && !isKnown)
+                  ? 1
+                  : isKnown || isSecond
+                    ? 0.92
+                    : 0.88 + n.z * 0.22) *
+                depthScale;
+              const hit = Math.max(draw, isKnown || isSecond ? 46 : 54);
+              const celebrating = !!celebrateId && n.id === celebrateId;
+              const hot = celebrating || highlightId === n.id || selectedId === n.id;
+              const hidden = isIdentityHidden(n.person);
+              const isFrozen = !!(frozen && !frozen.has(n.id));
+              // Gold is only ever you. Their center is a Circle member, so emerald.
+              const ring = isYouGold
+                ? Colors.accent
+                : isKnown && !isHost
+                  ? ORBIT_LAYER_RING.known
+                  : ORBIT_LAYER_RING.circle;
+              const celebrateScale = celebrating ? 1 + 0.06 * (0.5 + 0.5 * Math.sin(t * 7.5)) : 1;
+
+              const isYou = n.degree === 0 || n.id === 'me';
+              const touch = Math.max(hit, 62);
+              const youHalo = draw + 8;
+              const a11y = isDrilledYou
+                ? 'You · in their Circle'
+                : hidden
+                  ? privacyPublicLine(n.person) || 'Confidential'
+                  : n.person.firstName || n.person.name || 'Person';
+              const wrapStyle = {
+                position: 'absolute' as const,
+                left: drawX(n) - touch / 2,
+                top: drawY(n) - touch / 2,
+                width: touch,
+                height: touch,
+                overflow: 'visible' as const,
+                zIndex:
+                  Math.round(15 + n.z * 70) +
+                  (n.degree === 0 ? 50 : isDrilledYou ? 36 : isCircleDirect ? 20 : isKnown ? 8 : 0) +
+                  (celebrating ? 40 : 0),
+                alignItems: 'center' as const,
+                justifyContent: 'center' as const,
+              opacity: isFrozen
+                ? 0.18
+                : n.degree === 0 || isDrilledYou
+                  ? 1
+                    : celebrating
+                      ? 1
+                      : orbitDense && DENSE_LOOK === 'constellation' && isCircleDirect
+                        ? 0.9 + 0.1 * (0.5 + 0.5 * Math.sin(t * 1.3 + hash(n.id) * 0.01))
+                        : orbitDense && DENSE_LOOK === 'depth' && isKnown
+                          ? 0.72
+                          : isCircleDirect
+                            ? 0.98
+                            : isKnown
+                              ? 0.86
+                              : 0.42,
+                transform: celebrating
+                  ? [{ scale: celebrateScale }]
+                  : orbitDense && DENSE_LOOK === 'depth' && isKnown
+                    ? [
+                        { translateX: Math.sin(t * 0.45) * 2.2 },
+                        { translateY: Math.cos(t * 0.4) * 1.6 },
+                      ]
+                    : [],
+              };
+
+              const labelsOpen = zoomedIn || hot || n.degree === 0 || isDrilledYou || isHost;
+              const showMain =
+                labelsOpen &&
+                (n.degree === 0 || isDrilledYou || hot || isCircleDirect || (isKnown && !isFrozen));
+              const showSecond = !showMain && isSecond && (hot || n.z > 0.4) && !isFrozen;
+              const caption = isDrilledYou
+                ? 'You'
+                : showSecond
+                  ? n.viaName
+                    ? `via ${n.viaName}`
+                    : orbitCaption(n.person, hidden, false)
+                  : showMain
+                    ? orbitCaption(n.person, hidden, false)
+                    : null;
+
+              const bubble = (
+                <>
+                  <View
+                    pointerEvents="none"
+                    style={[
+                      styles.node,
+                      {
+                        width: draw,
+                        height: draw,
+                        borderRadius: draw / 2,
+                        borderColor: ring,
+                        borderWidth: isYouGold
+                          ? 2.5
+                          : celebrating || isHost
+                            ? 2.4
+                            : isKnown
+                              ? 1.4
+                              : 2,
+                        borderStyle: isKnown ? 'dashed' : 'solid',
+                        backgroundColor: hidden ? '#161412' : Colors.bgElevated,
+                        shadowColor: isYouGold
+                          ? Colors.accent
+                          : isKnown && !isHost
+                            ? 'transparent'
+                            : ORBIT_LAYER_RING.circle,
+                        shadowOpacity: isFrozen
+                          ? 0
+                          : isYouGold
+                            ? 0.7
+                            : isHost
+                              ? 0.6
+                              : isCircleDirect
+                                ? 0.28
+                                : 0,
+                        shadowRadius: isYouGold || isHost ? 18 : isCircleDirect ? 8 : 0,
+                      },
+                    ]}
+                  >
+                    {hidden ? (
+                      <Text style={styles.q}>?</Text>
+                    ) : (
+                      <OrbitPhoto photo={n.person.photo} dim={isKnown || isSecond} />
+                    )}
+                  </View>
+                  {isYouGold || isHost ? (
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        styles.youRing,
+                        isHost && styles.hostRing,
+                        {
+                          width: youHalo,
+                          height: youHalo,
+                          borderRadius: youHalo / 2,
+                          left: (touch - youHalo) / 2,
+                          top: (touch - youHalo) / 2,
+                        },
+                      ]}
+                    />
+                  ) : null}
+                  {caption ? (
+                    <Text
+                      style={[
+                        isKnown || showSecond ? styles.labelDim : styles.label,
+                        styles.labelOut,
+                        styles.labelCloud,
+                        {
+                          left: touch / 2 - 36,
+                          top: touch / 2 + draw / 2 + 4,
+                        },
+                      ]}
+                      numberOfLines={2}
+                      pointerEvents="none"
+                    >
+                      {caption}
+                    </Text>
+                  ) : null}
+                </>
+              );
+
+              // You / frozen: Pressable tap. Others: View + PanResponder
+              // (Pressable swallows drag on native).
+              if (isYou || isFrozen) {
+                return (
+                  <Pressable
+                    key={n.id}
+                    onPress={() => onNodePressRef.current(n)}
+                    hitSlop={10}
+                    disabled={isFrozen}
+                    accessibilityRole="button"
+                    accessibilityLabel={a11y}
+                    style={wrapStyle}
+                  >
+                    {popIn(n.id, bubble)}
+                  </Pressable>
+                );
+              }
+
+              return (
+                <View
+                  key={n.id}
+                  {...nodeDragProps(n.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={a11y}
+                  style={wrapStyle}
+                >
+                  {popIn(n.id, bubble)}
+                </View>
+              );
+            })}
+      </>
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    tick,
+    nodes,
+    edges,
+    byId,
+    zoomedIn,
+    orbitDense,
+    frozen,
+    selectedId,
+    highlightId,
+    celebrateId,
+    bloom,
+    drillId,
+    promptKnown,
+    knownPeople.length,
+    stars,
+    egoNode,
+  ]);
 
   return (
     <View style={[styles.viewport, { width: vw, height: vh }]}>
@@ -1506,454 +2064,7 @@ export function ForceNetworkGraph({
             ],
           }}
         >
-          <Animated.View
-            pointerEvents="none"
-            style={[StyleSheet.absoluteFill, { opacity: edgeFade }]}
-          >
-            <Svg width={world} height={world} style={StyleSheet.absoluteFill} pointerEvents="none">
-              <Defs>
-                <RadialGradient id="nebulaWarm" cx="50%" cy="50%" r="50%">
-                  <Stop offset="0%" stopColor="#E4C98A" stopOpacity="0.16" />
-                  <Stop offset="55%" stopColor="#8A6A3A" stopOpacity="0.05" />
-                  <Stop offset="100%" stopColor="#8A6A3A" stopOpacity="0" />
-                </RadialGradient>
-                <RadialGradient id="nebulaCool" cx="50%" cy="50%" r="50%">
-                  <Stop offset="0%" stopColor="#7E93A8" stopOpacity="0.12" />
-                  <Stop offset="62%" stopColor="#314252" stopOpacity="0.05" />
-                  <Stop offset="100%" stopColor="#314252" stopOpacity="0" />
-                </RadialGradient>
-              </Defs>
-              {/* Sparse starfield — quiet constellation. */}
-              {stars.map((s, i) => (
-                <Circle
-                  key={`st-${i}`}
-                  cx={s.x}
-                  cy={s.y}
-                  r={s.r}
-                  fill="#F4F0E8"
-                  opacity={s.o * 0.35}
-                />
-              ))}
-
-              {false &&
-              !drillId &&
-              nodes.filter((n) => n.degree === 1 && !n.empty).length >= 12 &&
-              egoNode ? (
-                <>
-                  <Circle
-                    cx={egoNode.x}
-                    cy={egoNode.y}
-                    r={DENSE_LOOK === 'constellation' ? 210 : 188}
-                    fill={DENSE_LOOK === 'constellation' ? 'url(#nebulaWarm)' : 'url(#nebulaCool)'}
-                    opacity={DENSE_LOOK === 'constellation' ? 0.9 : 0.35}
-                  />
-                  <Circle
-                    cx={egoNode.x + (DENSE_LOOK === 'depth' ? Math.sin(t * 0.35) * 6 : 0)}
-                    cy={egoNode.y}
-                    r={DENSE_LOOK === 'constellation' ? 292 : 268}
-                    fill="url(#nebulaCool)"
-                    opacity={DENSE_LOOK === 'constellation' ? 0.85 : 0.55}
-                  />
-                </>
-              ) : null}
-
-              {edges.map((e, i) => {
-                const a = byId[e.a];
-                const b = byId[e.b];
-                if (!a || !b) return null;
-                // Hide edges to frozen nodes during transition so the web doesn't thrash visually.
-                const len = Math.hypot(drawX(b) - drawX(a), drawY(b) - drawY(a)) || 1;
-                const ux = (drawX(b) - drawX(a)) / len;
-                const uy = (drawY(b) - drawY(a)) / len;
-                // Clear name pills too, but never trim more than the gap between the two faces.
-                const ra = Math.min(edgeTrim(a, ux, uy), len * 0.45);
-                const rb = Math.min(edgeTrim(b, -ux, -uy), len * 0.45);
-                if (frozen && (!frozen.has(a.id) || !frozen.has(b.id))) {
-                  return (
-                    <Path
-                      key={`fe-${i}`}
-                      d={spokePath(drawX(a), drawY(a), ra, drawX(b), drawY(b), rb, 0.08)}
-                      stroke="rgba(156,163,175,0.25)"
-                      strokeWidth={0.7}
-                      strokeDasharray="3 7"
-                      fill="none"
-                      opacity={0.12}
-                    />
-                  );
-                }
-                const hot = !!highlightId && (a.id === highlightId || b.id === highlightId);
-                const celebrating =
-                  !!celebrateId &&
-                  ((a.id === celebrateId && (b.id === 'me' || b.degree === 0)) ||
-                    (b.id === celebrateId && (a.id === 'me' || a.degree === 0)));
-                const blip = celebrating ? 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(t * 7.5)) : 1;
-                const isDirect = e.kind === 1;
-                const isEmptySpoke = e.kind === 3;
-                // Mockup: Circle spokes are straight; Known/empty stay soft curves.
-                const bend = isDirect
-                  ? 0
-                  : isEmptySpoke
-                    ? 0.02
-                    : 0.08 + Math.sin(t * 0.35 + i) * 0.012;
-                const spoke = spokePath(drawX(a), drawY(a), ra, drawX(b), drawY(b), rb, bend);
-                return (
-                  <React.Fragment key={`fe-${i}`}>
-                    <Path
-                      d={spoke}
-                      stroke={
-                        isDirect && !isEmptySpoke
-                          ? ORBIT_LAYER_RING.circle
-                          : ORBIT_LAYER_RING.known
-                      }
-                      strokeWidth={
-                        celebrating
-                          ? 2.4 + blip * 0.5
-                          : hot && isDirect
-                            ? 2.2
-                            : isEmptySpoke
-                              ? 0.9
-                              : isDirect
-                                ? 1.35
-                                : 0.85
-                      }
-                      // Circle = solid. Known + empty seats = dashed grey.
-                      {...(!isDirect
-                        ? { strokeDasharray: isEmptySpoke ? '2 6' : '3 6' }
-                        : { strokeDasharray: '0' })}
-                      fill="none"
-                      opacity={
-                        celebrating
-                          ? blip
-                          : !drillId &&
-                                nodes.filter((node) => node.degree === 1 && !node.empty).length >=
-                                  12
-                              ? hot
-                                ? 0.55
-                                : isDirect
-                                  ? 0.12
-                                  : 0.06
-                              : hot && isDirect
-                                ? 0.9
-                                : isEmptySpoke
-                                  ? 0.28
-                                  : isDirect
-                                    ? 0.58
-                                    : Math.max(0.14, 0.32 - knownPeople.length * 0.006)
-                      }
-                      strokeLinecap="round"
-                    />
-                  </React.Fragment>
-                );
-              })}
-            </Svg>
-          </Animated.View>
-
-          {sorted.map((n) => {
-            if (n.empty) {
-              const draw = 56;
-              const hit = 78;
-              const glowSize = 64;
-              const labelH = 22;
-              // Only the first empty seat glows — one clear invite cue.
-              const glowSeat = promptKnown && n.id === 'empty-seat-0';
-              const seatOpacity = glowSeat ? 1 : 0.42;
-              return (
-                <Pressable
-                  key={n.id}
-                  onPress={() => onInvite?.()}
-                  hitSlop={12}
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    glowSeat ? 'Add people you know to start your Circle' : 'Add someone'
-                  }
-                  style={[
-                    {
-                      position: 'absolute',
-                      left: drawX(n) - hit / 2,
-                      top: drawY(n) - hit / 2,
-                      width: hit,
-                      height: hit + (glowSeat ? labelH : 0),
-                      zIndex: glowSeat ? 8 : 6,
-                      alignItems: 'center',
-                      justifyContent: 'flex-start',
-                      paddingTop: (hit - draw) / 2,
-                      overflow: 'visible',
-                      opacity: seatOpacity,
-                    },
-                  ]}
-                >
-                  <View
-                    pointerEvents="none"
-                    style={{
-                      width: glowSeat ? glowSize : draw,
-                      height: glowSeat ? glowSize : draw,
-                      overflow: 'visible',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    {glowSeat ? (
-                      <Animated.View
-                        pointerEvents="none"
-                        style={[
-                          styles.knownGlow,
-                          {
-                            left: 0,
-                            top: 0,
-                            width: glowSize,
-                            height: glowSize,
-                            borderRadius: glowSize / 2,
-                            opacity: knownPulse.interpolate({
-                              inputRange: [0, 1],
-                              outputRange: [0.35, 0.85],
-                            }),
-                            transform: [
-                              {
-                                scale: knownPulse.interpolate({
-                                  inputRange: [0, 1],
-                                  outputRange: [1, 1.08],
-                                }),
-                              },
-                            ],
-                          },
-                        ]}
-                      />
-                    ) : null}
-                    <View
-                      pointerEvents="none"
-                      style={[
-                        styles.node,
-                        styles.emptySeat,
-                        glowSeat && styles.emptySeatGlow,
-                        {
-                          width: draw,
-                          height: draw,
-                          borderRadius: draw / 2,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.emptyPlus, glowSeat && styles.emptyPlusGlow]}>+</Text>
-                    </View>
-                  </View>
-                  {glowSeat ? (
-                    <Text pointerEvents="none" style={styles.knownPrompt}>
-                      Add
-                    </Text>
-                  ) : null}
-                </Pressable>
-              );
-            }
-
-            const isKnown = layerIsKnown(n.person) || isKnownPathPerson(n.person);
-            const isDrilledYou = !!drillId && n.id === 'me';
-            const isRootYou = !drillId && n.degree === 0;
-            const isYouGold = isRootYou || isDrilledYou;
-            const isHost = !!drillId && n.degree === 0 && n.id !== 'me';
-            const isCircleDirect = n.degree === 1 && !isKnown && !isDrilledYou;
-            const isSecond = n.degree === 2;
-            const orbitDense =
-              !drillId && nodes.filter((node) => node.degree === 1 && !node.empty).length >= 12;
-            const depthScale =
-              orbitDense && DENSE_LOOK === 'depth'
-                ? isKnown
-                  ? 0.86
-                  : isCircleDirect
-                    ? 1.08
-                    : 1
-                : 1;
-            // Drilled orbit: host + You + their Circle share one face size (no z-inflate).
-            const draw =
-              n.r *
-              (isYouGold || isHost || (drillId && n.degree === 1 && !isKnown)
-                ? 1
-                : isKnown || isSecond
-                  ? 0.92
-                  : 0.88 + n.z * 0.22) *
-              depthScale;
-            const hit = Math.max(draw, isKnown || isSecond ? 46 : 54);
-            const celebrating = !!celebrateId && n.id === celebrateId;
-            const hot = celebrating || highlightId === n.id || selectedId === n.id;
-            const hidden = isIdentityHidden(n.person);
-            const isFrozen = !!(frozen && !frozen.has(n.id));
-            // Gold is only ever you. Their center is a Circle member, so emerald.
-            const ring = isYouGold
-              ? Colors.accent
-              : isKnown && !isHost
-                ? ORBIT_LAYER_RING.known
-                : ORBIT_LAYER_RING.circle;
-            const celebrateScale = celebrating ? 1 + 0.06 * (0.5 + 0.5 * Math.sin(t * 7.5)) : 1;
-
-            const isYou = n.degree === 0 || n.id === 'me';
-            const touch = Math.max(hit, 62);
-            const youHalo = draw + 8;
-            const a11y = isDrilledYou
-              ? 'You · in their Circle'
-              : hidden
-                ? privacyPublicLine(n.person) || 'Confidential'
-                : n.person.firstName || n.person.name || 'Person';
-            const wrapStyle = {
-              position: 'absolute' as const,
-              left: drawX(n) - touch / 2,
-              top: drawY(n) - touch / 2,
-              width: touch,
-              height: touch,
-              overflow: 'visible' as const,
-              zIndex:
-                Math.round(15 + n.z * 70) +
-                (n.degree === 0 ? 50 : isDrilledYou ? 36 : isCircleDirect ? 20 : isKnown ? 8 : 0) +
-                (celebrating ? 40 : 0),
-              alignItems: 'center' as const,
-              justifyContent: 'center' as const,
-            opacity: isFrozen
-              ? 0.18
-              : n.degree === 0 || isDrilledYou
-                ? 1
-                  : celebrating
-                    ? 1
-                    : orbitDense && DENSE_LOOK === 'constellation' && isCircleDirect
-                      ? 0.9 + 0.1 * (0.5 + 0.5 * Math.sin(t * 1.3 + hash(n.id) * 0.01))
-                      : orbitDense && DENSE_LOOK === 'depth' && isKnown
-                        ? 0.72
-                        : isCircleDirect
-                          ? 0.98
-                          : isKnown
-                            ? 0.86
-                            : 0.42,
-              transform: celebrating
-                ? [{ scale: celebrateScale }]
-                : orbitDense && DENSE_LOOK === 'depth' && isKnown
-                  ? [
-                      { translateX: Math.sin(t * 0.45) * 2.2 },
-                      { translateY: Math.cos(t * 0.4) * 1.6 },
-                    ]
-                  : [],
-            };
-
-            const labelsOpen = cam.scale >= 0.72 || hot || n.degree === 0 || isDrilledYou || isHost;
-            const showMain =
-              labelsOpen &&
-              (n.degree === 0 || isDrilledYou || hot || isCircleDirect || (isKnown && !isFrozen));
-            const showSecond = !showMain && isSecond && (hot || n.z > 0.4) && !isFrozen;
-            const caption = isDrilledYou
-              ? 'You'
-              : showSecond
-                ? n.viaName
-                  ? `via ${n.viaName}`
-                  : orbitCaption(n.person, hidden, false)
-                : showMain
-                  ? orbitCaption(n.person, hidden, false)
-                  : null;
-
-            const bubble = (
-              <>
-                <View
-                  pointerEvents="none"
-                  style={[
-                    styles.node,
-                    {
-                      width: draw,
-                      height: draw,
-                      borderRadius: draw / 2,
-                      borderColor: ring,
-                      borderWidth: isYouGold
-                        ? 2.5
-                        : celebrating || isHost
-                          ? 2.4
-                          : isKnown
-                            ? 1.4
-                            : 2,
-                      borderStyle: isKnown ? 'dashed' : 'solid',
-                      backgroundColor: hidden ? '#161412' : Colors.bgElevated,
-                      shadowColor: isYouGold
-                        ? Colors.accent
-                        : isKnown && !isHost
-                          ? 'transparent'
-                          : ORBIT_LAYER_RING.circle,
-                      shadowOpacity: isFrozen
-                        ? 0
-                        : isYouGold
-                          ? 0.7
-                          : isHost
-                            ? 0.6
-                            : isCircleDirect
-                              ? 0.28
-                              : 0,
-                      shadowRadius: isYouGold || isHost ? 18 : isCircleDirect ? 8 : 0,
-                    },
-                  ]}
-                >
-                  {hidden ? (
-                    <Text style={styles.q}>?</Text>
-                  ) : (
-                    <OrbitPhoto photo={n.person.photo} dim={isKnown || isSecond} />
-                  )}
-                </View>
-                {isYouGold || isHost ? (
-                  <View
-                    pointerEvents="none"
-                    style={[
-                      styles.youRing,
-                      isHost && styles.hostRing,
-                      {
-                        width: youHalo,
-                        height: youHalo,
-                        borderRadius: youHalo / 2,
-                        left: (touch - youHalo) / 2,
-                        top: (touch - youHalo) / 2,
-                      },
-                    ]}
-                  />
-                ) : null}
-                {caption ? (
-                  <Text
-                    style={[
-                      isKnown || showSecond ? styles.labelDim : styles.label,
-                      styles.labelOut,
-                      styles.labelCloud,
-                      {
-                        left: touch / 2 - 36,
-                        top: touch / 2 + draw / 2 + 4,
-                      },
-                    ]}
-                    numberOfLines={2}
-                    pointerEvents="none"
-                  >
-                    {caption}
-                  </Text>
-                ) : null}
-              </>
-            );
-
-            // You / frozen: Pressable tap. Others: View + PanResponder
-            // (Pressable swallows drag on native).
-            if (isYou || isFrozen) {
-              return (
-                <Pressable
-                  key={n.id}
-                  onPress={() => onNodePress(n)}
-                  hitSlop={10}
-                  disabled={isFrozen}
-                  accessibilityRole="button"
-                  accessibilityLabel={a11y}
-                  style={wrapStyle}
-                >
-                  {popIn(n.id, bubble)}
-                </Pressable>
-              );
-            }
-
-            return (
-              <View
-                key={n.id}
-                {...nodeDragProps(n.id)}
-                accessibilityRole="button"
-                accessibilityLabel={a11y}
-                style={wrapStyle}
-              >
-                {popIn(n.id, bubble)}
-              </View>
-            );
-          })}
+          {layer}
         </View>
       </Animated.View>
 
