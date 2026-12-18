@@ -1999,21 +1999,38 @@ async function boot() {
     console.error('DATABASE_URL is required');
     process.exit(1);
   }
-  await migrate();
-  await ensureConnectTables();
-  await ensureNoteTables();
-  await ensurePulseLinkTables();
-  await ensurePushTables().catch((err) => console.warn('push tables', err));
-  await ensureBugTables().catch((err) => console.warn('bug tables', err));
-  await expireInactiveThreads().catch((err) => console.warn('expire notes', err));
-  setInterval(() => {
-    void expireInactiveThreads().catch(() => {});
-  }, 60 * 60 * 1000);
-  await healConnectionSymmetry().catch((err) => console.warn('heal connections', err));
+  // Each schema step gets a deadline and a log line, so a stuck step names itself in Render
+  // logs and the process exits (Render retries) instead of hanging the health check.
+  const step = async (name, fn) => {
+    console.log(`boot: ${name}…`);
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`boot step "${name}" timed out`)), BOOT_STEP_MS);
+    });
+    try {
+      await Promise.race([fn(), deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  await step('migrate', migrate);
+  await step('connect tables', ensureConnectTables);
+  await step('note tables', ensureNoteTables);
+  await step('pulse link tables', ensurePulseLinkTables);
+  await step('push tables', ensurePushTables).catch((err) => console.warn('push tables', err));
+  await step('bug tables', ensureBugTables).catch((err) => console.warn('bug tables', err));
   app.listen(PORT, () => {
     console.log(`circle-api listening on ${PORT}`);
   });
+  // Housekeeping runs after the server is up; it must never block the health check.
+  void expireInactiveThreads().catch((err) => console.warn('expire notes', err));
+  setInterval(() => {
+    void expireInactiveThreads().catch(() => {});
+  }, 60 * 60 * 1000);
+  void healConnectionSymmetry().catch((err) => console.warn('heal connections', err));
 }
+
+const BOOT_STEP_MS = 60_000;
 
 /** Running phrase — register live claim for current 30s bucket. */
 app.post('/connect/phrase/mine', async (req, res) => {

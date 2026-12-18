@@ -5,6 +5,8 @@ const { Pool } = pg;
 export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
+  // A cold or locked database must fail loudly, not hang a deploy until Render times out.
+  connectionTimeoutMillis: 15_000,
 });
 
 export async function query(text, params) {
