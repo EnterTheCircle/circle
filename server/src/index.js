@@ -1479,6 +1479,42 @@ app.post('/contacts/match', async (req, res) => {
   }
 });
 
+/** People who put you in Known that you haven't added back (and aren't in Circle with). */
+app.get('/me/known-by', async (req, res) => {
+  try {
+    const user = await userFromAuth(req);
+    if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+    const { rows } = await query(
+      `SELECT u.id, u.name, u.phone
+       FROM known_links k
+       JOIN users u ON u.id = k.user_id
+       WHERE k.person_id = $1
+         AND NOT EXISTS (
+           SELECT 1 FROM known_links mine
+           WHERE mine.user_id = $1 AND mine.person_id = k.user_id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM connections c
+           WHERE c.user_id = $1 AND c.person_id = k.user_id
+         )
+       ORDER BY k.created_at DESC NULLS LAST
+       LIMIT 200`,
+      [user.id]
+    );
+    res.json({
+      ok: true,
+      people: rows.map((r) => ({
+        userId: r.id,
+        name: r.name,
+        phoneKey: knownPhoneKey(r.phone || ''),
+      })),
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ ok: false, error: 'Could not load who added you.' });
+  }
+});
+
 /** Soft-Known: link to an existing user, or pending by phone until they join. */
 /** Personal app-invite code (not Circle QR). */
 app.get('/referral', async (req, res) => {

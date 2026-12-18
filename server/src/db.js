@@ -166,6 +166,7 @@ export async function migrate() {
       UNIQUE (user_id, person_id)
     );
     CREATE INDEX IF NOT EXISTS known_links_user_idx ON known_links(user_id);
+    CREATE INDEX IF NOT EXISTS known_links_person_idx ON known_links(person_id);
 
     -- Soft Known for people not on Circle yet (matched by phone on signup).
     CREATE TABLE IF NOT EXISTS known_pending (
