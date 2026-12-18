@@ -13,6 +13,22 @@ export async function query(text, params) {
   return pool.query(text, params);
 }
 
+/** Run fn on one pooled client inside BEGIN/COMMIT (pool.query may hop connections). */
+export async function withTransaction(fn) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const out = await fn((text, params) => client.query(text, params));
+    await client.query('COMMIT');
+    return out;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 export async function migrate() {
   await query(`
     CREATE TABLE IF NOT EXISTS users (

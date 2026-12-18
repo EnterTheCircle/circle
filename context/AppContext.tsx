@@ -91,6 +91,33 @@ const RECORDS_KEY = 'circle.connections.v1';
 const CIRCLE_CACHE_KEY = 'circle.networkFirst.v1';
 const FIRST_MUTUAL_KEY = 'circle.firstMutual.v1';
 const INVITES_KEY = 'circle.invites.v1';
+/** Survive an account reset: auth (managed by circleAuth), analytics ids, a pre-signup invite, onboarding. */
+const DEVICE_SCOPED_KEYS = new Set([
+  ONBOARDING_KEY,
+  'circle.auth.session.v1',
+  'circle.auth.token.v1',
+  'circle.analytics.vid.v1',
+  'circle.analytics.sessionVisit.v1',
+  'circle.pendingJoin.v1',
+]);
+
+function blankProfile(): ProfileState {
+  return {
+    name: ME.name,
+    location: ME.location,
+    profession: ME.profession,
+    company: '',
+    linkedinHandle: '',
+    pronouns: '',
+    interests: ME.interests,
+    languages: [],
+    photo: defaultAvatar('circle-member'),
+    first10k: true,
+    openTo: 'Catch-up, Work, Job-referral',
+    dateOfBirth: '',
+    orbitInitials: '',
+  };
+}
 
 function snapshotCirclePerson(id: string, name?: string, extra?: Partial<Person>): Person {
   const display = (name || extra?.name || 'Member').trim() || 'Member';
@@ -241,6 +268,7 @@ type AppContextValue = {
   signOut: () => Promise<void>;
   /** Permanently delete the signed-in account (App Store requirement). */
   deleteAccount: () => Promise<boolean>;
+  resetLocalAccount: () => Promise<void>;
   /** Public sample circle and tour, before an account exists. */
   demoMode: boolean;
   enterDemo: () => Promise<void>;
@@ -370,21 +398,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [hasCompletedProfileSetup, setHasCompletedProfileSetup] = useState(false);
   const [hasSeenLayersIntro, setHasSeenLayersIntro] = useState(false);
   const [account, setAccount] = useState<AccountState>(DEFAULT_ACCOUNT);
-  const [profile, setProfile] = useState<ProfileState>({
-    name: ME.name,
-    location: ME.location,
-    profession: ME.profession,
-    company: '',
-    linkedinHandle: '',
-    pronouns: '',
-    interests: ME.interests,
-    languages: [],
-    photo: defaultAvatar('circle-member'),
-    first10k: true,
-    openTo: 'Catch-up, Work, Job-referral',
-    dateOfBirth: '',
-    orbitInitials: '',
-  });
+  const [profile, setProfile] = useState<ProfileState>(blankProfile);
   const [saved, setSaved] = useState<SavedPerson[]>([]);
   const [intros, setIntros] = useState<IntroRequest[]>(INITIAL_INTROS);
   const [notes, setNotes] = useState<NoteThreadDto[]>([]);
@@ -1209,12 +1223,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  /** Wipe every account-scoped cache so the next account on this phone starts blank. */
+  const resetLocalAccount = useCallback(async () => {
+    try {
+      const keys = await AsyncStorage.getAllKeys();
+      const stale = keys.filter(
+        (k) =>
+          (k.startsWith('circle.') || k.startsWith('mycircle.')) &&
+          !DEVICE_SCOPED_KEYS.has(k)
+      );
+      if (stale.length) await AsyncStorage.multiRemove(stale);
+    } catch {
+      /* best-effort */
+    }
+    setProfile(blankProfile());
+    setPrivacy(DEFAULT_PRIVACY);
+    setNotificationSettings(DEFAULT_NOTIFICATION_SETTINGS);
+    setSaved([]);
+    setIntros(INITIAL_INTROS);
+    setNotes([]);
+    setNotifications(INITIAL_NOTIFICATIONS);
+    setRecentConnections([]);
+    setConnectAsks([]);
+    setFirstMutualLanded(false);
+    setKnownPeople([]);
+    setConnectionRecords([]);
+    setInviteRewards([]);
+    removedKnownRef.current = { ids: new Set(), phones: new Set() };
+    pendingCircleUntilRef.current.clear();
+    setLiveNetwork({ first: [], second: [] });
+    setNetworkFirst([]);
+    setNetworkSecond([]);
+    seenNotifIdsRef.current = null;
+  }, []);
+
   const signOut = useCallback(async () => {
     try {
       await authSignOut();
     } catch {
       /* still clear local session */
     }
+    await resetLocalAccount();
     // Persist first so a remounted Index never rehydrates as signed-in.
     await persistOnboarding({
       hasSignedUp: false,
@@ -1234,12 +1283,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setTourMode('off');
     setBadgeCelebrate(false);
     setAccount(DEFAULT_ACCOUNT);
-    setLiveNetwork({ first: [], second: [] });
-    setNetworkFirst([]);
-    setNetworkSecond([]);
-    seenNotifIdsRef.current = null;
     showToast('Signed out');
-  }, [persistOnboarding, showToast]);
+  }, [persistOnboarding, resetLocalAccount, showToast]);
 
   const deleteAccount = useCallback(async () => {
     if (demoModeRef.current) {
@@ -2624,6 +2669,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       enterReturningUser,
       signOut,
       deleteAccount,
+      resetLocalAccount,
       demoMode,
       enterDemo,
       isAppFounder,
@@ -2712,6 +2758,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       enterReturningUser,
       signOut,
       deleteAccount,
+      resetLocalAccount,
       demoMode,
       enterDemo,
       isAppFounder,

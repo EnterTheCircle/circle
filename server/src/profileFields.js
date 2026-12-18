@@ -48,6 +48,10 @@ function sanitizeInterests(list) {
   return out;
 }
 
+/** Photos ride along in every network payload; new clients send ~512px JPEGs (<350k chars). */
+const MAX_PHOTO_CHARS = 2_000_000;
+const PHOTO_DATA_URL = /^data:image\/(jpeg|jpg|png|webp|heic|heif);base64,[A-Za-z0-9+/=\s]+$/;
+
 function isShareablePhoto(photo) {
   if (!photo) return false;
   return String(photo).startsWith('data:image') || /^https?:\/\//i.test(String(photo));
@@ -119,8 +123,12 @@ export function sanitizeProfileBody(b = {}) {
       out.photo = '';
     } else if (!isShareablePhoto(photo)) {
       errors.push('Photo couldn’t be saved. Try another image.');
-    } else if (photo.startsWith('data:image') && photo.length > 6_500_000) {
+    } else if (photo.startsWith('data:image') && photo.length > MAX_PHOTO_CHARS) {
       errors.push('Photo is too large. Try a smaller image.');
+    } else if (photo.startsWith('data:') && !PHOTO_DATA_URL.test(photo)) {
+      errors.push('Use a JPEG, PNG, or WebP photo.');
+    } else if (!photo.startsWith('data:') && photo.length > 2048) {
+      errors.push('Photo couldn’t be saved. Try another image.');
     } else {
       out.photo = photo;
     }

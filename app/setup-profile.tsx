@@ -32,7 +32,7 @@ import {
 import { LIMITS, derivedInitials, nameNeedsInitials } from '@/lib/inputLimits';
 import { validateProfileFields } from '@/lib/profileFields';
 import { DobField } from '@/components/DobField';
-import { isKnownUsLocation, resolveUsCityLabel } from '@/lib/usLocations';
+import { canonicalPlace, isValidPlace, placeFromGeocode } from '@/lib/places';
 import { validateDobIso } from '@/lib/dob';
 
 const INTEREST_CHIPS = [
@@ -67,20 +67,6 @@ function splitName(full: string) {
     firstName: parts[0] || '',
     lastName: parts.slice(1).join(' ') || '',
   };
-}
-
-function cityFromGeocode(places: Location.LocationGeocodedAddress[]): string | null {
-  for (const p of places) {
-    const hit = resolveUsCityLabel({
-      city: p.city,
-      subregion: p.subregion,
-      district: (p as { district?: string }).district,
-      region: p.region,
-      postalCode: p.postalCode,
-    });
-    if (hit) return hit;
-  }
-  return null;
 }
 
 export default function SetupProfileScreen() {
@@ -170,16 +156,21 @@ export default function SetupProfileScreen() {
         })
       )?.coords;
       if (!coords) {
-        const pos = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
-        });
+        const pos = await Promise.race([
+          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 12000)),
+        ]);
+        if (!pos) {
+          setFormError('Couldn’t get a fix on you. Type your city below.');
+          return;
+        }
         coords = pos.coords;
       }
       const places = await Location.reverseGeocodeAsync({
         latitude: coords.latitude,
         longitude: coords.longitude,
       });
-      const matched = cityFromGeocode(places);
+      const matched = placeFromGeocode(places);
       if (!matched) {
         setFormError('Couldn’t find your city. Type it below.');
         return;
@@ -235,10 +226,11 @@ export default function SetupProfileScreen() {
       setFormError('Location is required.');
       return;
     }
-    if (!isKnownUsLocation(location.trim())) {
-      setFormError('Pick a city or state from the list.');
+    if (!isValidPlace(location)) {
+      setFormError('Enter a real city or country.');
       return;
     }
+    setLocation(canonicalPlace(location));
     goStep('pulse');
   };
 
@@ -490,7 +482,7 @@ export default function SetupProfileScreen() {
               </Text>
             </Pressable>
             <Text style={styles.orLine}>or type a city</Text>
-            <LocationPicker value={location} onChange={setLocation} label="City or state *" />
+            <LocationPicker value={location} onChange={setLocation} label="City *" />
             {formError ? <Text style={styles.formError}>{formError}</Text> : null}
             <PrimaryButton
               handoff
@@ -560,7 +552,7 @@ export default function SetupProfileScreen() {
           <View style={styles.stepBody}>
             <Pressable
               onPress={async () => {
-                const uri = await pickProfilePhoto();
+                const uri = await pickProfilePhoto((m) => showToast(m, { tone: 'error' }));
                 if (!uri) return;
                 setPhoto(uri);
                 showToast('Looking good');

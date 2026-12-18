@@ -24,7 +24,7 @@ import {
   nameNeedsInitials,
 } from '@/lib/inputLimits';
 import { validateProfileFields } from '@/lib/profileFields';
-import { filterUsLocations, isKnownUsLocation } from '@/lib/usLocations';
+import { canonicalPlace } from '@/lib/places';
 import { normalizeDobIso } from '@/lib/dob';
 
 function splitName(full: string) {
@@ -73,7 +73,7 @@ export default function EditProfile() {
         <Pressable
           onPress={() => {
             void (async () => {
-              const uri = await pickProfilePhoto();
+              const uri = await pickProfilePhoto((m) => showToast(m, { tone: 'error' }));
               if (!uri) return;
               const share = (await toShareablePhoto(uri)) || uri;
               setPhoto(share);
@@ -218,14 +218,8 @@ export default function EditProfile() {
             setBusy(true);
             try {
               // Resolve location from the picker draft before validate (Save can beat blur).
-              let resolvedLocation = location.trim();
-              if (resolvedLocation && !isKnownUsLocation(resolvedLocation)) {
-                const hit = filterUsLocations(resolvedLocation, 1)[0];
-                if (hit) {
-                  resolvedLocation = hit;
-                  setLocation(hit);
-                }
-              }
+              const resolvedLocation = canonicalPlace(location);
+              if (resolvedLocation !== location) setLocation(resolvedLocation);
 
               const sharePhoto = (await toShareablePhoto(photo)) || '';
               const checked = validateProfileFields({

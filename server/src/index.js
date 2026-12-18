@@ -3,7 +3,7 @@ loadEnv();
 
 import express from 'express';
 import cors from 'cors';
-import { migrate, query } from './db.js';
+import { migrate, query, withTransaction } from './db.js';
 import {
   createSession,
   hashPassword,
@@ -340,7 +340,9 @@ app.post('/auth/signup', async (req, res) => {
     // Reach-out is Circle Pulse only — ignore any off-app channel from clients.
     const channel = 'mycircle';
     const credential = '';
-    const location = String(req.body.location || '').trim();
+    const rawLocation = String(req.body.location || '').trim().slice(0, 120);
+    // Older builds send 'Unknown' when the city was skipped; location now comes from the share card.
+    const location = /^unknown$/i.test(rawLocation) ? '' : rawLocation;
     const optionalEmail = String(req.body.email || '').trim().toLowerCase();
     const phoneE164 = toE164(req.body.phone || '');
     const phoneD = phoneDigits(phoneE164);
@@ -378,10 +380,6 @@ app.post('/auth/signup', async (req, res) => {
     if (!passwordMeetsPolicy(password)) {
       return res.status(400).json({ ok: false, error: PASSWORD_REJECTED });
     }
-    if (location.length < 2) {
-      return res.status(400).json({ ok: false, error: 'Enter your city.' });
-    }
-
     // Phone is the account key. Same phone + correct password → session (no password overwrite).
     // Never take over an account from signup alone — that was an open takeover.
     if (/^(founder|admin|circle|support|suryakanna|suryakhanna)$/i.test(username)) {
@@ -1312,29 +1310,25 @@ app.delete('/me', async (req, res) => {
     const user = await userFromAuth(req);
     if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
     const id = user.id;
-    await query('BEGIN');
-    try {
-      await query(`DELETE FROM note_messages WHERE from_id = $1`, [id]);
-      await query(`DELETE FROM note_threads WHERE a_id = $1 OR b_id = $1`, [id]);
-      await query(
+    await withTransaction(async (tx) => {
+      await tx(`DELETE FROM note_messages WHERE from_id = $1`, [id]);
+      await tx(`DELETE FROM note_threads WHERE a_id = $1 OR b_id = $1`, [id]);
+      await tx(
         `DELETE FROM intro_requests
          WHERE user_id = $1 OR from_id = $1 OR to_id = $1 OR bridge_id = $1`,
         [id]
       );
-      await query(`DELETE FROM connections WHERE user_id = $1 OR person_id = $1`, [id]);
-      await query(`DELETE FROM known_links WHERE user_id = $1 OR person_id = $1`, [id]);
-      await query(`DELETE FROM known_pending WHERE user_id = $1`, [id]);
-      await query(
+      await tx(`DELETE FROM connections WHERE user_id = $1 OR person_id = $1`, [id]);
+      await tx(`DELETE FROM known_links WHERE user_id = $1 OR person_id = $1`, [id]);
+      await tx(`DELETE FROM known_pending WHERE user_id = $1`, [id]);
+      await tx(`DELETE FROM notifications WHERE person_id = $1`, [id]);
+      await tx(
         `DELETE FROM invite_rewards WHERE inviter_id = $1 OR invitee_id = $1`,
         [id]
       );
-      await query(`UPDATE analytics_events SET user_id = NULL WHERE user_id = $1`, [id]);
-      await query(`DELETE FROM users WHERE id = $1`, [id]);
-      await query('COMMIT');
-    } catch (err) {
-      await query('ROLLBACK').catch(() => {});
-      throw err;
-    }
+      await tx(`UPDATE analytics_events SET user_id = NULL WHERE user_id = $1`, [id]);
+      await tx(`DELETE FROM users WHERE id = $1`, [id]);
+    });
     res.json({ ok: true });
   } catch (err) {
     console.error(err);

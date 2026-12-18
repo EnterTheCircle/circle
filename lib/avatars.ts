@@ -74,7 +74,12 @@ export async function toShareablePhoto(photo?: string | null): Promise<string | 
   }
 }
 
+/** Legacy uploads could be multi-MB data URLs; decoding many of those at once can exhaust memory. */
+const MAX_RENDER_DATA_URL_CHARS = 2_500_000;
+
 export function avatarSource(photo?: string | null): ImageSourcePropType {
-  if (hasRealPhoto(photo)) return { uri: photo as string };
+  if (hasRealPhoto(photo) && !(photo!.startsWith('data:') && photo!.length > MAX_RENDER_DATA_URL_CHARS)) {
+    return { uri: photo as string };
+  }
   return NEUTRAL_PLACEHOLDER;
 }

@@ -444,10 +444,11 @@ export async function findEmailForPhone(phoneRaw: string): Promise<string | unde
 
 export async function signOut() {
   const token = await getApiToken();
-  if (apiEnabled && token) {
-    await api.signout(token);
+  try {
+    if (apiEnabled && token) await api.signout(token);
+  } finally {
+    await setSession(null);
   }
-  await setSession(null);
 }
 
 export async function requestPasswordReset(

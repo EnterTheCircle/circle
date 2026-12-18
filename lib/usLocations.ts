@@ -151,9 +151,31 @@ export function locationStateAbbr(location?: string | null): string | null {
     const m = city.match(/,\s*([A-Z]{2})\s*$/);
     if (m) return m[1];
   }
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const code = COUNTRY_CODE[norm(parts[i])];
+    if (code) return code;
+  }
   const trail = raw.match(/\b([A-Z]{2})\s*$/i);
   return trail ? trail[1].toUpperCase() : null;
 }
+
+/** Country names (as iOS / Android geocoders return them in English) → ISO 3166 alpha-2. */
+const COUNTRY_CODE: Record<string, string> = {
+  'united states': 'US', usa: 'US', canada: 'CA', mexico: 'MX', brazil: 'BR', argentina: 'AR',
+  chile: 'CL', colombia: 'CO', peru: 'PE', venezuela: 'VE', ecuador: 'EC', uruguay: 'UY',
+  'united kingdom': 'GB', uk: 'GB', england: 'GB', scotland: 'GB', wales: 'GB', ireland: 'IE',
+  france: 'FR', germany: 'DE', spain: 'ES', portugal: 'PT', italy: 'IT', netherlands: 'NL',
+  belgium: 'BE', switzerland: 'CH', austria: 'AT', sweden: 'SE', norway: 'NO', denmark: 'DK',
+  finland: 'FI', iceland: 'IS', poland: 'PL', czechia: 'CZ', 'czech republic': 'CZ',
+  hungary: 'HU', romania: 'RO', greece: 'GR', turkey: 'TR', türkiye: 'TR', ukraine: 'UA',
+  russia: 'RU', israel: 'IL', 'united arab emirates': 'AE', uae: 'AE', 'saudi arabia': 'SA',
+  qatar: 'QA', kuwait: 'KW', bahrain: 'BH', oman: 'OM', egypt: 'EG', morocco: 'MA',
+  nigeria: 'NG', kenya: 'KE', ghana: 'GH', ethiopia: 'ET', 'south africa': 'ZA',
+  india: 'IN', pakistan: 'PK', bangladesh: 'BD', 'sri lanka': 'LK', nepal: 'NP',
+  china: 'CN', 'hong kong': 'HK', taiwan: 'TW', japan: 'JP', 'south korea': 'KR', korea: 'KR',
+  singapore: 'SG', malaysia: 'MY', indonesia: 'ID', thailand: 'TH', vietnam: 'VN',
+  philippines: 'PH', australia: 'AU', 'new zealand': 'NZ',
+};
 
 export function usLocationCount() {
   return ALL.length;

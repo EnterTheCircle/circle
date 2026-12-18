@@ -48,7 +48,7 @@ export default function ProfileWeb() {
           <Pressable
             onPress={() => {
               void (async () => {
-                const uri = await pickProfilePhoto();
+                const uri = await pickProfilePhoto((m) => showToast(m, { tone: 'error' }));
                 if (!uri) return;
                 const { toShareablePhoto } = await import('@/lib/avatars');
                 const share = (await toShareablePhoto(uri)) || uri;

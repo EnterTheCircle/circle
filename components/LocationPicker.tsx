@@ -11,7 +11,8 @@ import {
   ViewStyle,
 } from 'react-native';
 import { Colors, Radii } from '@/constants/theme';
-import { filterUsLocations, isKnownUsLocation } from '@/lib/usLocations';
+import { canonicalPlace, isValidPlace } from '@/lib/places';
+import { filterUsLocations } from '@/lib/usLocations';
 
 type Props = {
   value: string;
@@ -23,12 +24,12 @@ type Props = {
   hideLabel?: boolean;
 };
 
-/** US-only city/state typeahead. */
+/** City typeahead: US suggestions, but any real city / country worldwide is accepted. */
 export function LocationPicker({
   value,
   onChange,
   label = 'Location',
-  placeholder = 'City or state',
+  placeholder = 'City, country',
   style,
   inputStyle,
   hideLabel,
@@ -65,22 +66,10 @@ export function LocationPicker({
       setQuery('');
       return;
     }
-    if (isKnownUsLocation(t)) {
-      commit(t);
+    if (isValidPlace(t)) {
+      commit(canonicalPlace(t));
       return;
     }
-    const hit = filterUsLocations(t, 1)[0];
-    if (hit && hit.toLowerCase() === t.toLowerCase()) {
-      commit(hit);
-      return;
-    }
-    // Prefer first strong suggestion over wiping a typed city on Save/blur.
-    const suggest = filterUsLocations(t, 1)[0];
-    if (suggest && suggest.toLowerCase().startsWith(t.toLowerCase()) && t.length >= 3) {
-      commit(suggest);
-      return;
-    }
-    // Keep last committed selection
     setQuery(value);
   };
 
@@ -94,7 +83,6 @@ export function LocationPicker({
           setQuery(next);
           setOpen(true);
           // Keep parent in sync while typing so Save doesn’t race an empty value.
-          // Validation still requires a known US city/state.
           onChange(next);
         }}
         onFocus={() => {

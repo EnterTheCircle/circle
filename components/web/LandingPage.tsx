@@ -17,7 +17,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AccountState, useApp } from '@/context/AppContext';
 import { Ionicons } from '@expo/vector-icons';
-import { LocationPicker } from '@/components/LocationPicker';
 import { PhoneField } from '@/components/PhoneField';
 import { OtpDigitBoxes } from '@/components/OtpDigitBoxes';
 import { MagneticButton, PillGlide } from '@/components/motionPrimitives';
@@ -108,7 +107,7 @@ const STORY_STEPS = [
 export default function LandingPage() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const { enterFromLanding, enterReturningUser, recognizeFounder, updateProfile } =
+  const { enterFromLanding, enterReturningUser, recognizeFounder, updateProfile, resetLocalAccount } =
     useApp();
   const [phase, setPhase] = useState<Phase>('landing');
   const [storyIndex, setStoryIndex] = useState(0);
@@ -122,7 +121,6 @@ export default function LandingPage() {
   const [languages] = useState<string[]>([]);
   const [phone, setPhone] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
-  const [city, setCity] = useState('');
   /** Sign-in / OTP identifier — phone only. */
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -282,6 +280,7 @@ export default function LandingPage() {
     opts?: { username?: string; phone?: string; returning?: boolean }
   ) => {
     const accountPhone = (opts?.phone || phone).trim();
+    await resetLocalAccount();
     const account: AccountState = {
       phone: accountPhone,
       contactsPermission: 'undetermined',
@@ -322,13 +321,11 @@ export default function LandingPage() {
         // Hydrate is best-effort; local profile stays as-is.
       }
     } else {
-      // Name + city only — profession/company wait for setup-profile so we
-      // never toast “Profession is required” right after OTP.
-      const cityTrim = city.trim();
+      // Name only — location comes from the share-location card; profession/company
+      // wait for setup-profile so we never toast “Profession is required” right after OTP.
       updateProfile({
         name: displayName,
         photo: photo || defaultAvatar(displayName),
-        ...(cityTrim ? { location: cityTrim } : {}),
         languages: languages.length ? languages : ['English'],
       });
       await AsyncStorage.removeItem('circle.guide.v2');
@@ -369,10 +366,6 @@ export default function LandingPage() {
         const ln = lastName.trim();
         if (fn.length < 1 || ln.length < 1) {
           setAuthError('Enter your first and last name.');
-          return;
-        }
-        if (city.trim().length < 2) {
-          setAuthError('Choose a city or state.');
           return;
         }
         const passwordError = passwordPolicyError(password);
@@ -450,7 +443,6 @@ export default function LandingPage() {
       email: signupEmail.trim(),
       channel: 'mycircle',
       credential: '',
-      location: city.trim(),
     });
     if (!res.ok) {
       setOtpError(res.error);
@@ -810,20 +802,6 @@ export default function LandingPage() {
                 <PhoneField value={phone} onChange={setPhone} />
                 {phone.trim().length > 0 && checkPhone(phone) ? (
                   <Text style={styles.fieldLiveError}>{checkPhone(phone)}</Text>
-                ) : null}
-              </View>
-              <View style={styles.field}>
-                <Text style={styles.fieldLabel}>City</Text>
-                <LocationPicker
-                  value={city}
-                  onChange={setCity}
-                  hideLabel
-                  placeholder="City or state"
-                  style={{ marginBottom: 0, alignSelf: 'stretch', width: '100%' }}
-                  inputStyle={styles.input}
-                />
-                {city.length > 0 && city.trim().length < 2 ? (
-                  <Text style={styles.fieldLiveError}>Choose a city or state.</Text>
                 ) : null}
               </View>
               <View style={styles.field}>

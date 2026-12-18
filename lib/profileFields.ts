@@ -1,5 +1,5 @@
 import { LIMITS, clampField } from '@/lib/inputLimits';
-import { isKnownUsLocation } from '@/lib/usLocations';
+import { canonicalPlace, isValidPlace } from '@/lib/places';
 import { isShareablePhoto } from '@/lib/avatars';
 import { validateDobIso } from '@/lib/dob';
 
@@ -98,8 +98,8 @@ export function validateProfileFields(input: ProfileFieldInput): ProfileFieldRes
     return { ok: false, error: 'Enter a real last name.' };
   }
   if (location.length < 2) return { ok: false, error: 'Location is required.' };
-  if (!isKnownUsLocation(location)) {
-    return { ok: false, error: 'Pick a city or state from the list.' };
+  if (!isValidPlace(location)) {
+    return { ok: false, error: 'Enter a real city or country.' };
   }
   if (profession.length < 2) return { ok: false, error: 'Profession is required.' };
   if (profession.toLowerCase() === 'member' || !ROLE_OK.test(profession) || looksWeird(profession)) {
@@ -133,7 +133,7 @@ export function validateProfileFields(input: ProfileFieldInput): ProfileFieldRes
     firstName,
     lastName,
     name: `${firstName} ${lastName}`.trim(),
-    location,
+    location: canonicalPlace(location),
     profession,
     company,
     pronouns,
