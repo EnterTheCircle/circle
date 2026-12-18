@@ -87,7 +87,7 @@ const NODES: { angle: number; r: number; size: number; kind: 'fill' | 'ring' }[]
 const STORY_STEPS = [
   {
     title: 'See who you can reach',
-    body: 'Your people sit on an orbit — by role, not a feed. Tap anyone to browse who they know.',
+    body: 'Your people sit on an orbit, not a feed. Tap anyone to see who they know.',
     glyph: '◎',
   },
   {
@@ -720,21 +720,19 @@ export default function LandingPage() {
           : 'Send code';
 
     return (
-      <KeyboardAvoidingView
-        style={styles.authPage}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? Math.max(insets.top, 12) : 0}
-      >
+      <View style={styles.authPage}>
         <ScrollView
           style={styles.authScrollView}
           contentContainerStyle={[
             styles.authScroll,
             authMode === 'signup' && styles.authScrollSignup,
-            { paddingBottom: Math.max(insets.bottom, 16) + 48 },
+            {
+              paddingTop: Math.max(insets.top, 12) + 8,
+              paddingBottom: Math.max(insets.bottom, 16) + 48,
+            },
           ]}
           keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+          keyboardDismissMode="interactive"
           showsVerticalScrollIndicator={false}
         >
         <View style={styles.authCard}>
@@ -743,9 +741,9 @@ export default function LandingPage() {
           <Text style={styles.authTitle}>{title}</Text>
           <Text style={styles.authSub}>
             {authMode === 'forgot'
-              ? 'We’ll text a one-time code to your phone. No new password.'
+              ? 'We’ll text you a one-time code.'
               : authMode === 'otp_login'
-                ? 'Sign in with a one-time code to your phone — password optional.'
+                ? 'We’ll text you a one-time code.'
                 : authMode === 'signup'
                   ? 'A private circle, starting with people you already know.'
                   : BRAND.tagline}
@@ -870,11 +868,6 @@ export default function LandingPage() {
                   secureTextEntry={!passwordVisible}
                   autoComplete={authMode === 'signup' ? 'new-password' : 'password'}
                   textContentType={authMode === 'signup' ? 'newPassword' : 'password'}
-                  passwordRules={
-                    authMode === 'signup'
-                      ? 'minlength: 13; maxlength: 23; required: special;'
-                      : undefined
-                  }
                   maxLength={LIMITS.password}
                   style={[styles.input, styles.passwordInput]}
                   onSubmitEditing={authMode === 'signup' ? undefined : () => void submitAuth()}
@@ -1002,7 +995,7 @@ export default function LandingPage() {
           ) : null}
         </View>
         </ScrollView>
-      </KeyboardAvoidingView>
+      </View>
     );
   }
 
@@ -1312,6 +1305,8 @@ const styles = StyleSheet.create({
   },
   cta: {
     backgroundColor: Colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
     paddingHorizontal: 36,
     paddingVertical: 16,
     borderRadius: 999,
@@ -1333,6 +1328,7 @@ const styles = StyleSheet.create({
     color: Colors.bg,
     fontFamily: Fonts.sansSemi,
     fontSize: 16,
+    textAlign: 'center',
     letterSpacing: 0,
   },
   ctaArrow: {

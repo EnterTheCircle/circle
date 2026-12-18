@@ -38,19 +38,26 @@ export type NoteThreadDto = {
 
 export type ApiResult<T> = { ok: true } & T | { ok: false; error: string; code?: string };
 
+/** A stuck server must never hang a screen (or app start) forever. */
+const REQUEST_TIMEOUT_MS = 25_000;
+
 async function request<T>(
   path: string,
   opts: RequestInit & { token?: string } = {}
 ): Promise<ApiResult<T>> {
   if (!API_BASE) return { ok: false, error: 'API not configured' };
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
   try {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...(opts.headers as Record<string, string> | undefined),
     };
     if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+    const { token: _token, ...fetchOpts } = opts;
     const res = await fetch(`${API_BASE}${path}`, {
-      ...opts,
+      signal: abort.signal,
+      ...fetchOpts,
       headers,
     });
     const data = (await res.json().catch(() => ({}))) as T & {
@@ -72,6 +79,8 @@ async function request<T>(
     return { ok: true, ...(data as T) };
   } catch {
     return { ok: false, error: 'Could not reach Circle servers. Check your connection.' };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -229,11 +238,39 @@ export const api = {
     }),
   notes: (token: string) =>
     request<{ threads: NoteThreadDto[] }>('/notes', { token }),
-  openNote: (token: string, body: { peerId: string; introId?: string }) =>
+  openNote: (token: string, body: { peerId: string; introId?: string; linkCode?: string }) =>
     request<{ thread: NoteThreadDto }>('/notes', {
       method: 'POST',
       token,
       body: JSON.stringify(body),
+    }),
+  pulseLink: (token: string) =>
+    request<{
+      enabled: boolean;
+      token: string | null;
+      code?: string | null;
+      used: number;
+      limit: number;
+      spent?: boolean;
+    }>('/me/pulse-link', { token }),
+  remintPulseLink: (token: string, limit?: number) =>
+    request<{
+      enabled: boolean;
+      token: string | null;
+      code?: string | null;
+      used: number;
+      limit: number;
+      spent?: boolean;
+    }>('/me/pulse-link/remint', {
+      method: 'POST',
+      token,
+      body: JSON.stringify(limit ? { limit } : {}),
+    }),
+  openPulseLink: (token: string, code: string) =>
+    request<{ peerId: string; peerName: string }>('/pulse-link/open', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ code, linkCode: code }),
     }),
   note: (token: string, id: string) =>
     request<{ thread: NoteThreadDto }>(`/notes/${id}`, { token }),
@@ -271,7 +308,7 @@ export const api = {
       body: JSON.stringify(body),
     }),
   closeNote: (token: string, id: string) =>
-    request<{ thread: NoteThreadDto }>(`/notes/${id}/close`, {
+    request<{ thread: NoteThreadDto | null; destroyed?: boolean }>(`/notes/${id}/close`, {
       method: 'POST',
       token,
       body: JSON.stringify({}),
@@ -318,7 +355,7 @@ export const api = {
     }),
   matchContacts: (body: { emails?: string[]; phones?: string[] }, token?: string) =>
     request<{
-      matches: { userId: string; name: string; email: string; phoneKey?: string }[];
+      matches: { userId: string; name: string; email?: string; phoneKey?: string; addedYou?: boolean }[];
     }>('/contacts/match', {
       method: 'POST',
       token,
@@ -334,17 +371,23 @@ export const api = {
       phoneKey?: string;
       name?: string;
       alreadyConnected?: boolean;
+      alreadyKnown?: boolean;
       mutualKnown?: boolean;
     }>('/known', {
       method: 'POST',
       token,
       body: JSON.stringify(body),
     }),
-  removeKnown: (token: string, personId: string) =>
-    request(`/known/${encodeURIComponent(personId)}`, {
-      method: 'DELETE',
-      token,
-    }),
+  removeKnown: (token: string, personId: string, phone?: string) =>
+    request(
+      `/known/${encodeURIComponent(personId)}${
+        phone ? `?phone=${encodeURIComponent(phone)}` : ''
+      }`,
+      {
+        method: 'DELETE',
+        token,
+      }
+    ),
   referralGet: (token: string) =>
     request<{ code: string }>('/referral', { token }),
   referralApply: (body: { code: string }, token?: string) =>
@@ -376,13 +419,14 @@ export const api = {
       body: JSON.stringify({}),
     }),
   phraseActivate: (
-    body: { theirPhrase: string; myPhrase: string; myName: string },
+    body: { theirPhrase: string; myName: string },
     token?: string
   ) =>
     request<{
       pending: Record<string, unknown> | null;
       connected?: boolean;
       mutualKnown?: boolean;
+      alreadyConnected?: boolean;
       peer?: { id: string; name: string };
     }>('/connect/phrase/activate', {
       method: 'POST',
@@ -418,6 +462,7 @@ export const api = {
       status?: 'connected' | 'pending_confirm';
       mutualKnown?: boolean;
       pendingId?: string;
+      alreadyConnected?: boolean;
     }>('/connect/invite/consume', {
       method: 'POST',
       token: authToken,

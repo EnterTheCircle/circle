@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -13,6 +13,7 @@ import {
 import { ADD_COPY } from '@/constants/addCopy';
 import { Colors, Radii, Spacing } from '@/constants/theme';
 import { Avatar, Badge, PrimaryButton } from '@/components/ui';
+import { HoldToConfirm } from '@/components/motionPrimitives';
 import { IntroByPicker } from '@/components/IntroByPicker';
 import { personWorkLine, profileRelationshipLabel } from '@/lib/profileDisplay';
 
@@ -20,6 +21,7 @@ export function ProfilePreview({
   person,
   onView,
   onMessage,
+  onMessageBlocked,
   onSave,
   onIntro,
   onAskPending,
@@ -36,6 +38,8 @@ export function ProfilePreview({
   person: Person;
   onView: () => void;
   onMessage?: () => void;
+  /** Grey Message tap — tip to ask for an intro first. */
+  onMessageBlocked?: () => void;
   onSave: () => void;
   onIntro: (bridge?: { id: string; name: string }) => void;
   /** Dimmed Get introduced was tapped — already asked. */
@@ -60,12 +64,6 @@ export function ProfilePreview({
   const social = useMemo(() => (hidden ? [] : personSocialInterests(person)), [hidden, person]);
   const publicLine = hidden ? privacyPublicLine(person) : null;
   const region = hidden ? locationStateAbbr(person.location) : null;
-  const [confirmRemove, setConfirmRemove] = useState(false);
-  const [confirmForId, setConfirmForId] = useState(person.id);
-  if (person.id !== confirmForId) {
-    setConfirmForId(person.id);
-    setConfirmRemove(false);
-  }
 
   return (
     <View style={[styles.wrap, { marginBottom: bottomInset }]}>
@@ -189,6 +187,18 @@ export function ProfilePreview({
             <>
               {!hidden && canMessage && onMessage ? (
                 <PrimaryButton title="Message" variant="secondary" onPress={onMessage} style={{ flex: 1 }} />
+              ) : !hidden &&
+                !canMessage &&
+                (canAskIntro || askPending) &&
+                person.degree > 1 &&
+                (onMessageBlocked || onMessage) ? (
+                <PrimaryButton
+                  title="Message"
+                  variant="secondary"
+                  muted
+                  onPress={onMessageBlocked || onMessage || (() => {})}
+                  style={{ flex: 1 }}
+                />
               ) : null}
               {!hidden ? (
                 <PrimaryButton
@@ -226,22 +236,13 @@ export function ProfilePreview({
           </View>
         ) : null}
         {person.degree === 1 && person.id !== 'me' && !known && onRemove ? (
-          confirmRemove ? (
-            <View style={{ marginTop: 10, gap: 8 }}>
-              <Text style={styles.removeAsk}>
-                Remove {first} from your Circle? They leave your orbit. Continue?
-              </Text>
-              <PrimaryButton title="Continue" variant="danger" onPress={onRemove} />
-              <PrimaryButton title="Cancel" variant="ghost" onPress={() => setConfirmRemove(false)} />
-            </View>
-          ) : (
-            <PrimaryButton
-              title="Remove from Circle"
-              onPress={() => setConfirmRemove(true)}
-              variant="ghost"
-              style={{ marginTop: 8 }}
-            />
-          )
+          <HoldToConfirm
+            label={`Hold to remove ${first}`}
+            holdingLabel="Keep holding…"
+            doneLabel="Removed"
+            onConfirm={onRemove}
+            style={{ marginTop: 10 }}
+          />
         ) : null}
         {known ? (
           <PrimaryButton
@@ -249,6 +250,16 @@ export function ProfilePreview({
             onPress={onAddToCircle || onView}
             variant="ghost"
             style={{ marginTop: 8 }}
+            handoff
+          />
+        ) : null}
+        {known && person.id !== 'me' && onRemove ? (
+          <HoldToConfirm
+            label={`Hold to remove ${first}`}
+            holdingLabel="Keep holding…"
+            doneLabel="Removed"
+            onConfirm={onRemove}
+            style={{ marginTop: 10 }}
           />
         ) : null}
       </View>
@@ -321,11 +332,6 @@ const styles = StyleSheet.create({
   },
   socialText: { color: Colors.textMuted, fontSize: 10, fontWeight: '500' },
   actions: { flexDirection: 'row', gap: 8, marginTop: 14 },
-  removeAsk: {
-    color: Colors.textSecondary,
-    fontSize: 13,
-    lineHeight: 18,
-  },
   close: {
     width: 32,
     height: 32,

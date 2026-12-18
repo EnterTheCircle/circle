@@ -27,7 +27,7 @@ const STAGE_W = 220;
 const STAGE_H = 120;
 
 function mutualLine(name: string, total: number) {
-  if (total <= 0) return `You and ${name} are just getting started — no mutuals yet.`;
+  if (total <= 0) return `You and ${name} are just getting started. No mutuals yet.`;
   if (total === 1) return `You and ${name} have 1 mutual.`;
   return `You and ${name} have ${total} mutuals.`;
 }
@@ -170,7 +170,8 @@ export default function ConnectSuccess() {
   const goOrbit = () => {
     if (wentRef.current) return;
     wentRef.current = true;
-    router.replace({
+    if (router.canDismiss()) router.dismissAll();
+    router.navigate({
       pathname: '/',
       params: peerKey && peerKey !== 'me' ? { celebrate: peerKey } : undefined,
     });
@@ -226,6 +227,7 @@ export default function ConnectSuccess() {
       </View>
 
       <PrimaryButton
+        handoff
         title="See on Orbit"
         onPress={goOrbit}
         style={{ width: '100%', marginTop: 24 }}

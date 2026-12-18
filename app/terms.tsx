@@ -6,7 +6,7 @@ import { TERMS_OF_USE_URL } from '@/lib/joinUrl';
 const SECTIONS: { title: string; body: string }[] = [
   {
     title: 'The product',
-    body: 'Circle helps you see real-world connections and ask for warm introductions. Reach-out happens in Circle Pulse — warm intros, no cold email or cold pitches.',
+    body: 'Circle helps you see real-world connections and ask for warm introductions. Reaching out happens in Circle Pulse. Warm intros only, no cold pitches.',
   },
   {
     title: 'Your account',

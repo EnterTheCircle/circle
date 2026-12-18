@@ -20,7 +20,7 @@ import { useIsNarrowWeb } from '@/lib/useWebLayout';
 import { hapticLight, hapticMedium, hapticSuccess, hapticWarning } from '@/lib/feedback';
 import { introNoteLines, quoteIntroNote } from '@/lib/introNote';
 import { PremiumBackdrop } from '@/components/PremiumBackdrop';
-import { Logo } from '@/components/Logo';
+import { TabHeader } from '@/components/TabHeader';
 import { PillGlide } from '@/components/motionPrimitives';
 import { SwipeActionRow } from '@/components/SwipeActionRow';
 
@@ -374,7 +374,7 @@ function IntroductionsNative() {
     if (n.waitingOnThem) return 'Waiting for their reply';
     if (n.preview) return n.preview;
     if (n.openTo) return `Open to ${n.openTo}`;
-    return 'Say hello — stay on topic.';
+    return 'Say hello and stay on topic.';
   };
 
   const onRespond = async (
@@ -453,7 +453,7 @@ function IntroductionsNative() {
       <IntroNoteSheet
         visible={!!noteIntro}
         title={`Approve intro with ${firstName(noteIntro?.fromName || 'them')}`}
-        body="One short note goes to both people with your approval — or approve without one."
+        body="Add a short note for both people, or approve without one."
         placeholder="Short note"
         confirmLabel="Approve with note"
         skipLabel="Approve without a note"
@@ -476,13 +476,7 @@ function IntroductionsNative() {
           })();
         }}
       />
-      <View style={styles.header}>
-        <Logo size={28} markOnly />
-        <View style={styles.headerCopy}>
-          <Text style={styles.title}>Intros</Text>
-          <Text style={styles.headerHint}>Asks, replies, and Pulse</Text>
-        </View>
-      </View>
+      <TabHeader title="Intros" />
 
       <PillGlide
         value={tab}
@@ -723,26 +717,6 @@ function IntroductionsNative() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg, paddingHorizontal: Spacing.lg },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginBottom: 16,
-  },
-  headerCopy: { flex: 1, minWidth: 0 },
-  title: {
-    color: Colors.text,
-    fontSize: 30,
-    lineHeight: 34,
-    fontFamily: Fonts.serifBold,
-    letterSpacing: -0.4,
-  },
-  headerHint: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.sans,
-    fontSize: 13,
-    marginTop: 1,
-  },
   tabs: {
     flexDirection: 'row',
     backgroundColor: 'rgba(22,20,18,0.92)',

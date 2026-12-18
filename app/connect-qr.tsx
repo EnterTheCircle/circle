@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
@@ -9,6 +10,9 @@ import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { api, apiEnabled } from '@/lib/api';
 import { getApiToken } from '@/lib/circleAuth';
+import { isCircleInviteCode, isPulseLinkCode, isReferralCode } from '@/lib/joinUrl';
+import { loadQrScanner } from '@/lib/qrScanner';
+import { copyText } from '@/lib/copyText';
 import {
   confirmInvite,
   consumeInvite,
@@ -31,9 +35,13 @@ export default function ConnectQrScreen() {
     { id: string; redeemerId: string; redeemerName: string }[]
   >([]);
   const finishedRef = useRef(false);
+  const [Scanner] = useState(() => loadQrScanner());
+  const [scanning, setScanning] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const refresh = useCallback(async () => {
-    setInvite(await getActiveInvite());
+    const next = await getActiveInvite();
+    setInvite((prev) => (prev?.token === next.token ? prev : next));
   }, []);
 
   const goConnected = useCallback(
@@ -68,13 +76,32 @@ export default function ConnectQrScreen() {
     })();
   }, [refresh, loadOwnerPending]);
 
+  // Whoever lands in Circle while this screen is open came through a code: someone redeemed
+  // ours (instantly when both saved each other as Known) or the owner confirmed our redeem.
+  const circleIdsRef = useRef<Set<string> | null>(null);
+  const checkCircle = useCallback(async () => {
+    if (!apiEnabled || finishedRef.current) return;
+    const token = await getApiToken();
+    if (!token) return;
+    const res = await api.network(token);
+    if (!res.ok || finishedRef.current) return;
+    const first = (res.first || []) as { id: string; name?: string }[];
+    const seen = circleIdsRef.current;
+    circleIdsRef.current = new Set(first.map((p) => p.id));
+    if (!seen) return;
+    const arrived = first.find((p) => !seen.has(p.id));
+    if (arrived) goConnected(arrived.name || 'Peer', arrived.id);
+  }, [goConnected]);
+
   useEffect(() => {
+    void checkCircle();
     const t = setInterval(() => {
       void loadOwnerPending();
-      if (waitingPeer) void refreshNetwork();
+      void checkCircle();
+      void refresh();
     }, 2000);
     return () => clearInterval(t);
-  }, [loadOwnerPending, refreshNetwork, waitingPeer]);
+  }, [checkCircle, loadOwnerPending, refresh]);
 
   useEffect(() => {
     if (!waitingPeer) return;
@@ -100,7 +127,7 @@ export default function ConnectQrScreen() {
       showToast('Sign in to share a code');
       return;
     }
-    const message = `Add me on Circle.\n\nCode: ${code}\n${inviteDisplayUrl(code)}`;
+    const message = `Add me on Circle. Scan my QR or enter this code:\n\n${code}`;
     try {
       if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.share) {
         await navigator.share({ title: 'Circle', text: message });
@@ -110,6 +137,18 @@ export default function ConnectQrScreen() {
     } catch {
       /* cancelled */
     }
+  };
+
+  const copyCode = async () => {
+    const code = invite?.token?.trim();
+    if (!code) return;
+    if (!(await copyText(code))) {
+      await shareCode();
+      return;
+    }
+    setCopied(true);
+    showToast('Code copied');
+    setTimeout(() => setCopied(false), 1600);
   };
 
   const redeem = async (raw: string) => {
@@ -125,11 +164,15 @@ export default function ConnectQrScreen() {
         showToast(res.error);
         return;
       }
-      // Owner's code burns server-side; pull a fresh one for this device if we were showing ours.
-      setInvite(await regenerateInvite());
       const peerName = res.peer?.name || 'Peer';
+      if (res.alreadyConnected && res.peer?.id) {
+        finishedRef.current = true;
+        showToast(`${peerName} is already in your Circle`);
+        router.replace({ pathname: '/person/[id]', params: { id: res.peer.id } });
+        return;
+      }
       if (res.status === 'pending_confirm') {
-        showToast(`Waiting on ${peerName} to confirm — you’re not both Known yet`);
+        showToast(`Waiting on ${peerName} to confirm`);
         if (res.peer?.id) setWaitingPeer({ id: res.peer.id, name: peerName });
         return;
       }
@@ -137,6 +180,24 @@ export default function ConnectQrScreen() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const onScanned = (data: string) => {
+    setScanning(false);
+    const code = inviteCodeFromInput(data);
+    if (isCircleInviteCode(code)) {
+      if (code.toLowerCase() === invite?.token?.toLowerCase()) {
+        showToast('That’s your own code');
+        return;
+      }
+      void redeem(code);
+      return;
+    }
+    if (isPulseLinkCode(code) || isReferralCode(code)) {
+      router.push({ pathname: '/join/[code]', params: { code } });
+      return;
+    }
+    showToast('That isn’t a Circle code');
   };
 
   return (
@@ -152,11 +213,20 @@ export default function ConnectQrScreen() {
 
       <Text style={styles.title}>QR code</Text>
       <Text style={styles.sub}>
-        One use, then it changes. If you both saved each other as Known, Circle already landed. Otherwise you confirm
-        after they redeem.
+        For meeting in person. Works once, then refreshes.
       </Text>
 
       <View style={styles.card}>
+        <Pressable
+          onPress={() => void onRefresh()}
+          disabled={busy}
+          hitSlop={10}
+          style={({ pressed }) => [styles.refresh, { opacity: pressed || busy ? 0.5 : 1 }]}
+          accessibilityRole="button"
+          accessibilityLabel="New code"
+        >
+          <Ionicons name="refresh" size={18} color={Colors.accent} />
+        </Pressable>
         <View style={styles.qrFrame}>
           {invite?.token ? (
             <QRCode
@@ -170,26 +240,36 @@ export default function ConnectQrScreen() {
             <View style={styles.qrPlaceholder} />
           )}
         </View>
-        <Text style={styles.token} selectable>
-          {invite?.token || 'Loading…'}
-        </Text>
+        <Pressable
+          onPress={() => void copyCode()}
+          disabled={!invite?.token}
+          style={({ pressed }) => [styles.codePill, pressed && { opacity: 0.7 }]}
+          accessibilityRole="button"
+          accessibilityLabel={`Copy code ${invite?.token || ''}`}
+        >
+          <Text style={styles.token} selectable>
+            {invite?.token || 'Loading…'}
+          </Text>
+          {invite?.token ? (
+            <Ionicons
+              name={copied ? 'checkmark' : 'copy-outline'}
+              size={16}
+              color={copied ? Colors.success : Colors.accent}
+            />
+          ) : null}
+        </Pressable>
         <Text style={styles.hint}>
           {invite?.token
-            ? 'They can scan this, or type the code below.'
+            ? 'They scan this, or enter the code manually.'
             : 'Sign in required to mint a code.'}
         </Text>
         <PrimaryButton
           title="Share code"
+          icon="share-outline"
+          variant="secondary"
           onPress={() => void shareCode()}
           disabled={busy || !invite?.token}
-          style={{ marginTop: 12, alignSelf: 'stretch' }}
-        />
-        <PrimaryButton
-          title={busy ? 'Working…' : 'New code'}
-          variant="secondary"
-          onPress={() => void onRefresh()}
-          disabled={busy}
-          style={{ marginTop: 10, alignSelf: 'stretch' }}
+          style={{ marginTop: 14, alignSelf: 'stretch' }}
         />
       </View>
 
@@ -228,7 +308,24 @@ export default function ConnectQrScreen() {
         </View>
       ) : null}
 
-      <Text style={styles.or}>ENTER THEIR CODE</Text>
+      {Scanner ? (
+        <>
+          <PrimaryButton
+            title="Scan their code"
+            icon="camera-outline"
+            onPress={() => setScanning(true)}
+            disabled={busy}
+            style={{ marginBottom: 22 }}
+          />
+          <Scanner
+            visible={scanning}
+            onClose={() => setScanning(false)}
+            onScanned={onScanned}
+          />
+        </>
+      ) : null}
+
+      <Text style={styles.or}>MANUALLY ENTER THEIR CODE</Text>
       <TextInput
         value={entered}
         onChangeText={setEntered}
@@ -286,12 +383,38 @@ const styles = StyleSheet.create({
     backgroundColor: '#F4F0E8',
   },
   qrPlaceholder: { width: 196, height: 196, backgroundColor: 'rgba(20,18,16,0.06)' },
+  refresh: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.accentSoft,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(214,180,119,0.4)',
+    zIndex: 2,
+  },
+  codePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 16,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: Radii.full,
+    backgroundColor: 'rgba(245,236,220,0.06)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.borderStrong,
+  },
   token: {
     color: Colors.text,
-    fontSize: 13,
+    fontSize: 15,
     fontFamily: Fonts.sansSemi,
-    marginTop: 14,
-    letterSpacing: 0.3,
+    letterSpacing: 0.4,
+    fontVariant: ['tabular-nums'],
   },
   hint: {
     color: Colors.textMuted,

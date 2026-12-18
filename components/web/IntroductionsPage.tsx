@@ -177,7 +177,7 @@ export default function IntroductionsWeb() {
     if (n.waitingOnThem) return 'Waiting for their reply';
     if (n.preview) return n.preview;
     if (n.openTo) return `Open to ${n.openTo}`;
-    return 'Say hello — stay on topic.';
+    return 'Say hello and stay on topic.';
   };
 
   const onTapShareOrApprove = (item: IntroRequest) => {
@@ -236,8 +236,8 @@ export default function IntroductionsWeb() {
       <IntroNoteSheet
         visible={!!noteIntro}
         title={`Approve ${firstName(noteIntro?.fromName || 'them')} → ${firstName(noteIntro?.toName || 'them')}`}
-        body="One short note goes to both people with your approval — or approve without one."
-        placeholder="e.g. Great fit — happy to connect you"
+        body="Add a short note for both people, or approve without one."
+        placeholder="Short note"
         confirmLabel="Approve with note"
         skipLabel="Approve without a note"
         busy={noteBusy}

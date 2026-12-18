@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Glyph, GlyphName } from '@/components/Glyph';
 import { Avatar } from '@/components/ui';
+import { HoldToConfirm } from '@/components/motionPrimitives';
 import { NETWORK_STATS, initialsFromName } from '@/constants/mockData';
 import { Colors, Radii } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
@@ -22,30 +23,16 @@ export default function ProfileWeb() {
     router.replace('/signup');
   };
 
-  const confirmDelete = () => {
-    const run = () => {
-      void (async () => {
-        setDeleting(true);
-        try {
-          const ok = await deleteAccount();
-          if (ok) router.replace('/signup');
-        } finally {
-          setDeleting(false);
-        }
-      })();
-    };
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      if (window.confirm('Delete your account permanently? This can’t be undone.')) run();
-      return;
-    }
-    Alert.alert(
-      'Delete account?',
-      'This permanently removes your profile, Circle links, and Pulse. This can’t be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete', style: 'destructive', onPress: run },
-      ]
-    );
+  const runDelete = () => {
+    void (async () => {
+      setDeleting(true);
+      try {
+        const ok = await deleteAccount();
+        if (ok) router.replace('/signup');
+      } finally {
+        setDeleting(false);
+      }
+    })();
   };
 
   return (
@@ -65,8 +52,8 @@ export default function ProfileWeb() {
                 if (!uri) return;
                 const { toShareablePhoto } = await import('@/lib/avatars');
                 const share = (await toShareablePhoto(uri)) || uri;
-                const ok = await updateProfile({ photo: share });
-                showToast(ok ? 'Photo updated' : 'Could not save photo');
+                const result = await updateProfile({ photo: share });
+                showToast(result.ok ? 'Photo updated' : result.error || 'Could not save photo');
               })();
             }}
             style={styles.avatarWrap}
@@ -120,13 +107,15 @@ export default function ProfileWeb() {
             <Text style={styles.leaveBtnTxt}>{demoMode ? 'Leave demo' : 'Sign out'}</Text>
           </Pressable>
           {!demoMode ? (
-            <Pressable
-              onPress={confirmDelete}
+            <HoldToConfirm
+              label="Hold to delete account"
+              holdingLabel="Keep holding…"
+              doneLabel="Deleting…"
+              onConfirm={runDelete}
               disabled={deleting}
-              style={({ pressed }) => [styles.deleteBtn, pressed && { opacity: 0.85 }]}
-            >
-              <Text style={styles.deleteBtnTxt}>{deleting ? 'Deleting…' : 'Delete account'}</Text>
-            </Pressable>
+              durationMs={1400}
+              style={{ marginTop: 8 }}
+            />
           ) : null}
         </View>
       </View>

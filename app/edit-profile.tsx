@@ -1,18 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { KeyboardScreen } from '@/components/KeyboardScreen';
 import { LocationPicker } from '@/components/LocationPicker';
 import { DobField } from '@/components/DobField';
-import { Avatar, Chip, Input, PrimaryButton } from '@/components/ui';
-import { ContactPreference } from '@/components/ContactPreference';
-import { Colors, Spacing } from '@/constants/theme';
+import { Avatar, Input, PrimaryButton } from '@/components/ui';
+import { Colors, Fonts, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { initialsFromName } from '@/constants/mockData';
 import {
   formatOpenTo,
   hasOpenFloor,
-  OPEN_FLOOR_HINT,
   OPEN_FLOOR_LABEL,
   OPEN_TO_OPTIONS,
   parseOpenTo,
@@ -26,6 +25,7 @@ import {
 } from '@/lib/inputLimits';
 import { validateProfileFields } from '@/lib/profileFields';
 import { filterUsLocations, isKnownUsLocation } from '@/lib/usLocations';
+import { normalizeDobIso } from '@/lib/dob';
 
 function splitName(full: string) {
   const parts = full.trim().split(/\s+/).filter(Boolean);
@@ -33,7 +33,7 @@ function splitName(full: string) {
 }
 
 export default function EditProfile() {
-  const { profile, updateProfile, updateAccount, showToast } = useApp();
+  const { profile, updateProfile, updateAccount, showToast, firstMutualLanded } = useApp();
   const router = useRouter();
   const seeded = splitName(profile.name);
   const [firstName, setFirstName] = useState(seeded.first);
@@ -44,15 +44,19 @@ export default function EditProfile() {
   );
   const [company, setCompany] = useState(profile.company || '');
   const [pronouns, setPronouns] = useState(profile.pronouns || '');
-  const [interests, setInterests] = useState(profile.interests.join(', '));
+  const [interests, setInterests] = useState(
+    Array.isArray(profile.interests) ? profile.interests.join(', ') : ''
+  );
   const [photo, setPhoto] = useState(profile.photo);
   const [openChips, setOpenChips] = useState<string[]>(() => parseOpenTo(profile.openTo));
   const [openFloor, setOpenFloor] = useState(() => hasOpenFloor(profile.openTo));
-  const [dateOfBirth, setDateOfBirth] = useState(profile.dateOfBirth || '');
+  const [dateOfBirth, setDateOfBirth] = useState('');
   const [orbitInitials, setOrbitInitials] = useState(
     profile.orbitInitials || derivedInitials(seeded.first, seeded.last)
   );
   const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const dobValue = dateOfBirth || normalizeDobIso(profile.dateOfBirth);
 
   const name = useMemo(
     () => [firstName, lastName].filter(Boolean).join(' '),
@@ -116,7 +120,13 @@ export default function EditProfile() {
           autoCorrect={false}
         />
       ) : null}
-      <DobField value={dateOfBirth} onChange={setDateOfBirth} />
+      <DobField
+        value={dobValue}
+        onChange={(iso) => {
+          setDateOfBirth(iso);
+          setSaveError('');
+        }}
+      />
       <LocationPicker value={location} onChange={setLocation} label="Location *" />
       <Field
         label="Profession *"
@@ -153,32 +163,50 @@ export default function EditProfile() {
         maxLength={LIMITS.interests}
         autoCapitalize="words"
       />
-      <Text style={styles.label}>Open to</Text>
-      <View style={styles.chips}>
-        {OPEN_TO_OPTIONS.map((o) => {
+      {firstMutualLanded ? (
+      <View style={styles.reachCard}>
+        <Text style={styles.reachKicker}>Circle Pulse</Text>
+        <Text style={styles.reachTitle}>Open to</Text>
+        <Text style={styles.reachSub}>People can write to you about these.</Text>
+        {OPEN_TO_OPTIONS.map((o, index) => {
           const on = openChips.includes(o.id);
           return (
-            <Chip
+            <Pressable
               key={o.id}
-              label={o.label}
-              active={on}
               onPress={() =>
                 setOpenChips((prev) =>
                   prev.includes(o.id) ? prev.filter((x) => x !== o.id) : [...prev, o.id]
                 )
               }
-            />
+              style={[styles.topicRow, index === 0 && styles.topicRowFirst]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on }}
+            >
+              <Text style={[styles.topicLabel, on && styles.topicLabelOn]}>{o.label}</Text>
+              <View style={[styles.topicMark, on && styles.topicMarkOn]}>
+                {on ? <Ionicons name="checkmark" size={14} color={Colors.bg} /> : null}
+              </View>
+            </Pressable>
           );
         })}
+        <Pressable
+          onPress={() => setOpenFloor((v) => !v)}
+          style={styles.floorRow}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: openFloor }}
+        >
+          <View style={styles.floorCopy}>
+            <Text style={styles.floorTitle}>{OPEN_FLOOR_LABEL}</Text>
+            <Text style={styles.floorHint}>Any topic, with no check.</Text>
+          </View>
+          <View style={[styles.floorToggle, openFloor && styles.floorToggleOn]}>
+            <View style={[styles.floorKnob, openFloor && styles.floorKnobOn]} />
+          </View>
+        </Pressable>
       </View>
-      <Chip
-        label={OPEN_FLOOR_LABEL}
-        active={openFloor}
-        onPress={() => setOpenFloor((v) => !v)}
-      />
-      <Text style={styles.hint}>{OPEN_FLOOR_HINT}</Text>
+      ) : null}
 
-      <ContactPreference />
+      {saveError ? <Text style={styles.saveError}>{saveError}</Text> : null}
 
       <PrimaryButton
         title={busy ? 'Saving…' : 'Save'}
@@ -186,6 +214,7 @@ export default function EditProfile() {
         onPress={() => {
           void (async () => {
             if (busy) return;
+            setSaveError('');
             setBusy(true);
             try {
               // Resolve location from the picker draft before validate (Save can beat blur).
@@ -198,7 +227,7 @@ export default function EditProfile() {
                 }
               }
 
-              const sharePhoto = (await toShareablePhoto(photo)) || photo;
+              const sharePhoto = (await toShareablePhoto(photo)) || '';
               const checked = validateProfileFields({
                 firstName,
                 lastName,
@@ -208,10 +237,11 @@ export default function EditProfile() {
                 pronouns,
                 interests,
                 photo: sharePhoto || undefined,
-                dateOfBirth,
+                dateOfBirth: dobValue,
               });
               if (!checked.ok) {
-                showToast(checked.error);
+                setSaveError(checked.error);
+                showToast(checked.error, { tone: 'error' });
                 return;
               }
               const openTo = formatOpenTo(openChips, { openFloor });
@@ -222,7 +252,7 @@ export default function EditProfile() {
               // Only re-upload photo when it changed — big data URLs hang Save.
               const nextPhoto = checked.photo || sharePhoto || '';
               const photoChanged = !!nextPhoto && nextPhoto !== (profile.photo || '');
-              const ok = await updateProfile({
+              const saved = await updateProfile({
                 name: checked.name,
                 location: checked.location,
                 profession: checked.profession,
@@ -241,12 +271,25 @@ export default function EditProfile() {
                 contactChannel: 'mycircle',
                 contactHandle: '',
               });
-              if (!ok) return;
+              if (!saved.ok) {
+                const msg = saved.error || 'Could not save profile. Try again.';
+                setSaveError(msg);
+                showToast(msg, { tone: 'error' });
+                if (/sign in again/i.test(saved.error || '')) {
+                  router.replace('/signup');
+                }
+                return;
+              }
               showToast('Saved');
               if (router.canGoBack()) router.back();
               else router.replace('/(tabs)/profile');
-            } catch {
-              showToast('Could not save profile. Try again.');
+            } catch (err) {
+              const msg =
+                err instanceof Error && err.message
+                  ? err.message
+                  : 'Could not save profile. Try again.';
+              setSaveError(msg);
+              showToast(msg, { tone: 'error' });
             } finally {
               setBusy(false);
             }
@@ -302,19 +345,128 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: Colors.bg },
   photoBlock: { alignItems: 'center', marginBottom: 18, gap: 8 },
   photoLink: { color: Colors.accent, fontWeight: '700', fontSize: 13 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
-  hint: {
-    color: Colors.textMuted,
-    fontSize: 12,
-    lineHeight: 16,
+  reachCard: {
     marginTop: 8,
     marginBottom: 18,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 8,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(214, 180, 119, 0.22)',
+    backgroundColor: '#141210',
+  },
+  reachKicker: {
+    color: Colors.accent,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 11,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+  },
+  reachTitle: {
+    color: Colors.text,
+    fontFamily: Fonts.serifBold,
+    fontSize: 22,
+    letterSpacing: -0.3,
+    marginTop: 4,
+  },
+  reachSub: {
+    color: Colors.textSecondary,
+    fontFamily: Fonts.sans,
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 4,
+    marginBottom: 8,
+  },
+  topicRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 13,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(244, 240, 232, 0.06)',
+  },
+  topicRowFirst: {
+    borderTopWidth: 0,
+  },
+  topicLabel: {
+    flex: 1,
+    color: Colors.textSecondary,
+    fontFamily: Fonts.sans,
+    fontSize: 15,
+  },
+  topicLabelOn: {
+    color: Colors.text,
+    fontFamily: Fonts.sansMedium,
+  },
+  topicMark: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: 'rgba(244, 240, 232, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topicMarkOn: {
+    backgroundColor: Colors.accent,
+    borderColor: Colors.accent,
+  },
+  floorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 4,
+    paddingTop: 14,
+    paddingBottom: 10,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(214, 180, 119, 0.16)',
+  },
+  floorCopy: { flex: 1 },
+  floorTitle: {
+    color: Colors.text,
+    fontFamily: Fonts.sansMedium,
+    fontSize: 15,
+  },
+  floorHint: {
+    color: Colors.textMuted,
+    fontFamily: Fonts.sans,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  floorToggle: {
+    width: 44,
+    height: 26,
+    borderRadius: 13,
+    padding: 3,
+    backgroundColor: 'rgba(244, 240, 232, 0.1)',
+    justifyContent: 'center',
+  },
+  floorToggleOn: {
+    backgroundColor: Colors.accent,
+  },
+  floorKnob: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: Colors.textSecondary,
+  },
+  floorKnobOn: {
+    alignSelf: 'flex-end',
+    backgroundColor: Colors.bg,
   },
   label: {
     color: Colors.textMuted,
     fontSize: 11,
-    letterSpacing: 1.2,
+    letterSpacing: 0.6,
     fontWeight: '700',
     marginBottom: 8,
+  },
+  saveError: {
+    color: Colors.danger,
+    fontSize: 13,
+    lineHeight: 18,
+    marginBottom: 10,
   },
 });

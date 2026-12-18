@@ -22,7 +22,13 @@ import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { hasRealPhoto, toShareablePhoto } from '@/lib/avatars';
 import { pickProfilePhoto } from '@/lib/pickProfilePhoto';
-import { OPEN_TO_DEFAULT } from '@/lib/openTo';
+import {
+  formatOpenTo,
+  OPEN_TO_DEFAULT,
+  OPEN_TO_OPTIONS,
+  parseOpenTo,
+  type OpenToChip,
+} from '@/lib/openTo';
 import { LIMITS, derivedInitials, nameNeedsInitials } from '@/lib/inputLimits';
 import { validateProfileFields } from '@/lib/profileFields';
 import { DobField } from '@/components/DobField';
@@ -52,8 +58,8 @@ const INTEREST_CHIPS = [
   'Dance',
 ] as const;
 
-type Step = 'dob' | 'profession' | 'interests' | 'location' | 'photo';
-const STEPS: Step[] = ['dob', 'profession', 'interests', 'location', 'photo'];
+type Step = 'dob' | 'profession' | 'interests' | 'location' | 'pulse' | 'photo';
+const STEPS: Step[] = ['dob', 'profession', 'interests', 'location', 'pulse', 'photo'];
 
 function splitName(full: string) {
   const parts = full.trim().split(/\s+/).filter(Boolean);
@@ -86,9 +92,7 @@ export default function SetupProfileScreen() {
   const [step, setStep] = useState<Step>('dob');
   const [firstName] = useState(seeded.firstName);
   const [lastName] = useState(seeded.lastName);
-  const [photo, setPhoto] = useState(
-    hasRealPhoto(profile.photo) ? profile.photo : defaultAvatar()
-  );
+  const [photo, setPhoto] = useState(hasRealPhoto(profile.photo) ? profile.photo : defaultAvatar());
   const [location, setLocation] = useState(profile.location || '');
   const [selectedInterests, setSelectedInterests] = useState<string[]>(
     (profile.interests || []).filter(Boolean)
@@ -104,6 +108,9 @@ export default function SetupProfileScreen() {
   const [wishOpen, setWishOpen] = useState(false);
   const wishedFor = useRef('');
   const [fade] = useState(() => new Animated.Value(1));
+  const [openChips, setOpenChips] = useState<OpenToChip[]>(() =>
+    parseOpenTo(profile.openTo || OPEN_TO_DEFAULT)
+  );
   const orbitInitials = derivedInitials(seeded.firstName, seeded.lastName);
 
   const displayName = useMemo(
@@ -148,12 +155,12 @@ export default function SetupProfileScreen() {
     try {
       const services = await Location.hasServicesEnabledAsync().catch(() => true);
       if (!services) {
-        setFormError('Location is off — turn it on, or type your city below.');
+        setFormError('Location is off. Type your city below.');
         return;
       }
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
-        setFormError('Location permission denied — pick a city below.');
+        setFormError('No location access. Pick a city below.');
         return;
       }
       let coords = (
@@ -174,7 +181,7 @@ export default function SetupProfileScreen() {
       });
       const matched = cityFromGeocode(places);
       if (!matched) {
-        setFormError('Couldn’t match your city — type it below.');
+        setFormError('Couldn’t find your city. Type it below.');
         return;
       }
       setLocation(matched);
@@ -182,9 +189,9 @@ export default function SetupProfileScreen() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (/not available|unavailable|ExponentLocation/i.test(msg)) {
-        setFormError('Location needs a fresh app build — type your city below for now.');
+        setFormError('Type your city below for now.');
       } else {
-        setFormError('Couldn’t read location — type your city below.');
+        setFormError('Couldn’t get your location. Type your city below.');
       }
     } finally {
       setLocBusy(false);
@@ -209,7 +216,7 @@ export default function SetupProfileScreen() {
       return;
     }
     if (!firstName.trim() || !lastName.trim()) {
-      setFormError('Your name from signup is missing — go back and sign up again.');
+      setFormError('Your name is missing. Please sign up again.');
       return;
     }
     goStep('profession');
@@ -232,13 +239,26 @@ export default function SetupProfileScreen() {
       setFormError('Pick a city or state from the list.');
       return;
     }
-    goStep('photo');
+    goStep('pulse');
+  };
+
+  const toggleOpenChip = (id: OpenToChip) => {
+    setOpenChips((prev) => {
+      if (prev.includes(id)) {
+        if (prev.length <= 1) {
+          showToast('Keep at least one topic on', { tone: 'warm' });
+          return prev;
+        }
+        return prev.filter((c) => c !== id);
+      }
+      return [...prev, id];
+    });
   };
 
   const finish = async () => {
     if (busy) return;
     setFormError('');
-    const shareable = (await toShareablePhoto(photo)) || (photo || '');
+    const shareable = (await toShareablePhoto(photo)) || photo || '';
     const checked = validateProfileFields({
       firstName,
       lastName,
@@ -272,7 +292,7 @@ export default function SetupProfileScreen() {
         interests: checked.interests,
         dateOfBirth: checked.dateOfBirth,
         languages: profile.languages?.length ? profile.languages : ['English'],
-        openTo: profile.openTo || OPEN_TO_DEFAULT,
+        openTo: formatOpenTo(openChips),
         orbitInitials: nameNeedsInitials(checked.firstName)
           ? (orbitInitials || derivedInitials(checked.firstName, checked.lastName)).slice(
               0,
@@ -283,7 +303,7 @@ export default function SetupProfileScreen() {
         contactHandle: '',
       });
       if (!saved.ok) {
-        const msg = saved.error || 'Could not save profile — try again';
+        const msg = saved.error || 'Couldn’t save. Try again';
         setFormError(msg);
         showToast(msg, { tone: 'error' });
         return;
@@ -291,10 +311,7 @@ export default function SetupProfileScreen() {
       await completeProfileSetup(nextAccount);
       router.replace('/layers-intro');
     } catch (err) {
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : 'Could not save profile — try again';
+      const msg = err instanceof Error && err.message ? err.message : 'Couldn’t save. Try again';
       setFormError(msg);
       showToast(msg, { tone: 'error' });
     } finally {
@@ -319,26 +336,27 @@ export default function SetupProfileScreen() {
           ? 'What are you into?'
           : step === 'location'
             ? 'Where are you based?'
-            : 'Add a photo';
+            : step === 'pulse'
+              ? 'Your Pulse'
+              : 'Add a photo';
 
   const lead =
     step === 'dob'
-      ? 'Private — only used so we can celebrate you.'
+      ? 'Private. Just so we can celebrate you.'
       : step === 'profession'
         ? 'Let people know what they can reach out to you for.'
         : step === 'interests'
-          ? 'Tap a few. Skip anytime — you can change these later.'
+          ? 'Tap a few. You can change these later.'
           : step === 'location'
             ? 'Share where you are, or type a city.'
-            : 'A clear face photo helps people recognize you.';
+            : step === 'pulse'
+              ? 'People can message you, only about what you allow.'
+              : 'A clear face photo helps people recognize you.';
 
   return (
     <KeyboardScreen
       style={[styles.screen, { paddingTop: insets.top + 8 }]}
-      contentContainerStyle={[
-        styles.content,
-        { paddingBottom: Math.max(insets.bottom, 16) + 24 },
-      ]}
+      contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) + 24 }]}
     >
       <View style={styles.topRow}>
         <Logo size={28} />
@@ -349,10 +367,7 @@ export default function SetupProfileScreen() {
 
       <View style={styles.progressTrack}>
         {STEPS.map((s, i) => (
-          <View
-            key={s}
-            style={[styles.progressSeg, i <= stepIndex && styles.progressSegOn]}
-          />
+          <View key={s} style={[styles.progressSeg, i <= stepIndex && styles.progressSegOn]} />
         ))}
       </View>
 
@@ -411,9 +426,7 @@ export default function SetupProfileScreen() {
                 maxLength={LIMITS.company}
               />
             </View>
-            <Text style={styles.warmNote}>
-              A clear role helps people know when to introduce you — jobs, advice, or just a hello.
-            </Text>
+            <Text style={styles.warmNote}>Helps people know when to introduce you.</Text>
             {formError ? <Text style={styles.formError}>{formError}</Text> : null}
             <PrimaryButton
               handoff
@@ -491,6 +504,58 @@ export default function SetupProfileScreen() {
           </View>
         ) : null}
 
+        {step === 'pulse' ? (
+          <View style={styles.stepBody}>
+            <PulsePreview onIds={openChips} />
+
+            <Text style={styles.pulseSectionLabel}>You receive</Text>
+            <View style={styles.pulseList}>
+              {OPEN_TO_OPTIONS.map((o, index) => {
+                const on = openChips.includes(o.id);
+                return (
+                  <Pressable
+                    key={o.id}
+                    onPress={() => toggleOpenChip(o.id)}
+                    style={[
+                      styles.pulseRow,
+                      index === 0 && styles.pulseRowFirst,
+                      on && styles.pulseRowOn,
+                    ]}
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: on }}
+                    accessibilityLabel={o.label}
+                  >
+                    <Ionicons
+                      name={o.icon as keyof typeof Ionicons.glyphMap}
+                      size={16}
+                      color={on ? Colors.accent : Colors.textMuted}
+                    />
+                    <Text
+                      style={[styles.pulseRowLabel, !on && styles.pulseRowLabelOff]}
+                      numberOfLines={1}
+                    >
+                      {o.short}
+                    </Text>
+                    <View style={[styles.pulseToggle, on && styles.pulseToggleOn]}>
+                      <View style={[styles.pulseKnob, on && styles.pulseKnobOn]} />
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <PrimaryButton
+              handoff
+              title="Continue"
+              onPress={() => goStep('photo')}
+              style={{ marginTop: 16 }}
+            />
+            <Pressable onPress={() => goStep('location')} style={styles.backLink} hitSlop={8}>
+              <Text style={styles.backLinkTxt}>Back</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         {step === 'photo' ? (
           <View style={styles.stepBody}>
             <Pressable
@@ -524,7 +589,7 @@ export default function SetupProfileScreen() {
               disabled={busy}
               style={{ marginTop: 20 }}
             />
-            <Pressable onPress={() => goStep('location')} style={styles.backLink} hitSlop={8}>
+            <Pressable onPress={() => goStep('pulse')} style={styles.backLink} hitSlop={8}>
               <Text style={styles.backLinkTxt}>Back</Text>
             </Pressable>
           </View>
@@ -543,7 +608,7 @@ export default function SetupProfileScreen() {
             <Text style={styles.wishEmoji}>✦</Text>
             <Text style={styles.wishTitle}>We’ll make sure to wish you!</Text>
             <Text style={styles.wishBody}>
-              Your birthday stays private — Circle just keeps the date so we can celebrate you.
+              Your birthday stays private. We just want to celebrate you.
             </Text>
             <PrimaryButton
               title="Nice"
@@ -692,6 +757,127 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 10,
   },
+  pulsePreview: {
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: 'rgba(255,255,255,0.025)',
+    padding: 14,
+    marginBottom: 18,
+    gap: 10,
+  },
+  pulsePreviewHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  pulsePreviewAvatar: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 1.2,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(126,184,201,0.7)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pulsePreviewWho: {
+    flex: 1,
+    color: Colors.textSecondary,
+    fontFamily: Fonts.sansMedium,
+    fontSize: 12,
+  },
+  pulseBubble: {
+    alignSelf: 'flex-start',
+    maxWidth: '88%',
+    borderRadius: 14,
+    borderTopLeftRadius: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: 'rgba(126,184,201,0.12)',
+  },
+  pulseBubbleHeld: {
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: Colors.border,
+  },
+  pulseBubbleTxt: {
+    color: Colors.text,
+    fontFamily: Fonts.sans,
+    fontSize: 14,
+  },
+  pulseBubbleTxtHeld: { color: Colors.textMuted },
+  pulseBubbleMeta: {
+    marginTop: 3,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  pulseBubbleMetaTxt: {
+    fontFamily: Fonts.sansMedium,
+    fontSize: 11,
+  },
+  pulseSectionLabel: {
+    color: Colors.textMuted,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 11,
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+    marginBottom: 8,
+  },
+  pulseList: {
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.22)',
+    backgroundColor: Colors.bgElevated,
+    overflow: 'hidden',
+  },
+  pulseRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(244,240,232,0.08)',
+  },
+  pulseRowFirst: {
+    borderTopWidth: 0,
+  },
+  pulseRowOn: {
+    backgroundColor: 'rgba(214,180,119,0.06)',
+  },
+  pulseRowLabel: {
+    flex: 1,
+    color: Colors.text,
+    fontFamily: Fonts.sansMedium,
+    fontSize: 15,
+  },
+  pulseRowLabelOff: {
+    color: Colors.textMuted,
+  },
+  pulseToggle: {
+    width: 44,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(244,240,232,0.12)',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+  },
+  pulseToggleOn: {
+    backgroundColor: Colors.accent,
+  },
+  pulseKnob: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: Colors.text,
+  },
+  pulseKnobOn: {
+    alignSelf: 'flex-end',
+    backgroundColor: Colors.bg,
+  },
   photoHero: {
     alignSelf: 'center',
     alignItems: 'center',
@@ -753,3 +939,53 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
 });
+
+const PULSE_SAMPLES: Record<OpenToChip, string> = {
+  'Catch-up': 'Free for coffee next week?',
+  Work: 'Quick question about your team?',
+  'Job-referral': 'Could you refer me for the open role?',
+  Advice: 'Can I get your advice on a career move?',
+  Invite: 'Want to join our dinner on Friday?',
+  Pitches: 'Can I show you what we’re building?',
+};
+
+/** Live example of a delivered and a held Pulse message, driven by the toggles below. */
+function PulsePreview({ onIds }: { onIds: string[] }) {
+  const on = OPEN_TO_OPTIONS.find((o) => onIds.includes(o.id));
+  const off = OPEN_TO_OPTIONS.find((o) => !onIds.includes(o.id));
+  return (
+    <View style={styles.pulsePreview}>
+      <View style={styles.pulsePreviewHead}>
+        <View style={styles.pulsePreviewAvatar}>
+          <Ionicons name="person-outline" size={12} color={Colors.cyan} />
+        </View>
+        <Text style={styles.pulsePreviewWho}>Someone new messages you</Text>
+        <Ionicons name="pulse" size={14} color={Colors.cyan} />
+      </View>
+      {on ? (
+        <View style={styles.pulseBubble}>
+          <Text style={styles.pulseBubbleTxt}>{PULSE_SAMPLES[on.id]}</Text>
+          <View style={styles.pulseBubbleMeta}>
+            <Ionicons name="checkmark" size={12} color={Colors.cyan} />
+            <Text style={[styles.pulseBubbleMetaTxt, { color: Colors.cyan }]}>
+              Delivered · {on.short}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+      {off ? (
+        <View style={[styles.pulseBubble, styles.pulseBubbleHeld]}>
+          <Text style={[styles.pulseBubbleTxt, styles.pulseBubbleTxtHeld]}>
+            {PULSE_SAMPLES[off.id]}
+          </Text>
+          <View style={styles.pulseBubbleMeta}>
+            <Ionicons name="hand-left-outline" size={11} color={Colors.textMuted} />
+            <Text style={[styles.pulseBubbleMetaTxt, { color: Colors.textMuted }]}>
+              Held back · {off.short} is off
+            </Text>
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
+}

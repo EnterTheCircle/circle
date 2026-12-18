@@ -831,7 +831,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           try {
             const token = await getApiToken();
             if (token) {
-              const me = await api.me(token);
+              // Open on the cached profile if the server is slow; never hold startup on it.
+              const me = await Promise.race([
+                api.me(token),
+                new Promise<{ ok: false; error: string }>((resolve) =>
+                  setTimeout(() => resolve({ ok: false, error: 'slow' }), 6000)
+                ),
+              ]);
               if (me.ok && me.profile && !cancelled) {
                 const pr = me.profile as Record<string, unknown>;
                 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
@@ -1080,15 +1086,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       hasSeenLayersIntro: true,
       account,
     });
-    // First orbit welcome — Known / Circle / Pulse, then optional tips.
-    try {
-      const guide = await AsyncStorage.getItem('circle.guide.v2');
-      if (!guide || guide === 'coach') {
-        setTourMode('welcome');
-      }
-    } catch {
-      setTourMode('welcome');
-    }
+    // Walkthrough paused — orbit opens clean after setup.
+    setTourMode('off');
   }, [account, persistOnboarding]);
 
   const enterFromLanding = useCallback(
@@ -1155,7 +1154,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   /** Demo mode removed — kept as no-op so old callers compile. */
   const enterDemo = useCallback(async () => {
-    showToast('Demo mode is retired — create a real account');
+    showToast('Demo mode is gone. Create an account to continue');
   }, [showToast]);
 
   /** Pull own profile from API so photo/name edits from another device (or re-sync) show up. */
@@ -1680,12 +1679,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const bridgeId = chosen?.id || person.viaId || undefined;
       const bridge = bridgeId ? getPerson(bridgeId) : undefined;
       if (isKnownLayer(person) || isKnownLayer(bridge)) {
-        showToast('Add to my Circle first — then ask for an intro');
+        showToast('Add them to Circle first, then ask for an intro');
         return false;
       }
       // Live Pulse chat (or waiting on reply) — don't ask for another intro.
       if (hasActiveMessageLink(personId, notes)) {
-        showToast('You already have an open chat — message them there');
+        showToast('You already have a chat open with them');
         return false;
       }
       if (hasPendingIntroTo(personId, intros)) {
@@ -1751,11 +1750,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const askHerToIntroduce = useCallback(
     async (bridge: Person, target: Person, note?: string) => {
       if (isKnownLayer(bridge)) {
-        showToast('Add to my Circle first — then ask for an intro');
+        showToast('Add them to Circle first, then ask for an intro');
         return;
       }
       if (hasActiveMessageLink(target.id, notes)) {
-        showToast('You already have an open chat — message them there', { tone: 'warm' });
+        showToast('You already have a chat open with them', { tone: 'warm' });
         return;
       }
       const pending = pendingIntroAsk(target.id, intros);
@@ -2077,7 +2076,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           showToast(
             person.pendingPhone && isLocal
               ? `${person.firstName} saved as Known · we’ll notify you when they join`
-              : `${person.firstName} — saved to Known`
+              : `${person.firstName} saved to Known`
           );
         })();
         return;
@@ -2085,7 +2084,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       showToast(
         person.pendingPhone && (person.id.startsWith('contact:') || person.id.startsWith('invite:'))
           ? `${person.firstName} saved as Known · we’ll notify you when they join`
-          : `${person.firstName} — saved to Known`
+          : `${person.firstName} saved to Known`
       );
     },
     [
@@ -2221,7 +2220,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (personId: string) => {
       const person = knownPeople.find((p) => p.id === personId) || getPerson(personId);
       if (!person || !isKnownLayer(person)) {
-        showToast('Already in Circle — or not in Known');
+        showToast('They’re already in Circle');
         return;
       }
       showToast(
@@ -2338,7 +2337,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         );
         void AsyncStorage.setItem(INVITES_KEY, JSON.stringify(next));
         if (next.some((i) => i.inviteeId === inviteeId && i.status === 'rewarded')) {
-          showToast('Invite reward unlocked — extra intro asks when they stay active');
+          showToast('Invite reward unlocked. More intro asks while they stay active');
         }
         return next;
       });

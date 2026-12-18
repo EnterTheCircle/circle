@@ -140,6 +140,17 @@ export function canMessagePerson(
   return hasOpenIntroChannel(person.id, intros);
 }
 
+/** Warm tip when Message is visible but gated behind an intro. */
+export function askIntroToMessageTip(name?: string | null): string {
+  const first = String(name || '')
+    .trim()
+    .split(/\s+/)[0];
+  if (!first || /^them$/i.test(first) || /^confidential$/i.test(first)) {
+    return 'Ask your Circle to introduce you before you can message them.';
+  }
+  return `Ask your Circle to introduce you to ${first} to message them.`;
+}
+
 /** They still accept asks to be introduced. */
 export function allowsIntroRequests(
   person?: { allowIntroRequests?: boolean } | null

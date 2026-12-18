@@ -4,6 +4,14 @@ export const MIN_AGE = 18;
 
 export type DobParts = { month: string; day: string; year: string };
 
+/** Accept YYYY-MM-DD or a longer timestamp and keep the calendar day. */
+export function normalizeDobIso(raw?: string | null): string {
+  const value = String(raw || '').trim();
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(value);
+  if (!m) return '';
+  return dateFromIso(m[1]) ? m[1] : '';
+}
+
 export function parseDobIso(iso?: string | null): DobParts {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '').trim());
   if (!m) return { month: '', day: '', year: '' };

@@ -143,7 +143,7 @@ export default function NotificationsScreen() {
           if (!extras.length) return polished;
           return {
             ...polished,
-            body: `${polished.body.replace(/\.$/, '')} — ${extras.map(quoteIntroNote).join(' · ')}`,
+            body: `${polished.body.replace(/\.$/, '')}: ${extras.map(quoteIntroNote).join(' · ')}`,
           };
         }),
     [notifications, intros]

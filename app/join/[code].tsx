@@ -7,7 +7,7 @@ import { useApp } from '@/context/AppContext';
 import { api, apiEnabled } from '@/lib/api';
 import { getApiToken } from '@/lib/circleAuth';
 import { consumeInvite } from '@/lib/connectMethods';
-import { isCircleInviteCode, isReferralCode } from '@/lib/joinUrl';
+import { isCircleInviteCode, isPulseLinkCode, isReferralCode } from '@/lib/joinUrl';
 import { stashPendingJoin } from '@/lib/pendingJoin';
 
 /**
@@ -24,6 +24,7 @@ export default function JoinLink() {
   const token = decodeURIComponent(String(code || '')).trim();
   const referral = isReferralCode(token);
   const circleInvite = isCircleInviteCode(token);
+  const pulseLink = isPulseLinkCode(token);
 
   useEffect(() => {
     if (!waitingPeer) return;
@@ -57,6 +58,29 @@ export default function JoinLink() {
     }
     setBusy(true);
     try {
+      if (pulseLink) {
+        if (!apiEnabled) {
+          showToast('Sign in online to use a Pulse link', { tone: 'error' });
+          return;
+        }
+        const auth = await getApiToken();
+        if (!auth) {
+          showToast('Sign in to continue', { tone: 'error' });
+          router.replace('/signup');
+          return;
+        }
+        const opened = await api.openPulseLink(auth, token);
+        if (!opened.ok) {
+          showToast(opened.error || 'That Pulse link isn’t active.', { tone: 'error' });
+          return;
+        }
+        router.replace({
+          pathname: '/pulse/[id]',
+          params: { id: 'new', peerId: opened.peerId, linkCode: token },
+        });
+        return;
+      }
+
       if (referral) {
         if (!apiEnabled) {
           showToast('Sign in online to use invites');
@@ -115,14 +139,16 @@ export default function JoinLink() {
 
   return (
     <View style={styles.page}>
-      <Text style={styles.kicker}>{referral ? 'Invite' : 'Circle'}</Text>
-      <Text style={styles.title}>{referral ? 'Join' : 'Connect'}</Text>
+      <Text style={styles.kicker}>{pulseLink ? 'Pulse' : referral ? 'Invite' : 'Circle'}</Text>
+      <Text style={styles.title}>{pulseLink ? 'Pulse' : referral ? 'Join' : 'Connect'}</Text>
       <Text style={styles.body}>
         {waitingPeer
           ? `Waiting on ${waitingPeer.name} to confirm. You’ll land in Circle as soon as they do.`
-          : referral
-            ? 'Opens Known with the person who invited you — not Circle yet.'
-            : 'One-time link. Mutual Known already lands Circle. Otherwise they confirm.'}
+          : pulseLink
+            ? 'Opens Pulse so you can message them without Circle or an intro. Their open topics still apply.'
+            : referral
+              ? 'Adds the person who invited you to Known.'
+              : 'One-time link. Mutual Known already lands Circle. Otherwise they confirm.'}
       </Text>
       <View style={styles.slug}>
         <Text style={styles.slugTxt}>{token || '—'}</Text>
@@ -133,9 +159,11 @@ export default function JoinLink() {
             ? 'Waiting…'
             : busy
               ? 'Working…'
-              : referral
-                ? 'Add to Known'
-                : 'Connect'
+              : pulseLink
+                ? 'Open Pulse'
+                : referral
+                  ? 'Add to Known'
+                  : 'Connect'
         }
         onPress={() => void ask()}
         disabled={busy || !token || !!waitingPeer}

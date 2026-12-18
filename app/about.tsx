@@ -7,9 +7,8 @@ export default function AboutPage() {
   return (
     <MarketingShell kicker="Product" title="About Circle">
       <Text style={styles.lede}>
-        {BRAND.tagline} Circle makes invisible connections visible — mutuals, shared interests,
-        communities, and real-world interactions — so discovering and building relationships feels
-        natural.
+        {BRAND.tagline} Circle shows the people you can reach through mutuals, shared interests, and real life.
+        Meeting new people feels natural.
       </Text>
 
       <MarketCard
@@ -18,12 +17,12 @@ export default function AboutPage() {
       />
       <MarketCard
         title="What we built"
-        body="Discover people through mutual connections. See how you’re connected. Ask for a trusted introduction. Grow your circle through real-world interactions — without a content feed, likes, or follower counts."
+        body="Discover people through mutual connections. See how you’re connected. Ask for a trusted introduction. Grow your circle in real life. No feed, likes, or followers."
         accent="#22D3EE"
       />
       <MarketCard
         title="Privacy by design"
-        body="Ghost mode lets friends-of-friends see Confidential instead of your name and profession — until a warm intro lands. You stay in control of your connections."
+        body="Ghost mode shows friends of friends “Confidential” instead of your name until an intro lands. You stay in control."
       />
       <MarketCard
         title="Open source"

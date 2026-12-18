@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Animated,
   Platform,
   Pressable,
   StyleSheet,
@@ -8,7 +7,6 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -33,6 +31,7 @@ import { PremiumBackdrop } from '@/components/PremiumBackdrop';
 import {
   allowsIntroRequests,
   allowsMakingIntros,
+  askIntroToMessageTip,
   canMessagePerson,
   canRequestIntroTo,
   hasEligibleIntroBridge,
@@ -43,9 +42,7 @@ import {
 import { personWorkLine } from '@/lib/profileDisplay';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
 import { hapticLight } from '@/lib/feedback';
-
-const HELP_PULSE_KEY = 'circle.help.pulse.v1';
-const NATIVE = Platform.OS !== 'web';
+import { FirstSessionQuest } from '@/components/FirstSessionQuest';
 
 /** Room above the floating tab bar for orbit edge. */
 const TAB_CLEARANCE = 96;
@@ -72,13 +69,15 @@ function CircleNative() {
     requestIntro,
     askHerToIntroduce,
     removeFromCircle,
+    removeFromKnown,
     profile,
     demoMode,
-    startTour,
     refreshNetwork,
     refreshNotes,
     networkFirst,
     networkSecond,
+    knownPeople,
+    firstMutualLanded,
     intros,
     notes,
     showToast,
@@ -87,8 +86,6 @@ function CircleNative() {
   const [preview, setPreview] = useState<Person | null>(null);
   const [celebrateId, setCelebrateId] = useState<string | null>(null);
   const [globeBox, setGlobeBox] = useState({ w: 0, h: 0 });
-  const [pulseHelp, setPulseHelp] = useState(false);
-  const [helpPulse] = useState(() => new Animated.Value(1));
   const [introAsk, setIntroAsk] = useState<{
     personId: string;
     personName: string;
@@ -97,46 +94,6 @@ function CircleNative() {
     bridgePerson?: Person;
     targetPerson?: Person;
   } | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void AsyncStorage.getItem(HELP_PULSE_KEY).then((v) => {
-      if (!cancelled && v !== 'seen') setPulseHelp(true);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!pulseHelp) {
-      helpPulse.stopAnimation();
-      helpPulse.setValue(1);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(helpPulse, {
-          toValue: 1.08,
-          duration: 900,
-          useNativeDriver: NATIVE,
-        }),
-        Animated.timing(helpPulse, {
-          toValue: 1,
-          duration: 900,
-          useNativeDriver: NATIVE,
-        }),
-      ])
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [pulseHelp, helpPulse]);
-
-  const openHelp = useCallback(() => {
-    setPulseHelp(false);
-    void AsyncStorage.setItem(HELP_PULSE_KEY, 'seen');
-    startTour();
-  }, [startTour]);
 
   const focusParam = Array.isArray(params.focus) ? params.focus[0] : params.focus;
   const celebrateParam = Array.isArray(params.celebrate) ? params.celebrate[0] : params.celebrate;
@@ -204,6 +161,16 @@ function CircleNative() {
     [demoMode, networkFirst, networkSecond]
   );
 
+  const drillHost = useMemo(() => {
+    if (focusId === 'me') return null;
+    return (
+      networkFirst.find((p) => p.id === focusId) ||
+      knownPeople.find((p) => p.id === focusId) ||
+      getPerson(focusId) ||
+      null
+    );
+  }, [focusId, networkFirst, knownPeople]);
+
   const statusLine = useMemo(() => {
     if (preview) {
       const introOk = intros.some(
@@ -219,10 +186,7 @@ function CircleNative() {
       const first = preview.firstName;
       return role ? `${role} · ${first}` : first ? `Path · ${first}` : null;
     }
-    if (focusId !== 'me') {
-      const name = getPerson(focusId)?.firstName;
-      return name ? `${name}'s circle · you` : null;
-    }
+    if (drillHost) return null;
     if (pendingIntroCount > 0) {
       return pendingIntroCount === 1
         ? '1 intro waiting'
@@ -231,11 +195,14 @@ function CircleNative() {
     if (unreadCount > 0) {
       return unreadCount === 1 ? '1 new update' : `${unreadCount} new updates`;
     }
+    if (!firstMutualLanded && knownPeople.length > 0) {
+      return 'Your orbit';
+    }
     if (reachCount > 0) {
       return reachCount === 1 ? '1 person in reach' : `${reachCount} people in reach`;
     }
     return null;
-  }, [preview, focusId, pendingIntroCount, unreadCount, reachCount, intros]);
+  }, [preview, drillHost, pendingIntroCount, unreadCount, reachCount, intros, firstMutualLanded, knownPeople.length]);
 
   const mePerson = useMemo<Person>(() => {
     const name = profile.name?.trim() || 'You';
@@ -260,20 +227,21 @@ function CircleNative() {
       <PremiumBackdrop />
       <View style={styles.header}>
         <View style={styles.headerBrand}>
-          <Logo stacked size={38} />
-          {statusLine ? <Text style={styles.status}>{statusLine}</Text> : null}
+          {drillHost && !preview ? (
+            <>
+              <Text style={styles.drillTitle}>
+                {drillHost.firstName || drillHost.name.split(/\s+/)[0] || 'Friend'}&apos;s Circle
+              </Text>
+              <Text style={styles.drillSub}>You&apos;re in this orbit</Text>
+            </>
+          ) : (
+            <>
+              <Logo stacked size={38} />
+              {statusLine ? <Text style={styles.status}>{statusLine}</Text> : null}
+            </>
+          )}
         </View>
         <View style={styles.topActions}>
-          <Animated.View style={{ transform: [{ scale: helpPulse }] }}>
-            <Pressable
-              style={[styles.iconBtn, pulseHelp && styles.iconBtnPulse]}
-              onPress={openHelp}
-              hitSlop={8}
-              accessibilityLabel="How Circle works"
-            >
-              <Text style={styles.tourMark}>?</Text>
-            </Pressable>
-          </Animated.View>
           <Pressable style={styles.bell} onPress={() => router.push('/notifications')}>
             <Ionicons name="notifications-outline" size={20} color={Colors.text} />
             {attentionCount > 0 ? (
@@ -311,7 +279,9 @@ function CircleNative() {
           highlightId={celebrateId || preview?.id}
           celebrateId={celebrateId}
           mePerson={mePerson}
-          onInvite={() => router.push('/connect')}
+          onInvite={() =>
+            router.push(demoMode || firstMutualLanded ? '/connect' : '/connect-contacts')
+          }
           onFocusPerson={(p) => {
             setPreview(null);
             setFocusId(p.id === 'me' || p.degree === 0 ? 'me' : p.id);
@@ -320,7 +290,13 @@ function CircleNative() {
         />
       </View>
 
-      {focusId === 'me' && !preview ? (
+      {focusId === 'me' && !preview && !demoMode && !firstMutualLanded ? (
+        <View style={[styles.questDock, { bottom: Math.max(insets.bottom, 8) + 118 }]}>
+          <FirstSessionQuest />
+        </View>
+      ) : null}
+
+      {focusId === 'me' && !preview && (demoMode || firstMutualLanded) ? (
         <View
           style={[styles.legend, { bottom: Math.max(insets.bottom, 8) + 124 }]}
           pointerEvents="none"
@@ -398,6 +374,12 @@ function CircleNative() {
               });
               setPreview(null);
             }}
+            onMessageBlocked={() => {
+              hapticLight();
+              showToast(askIntroToMessageTip(preview.firstName || preview.name), {
+                tone: 'warm',
+              });
+            }}
             onSave={() => {
               if (preview.id !== 'me') rememberPerson(preview.id);
             }}
@@ -405,7 +387,9 @@ function CircleNative() {
             onAskPending={() => {
               hapticLight();
               const pending = pendingIntroAsk(preview.id, intros);
-              showToast(pendingIntroAskMessage(pending, preview.firstName || preview.name));
+              showToast(pendingIntroAskMessage(pending, preview.firstName || preview.name), {
+                tone: 'warm',
+              });
             }}
             onIntro={(picked) => {
               // Known soft-add: stay on orbit / add flow — don't fake an intro.
@@ -461,7 +445,10 @@ function CircleNative() {
             }}
             onRemove={() => {
               void (async () => {
-                const ok = await removeFromCircle(preview.id);
+                const ok =
+                  preview.layer === 'known'
+                    ? await removeFromKnown(preview.id)
+                    : await removeFromCircle(preview.id);
                 if (ok) setPreview(null);
               })();
             }}
@@ -479,8 +466,8 @@ function CircleNative() {
       <IntroNoteSheet
         visible={!!introAsk}
         title={`Get introduced to ${introAsk?.personName || 'them'}`}
-        body="Optional short note for your bridge — or send without one."
-        placeholder="e.g. Looking to learn about their work"
+        body="Add a short note, or send without one."
+        placeholder="Optional note"
         confirmLabel="Send with note"
         skipLabel="Send without a note"
         requireNote
@@ -536,21 +523,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  iconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(18,16,14,0.55)',
-    borderWidth: 0,
+  questDock: {
+    position: 'absolute',
+    left: Spacing.sm,
+    right: Spacing.sm,
+    zIndex: 20,
   },
-  iconBtnPulse: {
-    borderWidth: 1,
-    borderColor: 'rgba(214,180,119,0.7)',
-    backgroundColor: 'rgba(214,180,119,0.12)',
-  },
-  tourMark: { color: Colors.accent, fontSize: 16, fontWeight: '600' },
   bell: {
     width: 34,
     height: 34,
@@ -573,6 +551,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 3,
   },
   dotText: { color: Colors.bg, fontSize: 9, fontWeight: '700' },
+  drillTitle: {
+    color: Colors.text,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 22,
+    letterSpacing: 0.2,
+    textAlign: 'center',
+  },
+  drillSub: {
+    color: Colors.accent,
+    fontFamily: Fonts.sansMedium,
+    fontSize: 12,
+    letterSpacing: 0.3,
+    marginTop: 6,
+    textAlign: 'center',
+  },
   status: {
     color: Colors.textMuted,
     fontFamily: Fonts.sansMedium,

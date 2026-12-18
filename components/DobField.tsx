@@ -7,9 +7,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import DateTimePicker, {
-  type DateTimePickerEvent,
-} from '@react-native-community/datetimepicker';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Fonts, Radii } from '@/constants/theme';
 import {
@@ -42,20 +40,24 @@ export function DobField({
   const min = useMemo(() => minDobDate(), []);
   const max = useMemo(() => maxDobDate(), []);
   const selected = dateFromIso(value) || defaultDobPickerDate();
+  const [draft, setDraft] = useState(selected);
   const display = formatDobDisplay(value);
 
+  const clampDate = (d: Date) =>
+    d.getTime() > max.getTime() ? max : d.getTime() < min.getTime() ? min : d;
+
   const apply = (d: Date) => {
-    const clamped =
-      d.getTime() > max.getTime() ? max : d.getTime() < min.getTime() ? min : d;
-    onChange(isoFromDate(clamped));
+    onChange(isoFromDate(clampDate(d)));
   };
 
-  const onPickerChange = (event: DateTimePickerEvent, date?: Date) => {
-    if (Platform.OS === 'android') {
-      setOpen(false);
-      if (event.type === 'dismissed') return;
-    }
-    if (date) apply(date);
+  const openPicker = () => {
+    setDraft(selected);
+    setOpen(true);
+  };
+
+  const commitDraft = () => {
+    apply(draft);
+    setOpen(false);
   };
 
   if (Platform.OS === 'web') {
@@ -95,7 +97,7 @@ export function DobField({
     <View style={styles.wrap}>
       <Text style={styles.label}>{label}</Text>
       <Pressable
-        onPress={() => setOpen(true)}
+        onPress={openPicker}
         style={({ pressed }) => [styles.field, pressed && styles.fieldPressed]}
         accessibilityRole="button"
         accessibilityLabel={display ? `Date of birth ${display}` : 'Choose date of birth'}
@@ -113,7 +115,11 @@ export function DobField({
           value={selected}
           mode="date"
           display="default"
-          onChange={onPickerChange}
+          onValueChange={(_event, date) => {
+            setOpen(false);
+            if (date) apply(date);
+          }}
+          onDismiss={() => setOpen(false)}
           maximumDate={max}
           minimumDate={min}
         />
@@ -125,15 +131,17 @@ export function DobField({
           <View style={styles.sheet}>
             <View style={styles.sheetBar}>
               <Text style={styles.sheetTitle}>Date of birth</Text>
-              <Pressable onPress={() => setOpen(false)} hitSlop={10} accessibilityRole="button">
+              <Pressable onPress={commitDraft} hitSlop={10} accessibilityRole="button">
                 <Text style={styles.sheetDone}>Done</Text>
               </Pressable>
             </View>
             <DateTimePicker
-              value={selected}
+              value={draft}
               mode="date"
               display="spinner"
-              onChange={onPickerChange}
+              onValueChange={(_event, date) => {
+                if (date) setDraft(clampDate(date));
+              }}
               maximumDate={max}
               minimumDate={min}
               themeVariant="dark"

@@ -131,6 +131,7 @@ export async function consumeInvite(
       peer?: { id: string; name: string };
       status: 'connected' | 'pending_confirm';
       pendingId?: string;
+      alreadyConnected?: boolean;
     }
   | { ok: false; error: string }
 > {
@@ -148,6 +149,7 @@ export async function consumeInvite(
       peer: res.peer,
       status: res.status === 'pending_confirm' ? 'pending_confirm' : 'connected',
       pendingId: res.pendingId,
+      alreadyConnected: !!res.alreadyConnected,
     };
   }
   const peeked = await peekInvite(token);
@@ -280,7 +282,7 @@ export async function attemptPhraseMatch(
   if (retry.retriesUsed >= 1) {
     return {
       ok: false,
-      error: 'Incorrect phrase — retry already used. Wait for a new 30s phrase.',
+      error: 'Wrong phrase. Wait for a new one and try again.',
       retriesLeft: 0,
     };
   }

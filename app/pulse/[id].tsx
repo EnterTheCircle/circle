@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   Keyboard,
   Platform,
   Pressable,
@@ -51,7 +52,7 @@ const THIN_CHECKIN =
   /^(h+|hey|hi|hello|howdy)\b[\s,.!]*\b(how are you|how'?s it going|how have you been)\b[.?!]*$/i;
 const localOpenToKey = (threadId: string) => `circle.pulse.myOpenTo.${threadId}`;
 
-/** Compact sliding toggle with ✓ / ✕ on the track. */
+/** Compact sliding toggle — squash thumb while traveling. */
 function TopicSwitch({
   value,
   disabled,
@@ -63,6 +64,45 @@ function TopicSwitch({
   onValueChange: (next: boolean) => void;
   label: string;
 }) {
+  const [travel] = React.useState(() => new Animated.Value(value ? 1 : 0));
+  const [squash] = React.useState(() => new Animated.Value(1));
+
+  React.useEffect(() => {
+    Animated.parallel([
+      Animated.spring(travel, {
+        toValue: value ? 1 : 0,
+        friction: 7,
+        tension: 140,
+        useNativeDriver: false,
+      }),
+      Animated.sequence([
+        Animated.timing(squash, {
+          toValue: 1.2,
+          duration: 80,
+          useNativeDriver: false,
+        }),
+        Animated.spring(squash, {
+          toValue: 0.88,
+          friction: 5,
+          tension: 220,
+          useNativeDriver: false,
+        }),
+        Animated.spring(squash, {
+          toValue: 1,
+          friction: 6,
+          tension: 180,
+          useNativeDriver: false,
+        }),
+      ]),
+    ]).start();
+  }, [value, travel, squash]);
+
+  const thumbX = travel.interpolate({ inputRange: [0, 1], outputRange: [2, 20] });
+  const scaleY = squash.interpolate({
+    inputRange: [0.85, 1, 1.25],
+    outputRange: [1.12, 1, 0.86],
+  });
+
   return (
     <Pressable
       onPress={() => {
@@ -91,16 +131,23 @@ function TopicSwitch({
         color={!value ? Colors.textMuted : 'transparent'}
         style={styles.topicSwitchCross}
       />
-      <View style={[styles.topicSwitchThumb, value && styles.topicSwitchThumbOn]} />
+      <Animated.View
+        style={[
+          styles.topicSwitchThumb,
+          value && styles.topicSwitchThumbOn,
+          { transform: [{ translateX: thumbX }, { scaleX: squash }, { scaleY }] },
+        ]}
+      />
     </Pressable>
   );
 }
 
 export default function NoteScreen() {
-  const { id, peerId, introId } = useLocalSearchParams<{
+  const { id, peerId, introId, linkCode } = useLocalSearchParams<{
     id: string;
     peerId?: string;
     introId?: string;
+    linkCode?: string;
   }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -135,8 +182,8 @@ export default function NoteScreen() {
   }, []);
 
   const load = useCallback(async (opts?: { quiet?: boolean }) => {
-    // Don't clobber an in-flight topic toggle with a quiet poll.
-    if (opts?.quiet && prefsBusyRef.current) return;
+    // Don't clobber an in-flight topic toggle (quiet poll or focus reload).
+    if (prefsBusyRef.current) return;
     const token = await getApiToken();
     if (!token) {
       if (!opts?.quiet) setOpenError('Sign in again to open Pulse.');
@@ -190,7 +237,7 @@ export default function NoteScreen() {
       setLoading(false);
       return;
     }
-    const res = await api.openNote(token, { peerId, introId });
+    const res = await api.openNote(token, { peerId, introId, linkCode });
     if (!res.ok) {
       // Live API still refuses reopen on a closed intro Pulse. Show the thread.
       if (res.code === 'closed' || /closed/i.test(res.error)) {
@@ -223,8 +270,16 @@ export default function NoteScreen() {
     setThread(next);
     setOpenError('');
     setLoading(false);
-    router.replace({ pathname: '/pulse/[id]', params: { id: res.thread.id } });
-  }, [id, introId, intros, peerId, router, showToast]);
+    // Keep linkCode briefly so a remount before the thread id sticks still has the stranger path.
+    router.replace({
+      pathname: '/pulse/[id]',
+      params: {
+        id: res.thread.id,
+        ...(linkCode ? { linkCode: String(linkCode) } : {}),
+        ...(peerId ? { peerId: String(peerId) } : {}),
+      },
+    });
+  }, [id, introId, intros, linkCode, peerId, router, showToast]);
 
   useFocusEffect(
     useCallback(() => {
@@ -317,18 +372,40 @@ export default function NoteScreen() {
       const res = await api.sendNote(token, thread.id, body);
       if (!res.ok) {
         hapticWarning();
+        if (res.code === 'closed') {
+          setDraft(body);
+          showToast('This Pulse was closed');
+          void load({ quiet: true });
+          return;
+        }
         setGate(res.error);
         setGateCode(res.code || '');
         setGateBody(body);
         setReported(false);
         setDraft(body);
-        showToast(
+        const toastMsg =
           res.code === 'waiting'
             ? 'Waiting on their reply'
-            : res.code === 'off_topic' || res.code === 'pitch' || res.code === 'spam'
-              ? 'Not delivered — outside their open topics'
-              : res.error || 'Not delivered'
-        );
+            : res.code === 'spam'
+              ? 'Not sent. Looks like spam'
+              : res.code === 'off_topic' || res.code === 'pitch'
+                ? 'Not sent. Outside their topics'
+                : res.code === 'link_reset' || res.code === 'link_spent'
+                  ? res.error || 'That Pulse link is full. Ask them for a new one.'
+                : res.error || 'Not delivered';
+        showToast(toastMsg, {
+          tone:
+            res.code === 'waiting'
+              ? 'warm'
+              : res.code === 'link_reset' ||
+                  res.code === 'link_spent' ||
+                  res.code === 'off_topic' ||
+                  res.code === 'pitch' ||
+                  res.code === 'spam' ||
+                  res.code === 'no_access'
+                ? 'error'
+                : 'default',
+        });
         return;
       }
       hapticSuccess();
@@ -380,7 +457,7 @@ export default function NoteScreen() {
       }
       hapticSuccess();
       setReported(true);
-      showToast('Thanks — we’ll take a look');
+      showToast('Thanks, we’ll take a look');
     } finally {
       setBusy(false);
     }
@@ -396,7 +473,7 @@ export default function NoteScreen() {
       'Close chat?',
       directPeer
         ? `This Pulse with ${name} will end. You can Message them again anytime from Circle.`
-        : `This Pulse with ${name} will end. Ask for an introduction from their profile to talk again.`,
+        : `This Pulse with ${name} will end and the conversation will be removed.`,
       [
         { text: 'Keep open', style: 'cancel' },
         {
@@ -413,15 +490,15 @@ export default function NoteScreen() {
                   hapticWarning();
                   showToast(
                     /404|not found|cannot post/i.test(res.error)
-                      ? 'Couldn’t close chat yet — try again in a minute.'
+                      ? 'Couldn’t close the chat. Try again soon.'
                       : res.error
                   );
                   return;
                 }
                 hapticSuccess();
-                setThread(res.thread);
+                if (res.thread) setThread(res.thread);
                 void refreshNotes();
-                showToast('Chat closed');
+                showToast(res.destroyed ? 'Pulse closed and removed' : 'Chat closed');
                 router.back();
               } finally {
                 setBusy(false);
@@ -486,31 +563,76 @@ export default function NoteScreen() {
   };
 
   const saveMyOpenTo = async (openTo: string) => {
-    if (!thread || prefsBusy || closed || thread.relationshipEnded) return;
+    if (!thread || prefsBusyRef.current || closed || thread.relationshipEnded) return;
     const prev = thread;
-    setThread({ ...thread, myOpenTo: openTo });
-    void AsyncStorage.setItem(localOpenToKey(thread.id), openTo).catch(() => {});
+    const prevOpen = prev.myOpenTo || '';
+    // Normalize once so client/server round-trips match.
+    const normalized = formatOpenTo(parseOpenTo(openTo), { openFloor: hasOpenFloor(openTo) });
     prefsBusyRef.current = true;
     setPrefsBusy(true);
+    // Optimistic — persist locally first so polls can't snap the toggle back.
+    setThread({ ...thread, myOpenTo: normalized });
+    try {
+      await AsyncStorage.setItem(localOpenToKey(thread.id), normalized);
+    } catch {
+      /* continue */
+    }
     try {
       const token = await getApiToken();
       if (!token) {
         setThread(prev);
+        try {
+          await AsyncStorage.setItem(localOpenToKey(thread.id), prevOpen);
+        } catch {
+          /* ignore */
+        }
         showToast('Sign in again');
         return;
       }
-      const res = await api.updateNoteOpenTo(token, thread.id, openTo);
+      const res = await api.updateNoteOpenTo(token, thread.id, normalized);
       if (!res.ok) {
         const routeMissing =
           res.code === 'not_found' || /cannot (put|post|reach)|404/i.test(res.error || '');
+        // Older API without this route — keep the local choice so toggles stick.
         if (routeMissing) return;
         setThread(prev);
-        void AsyncStorage.setItem(localOpenToKey(thread.id), prev.myOpenTo || '').catch(() => {});
+        try {
+          await AsyncStorage.setItem(localOpenToKey(thread.id), prevOpen);
+        } catch {
+          /* ignore */
+        }
         showToast(res.error || 'Couldn’t update topics');
         return;
       }
-      setThread(res.thread);
-      void AsyncStorage.removeItem(localOpenToKey(thread.id)).catch(() => {});
+      // Prefer our normalized string if the server echo is empty or incomplete.
+      const serverOpen = String(res.thread.myOpenTo || '').trim();
+      const serverChips = serverOpen ? parseOpenTo(serverOpen) : [];
+      const wantChips = parseOpenTo(normalized);
+      const serverOk =
+        !!serverOpen &&
+        wantChips.every((c) => serverChips.includes(c)) &&
+        hasOpenFloor(serverOpen) === hasOpenFloor(normalized);
+      const confirmedOpen = serverOk ? formatOpenTo(serverChips, { openFloor: hasOpenFloor(serverOpen) }) : normalized;
+      const confirmed = {
+        ...res.thread,
+        myOpenTo: confirmedOpen,
+      };
+      setThread(confirmed);
+      try {
+        await AsyncStorage.setItem(localOpenToKey(thread.id), confirmedOpen);
+      } catch {
+        /* ignore */
+      }
+      // Mirror to profile so new Pulses inherit the same receive topics.
+      try {
+        await api.updateProfile(token, {
+          openTo: formatOpenTo(parseOpenTo(confirmedOpen), {
+            openFloor: hasOpenFloor(confirmedOpen),
+          }),
+        });
+      } catch {
+        /* best-effort */
+      }
       void refreshNotes();
     } finally {
       prefsBusyRef.current = false;
@@ -519,15 +641,19 @@ export default function NoteScreen() {
   };
 
   const setMyOpenFloor = async (on: boolean) => {
-    if (!thread || prefsBusy || closed || thread.relationshipEnded) return;
+    if (!thread || prefsBusyRef.current || closed || thread.relationshipEnded) return;
     if (on === myOpenFloor) return;
     hapticLight();
-    const topics = myChips.length ? myChips : (['Catch-up', 'Opportunities', 'Work'] as OpenToChip[]);
+    const topics = myChips.length ? myChips : (['Catch-up', 'Work', 'Job-referral'] as OpenToChip[]);
     await saveMyOpenTo(formatOpenTo(topics, { openFloor: on }));
   };
 
   const setMyTopic = async (id: OpenToChip, on: boolean) => {
-    if (!thread || prefsBusy || closed || thread.relationshipEnded || myOpenFloor) return;
+    if (!thread || closed || thread.relationshipEnded || myOpenFloor) return;
+    if (prefsBusyRef.current) {
+      showToast('One moment…', { tone: 'warm' });
+      return;
+    }
     const already = myChips.includes(id);
     if (on === already) return;
     const next = on ? [...myChips, id] : myChips.filter((c) => c !== id);
@@ -726,7 +852,7 @@ export default function NoteScreen() {
                   <View style={styles.theirOpenFloor}>
                     <Ionicons name="infinite-outline" size={14} color={Colors.accent} />
                     <Text style={styles.theirOpenFloorTxt}>
-                      Open floor — you can write about anything
+                      Open floor. Write about anything
                     </Text>
                   </View>
                 ) : (
@@ -742,7 +868,7 @@ export default function NoteScreen() {
                           accessibilityRole="button"
                           accessibilityState={{ disabled: !on || locked }}
                           accessibilityLabel={
-                            on ? `Draft ${o.short}` : `${o.short} — they don’t accept this`
+                            on ? `Draft ${o.short}` : `${o.short}, not accepted`
                           }
                         >
                           <Text
@@ -786,8 +912,8 @@ export default function NoteScreen() {
                 <Text style={styles.empty}>
                   {theirOpenFloor
                     ? peer?.firstName
-                      ? `${peer.firstName} left the floor open — write freely. One Pulse at a time.`
-                      : 'Open floor — write freely. One Pulse at a time.'
+                      ? `${peer.firstName} is open to anything. One Pulse at a time.`
+                      : 'Open to anything. One Pulse at a time.'
                     : peer?.firstName
                       ? `Start a Pulse with ${peer.firstName}. Stay on what they accept.`
                       : 'Start a Pulse. Stay on what they accept.'}
@@ -839,7 +965,7 @@ export default function NoteScreen() {
                     </Pressable>
                   </View>
                 ) : reported ? (
-                  <Text style={styles.reportDone}>Thanks — we’ll take a look</Text>
+                  <Text style={styles.reportDone}>Thanks, we’ll take a look</Text>
                 ) : null}
               </View>
             ) : null}
@@ -1189,15 +1315,14 @@ const styles = StyleSheet.create({
   },
   topicSwitchThumb: {
     position: 'absolute',
-    left: 2,
+    left: 0,
+    top: 2,
     width: 20,
     height: 20,
     borderRadius: 10,
     backgroundColor: '#f4f3f4',
   },
   topicSwitchThumbOn: {
-    left: undefined,
-    right: 2,
     backgroundColor: Colors.bg,
   },
   theirOpenFloor: {

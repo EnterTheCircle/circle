@@ -86,7 +86,7 @@ export function ShareContactConfirm({
           <BlurView intensity={36} tint="dark" style={StyleSheet.absoluteFill} />
           <View style={styles.inner}>
             <Text style={styles.title}>Pulse with {who}?</Text>
-            <Text style={styles.body}>Chat in Circle — on topics you’re open to.</Text>
+            <Text style={styles.body}>Chat in Circle about topics you’re open to.</Text>
 
             {topics.length ? (
               <View style={styles.topics}>

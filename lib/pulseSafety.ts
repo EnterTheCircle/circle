@@ -23,10 +23,10 @@ export function pulseAttachmentHit(body: string): boolean {
 
 export function clientPulseSafety(body: string): { ok: true } | { ok: false; error: string } {
   if (pulseAttachmentHit(body)) {
-    return { ok: false, error: 'Pulse is text only for now — no attachments.' };
+    return { ok: false, error: 'Pulse is text only for now.' };
   }
   if (pulseProfanityHit(body)) {
-    return { ok: false, error: 'Keep it respectful — that language isn’t allowed on Pulse.' };
+    return { ok: false, error: 'Please keep it respectful.' };
   }
   return { ok: true };
 }

@@ -74,7 +74,7 @@ export default function ReportBugScreen() {
         showToast(res.error || 'Could not send report');
         return;
       }
-      showToast('Thanks — we got your report');
+      showToast('Thanks, we got your report');
       router.back();
     } finally {
       setBusy(false);
@@ -100,7 +100,7 @@ export default function ReportBugScreen() {
         <TextInput
           value={title}
           onChangeText={(t) => setTitle(t.slice(0, TITLE_MAX))}
-          placeholder="e.g. Pulse keyboard covers Open"
+          placeholder="What went wrong"
           placeholderTextColor={Colors.textMuted}
           style={styles.input}
           maxLength={TITLE_MAX}

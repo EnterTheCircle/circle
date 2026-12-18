@@ -43,7 +43,7 @@ export function FloatingTabBar(_props?: unknown) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const pathname = usePathname();
-  const { pendingIntroCount } = useApp();
+  const { pendingIntroCount, firstMutualLanded, demoMode } = useApp();
   const tourTab = null;
   const tourHighlightPlus = false;
 
@@ -95,16 +95,20 @@ export function FloatingTabBar(_props?: unknown) {
 
   return (
     <View style={[styles.wrap, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-      <View style={styles.plusGlow} pointerEvents="none" />
       <Pressable
         style={[styles.plus, tourHighlightPlus && styles.plusTour]}
-        onPress={() => router.push('/connect')}
+        onPress={() =>
+          router.push(demoMode || firstMutualLanded ? '/connect' : '/connect-contacts')
+        }
         accessibilityLabel="Add someone"
       >
         <Ionicons name="person-add" size={22} color={Colors.bg} />
       </Pressable>
+      <View style={styles.barHalo} pointerEvents="none">
+        <BlurView intensity={28} tint="dark" style={StyleSheet.absoluteFill} />
+      </View>
       <View style={styles.bar}>
-        <BlurView intensity={36} tint="dark" style={[StyleSheet.absoluteFill, styles.barBlur]} />
+        <BlurView intensity={64} tint="dark" style={[StyleSheet.absoluteFill, styles.barBlur]} />
         {left.map(renderItem)}
         <View style={styles.spacer} />
         {right.map(renderItem)}
@@ -123,20 +127,36 @@ const styles = StyleSheet.create({
     overflow: 'visible',
     zIndex: 40,
   },
+  barHalo: {
+    position: 'absolute',
+    top: 18,
+    bottom: -10,
+    left: -6,
+    right: -6,
+    borderRadius: Radii.xl + 8,
+    overflow: 'hidden',
+    opacity: 0.85,
+    zIndex: 15,
+  },
   bar: {
     flexDirection: 'row',
     width: '100%',
     borderRadius: Radii.xl,
     borderWidth: 1,
-    borderColor: 'rgba(214,180,119,0.22)',
-    backgroundColor: 'rgba(11,11,11,0.92)',
+    borderColor: 'rgba(214,180,119,0.28)',
+    backgroundColor: 'rgba(11,11,11,0.38)',
     overflow: 'hidden',
     paddingVertical: 10,
     paddingHorizontal: 6,
     zIndex: 20,
+    shadowColor: '#000',
+    shadowOpacity: 0.55,
+    shadowRadius: 28,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 18,
   },
   barBlur: {
-    backgroundColor: 'rgba(11,11,11,0.55)',
+    backgroundColor: 'rgba(11,11,11,0.28)',
   },
   item: {
     flex: 1,
@@ -181,16 +201,6 @@ const styles = StyleSheet.create({
     borderColor: Colors.bg,
   },
   badgeText: { color: Colors.bg, fontSize: 10, fontWeight: '800', lineHeight: 12 },
-  plusGlow: {
-    position: 'absolute',
-    top: -6,
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: Colors.accent,
-    opacity: 0.28,
-    zIndex: 25,
-  },
   plus: {
     width: 56,
     height: 56,
@@ -202,11 +212,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 3,
     borderColor: Colors.bg,
-    shadowColor: Colors.accent,
-    shadowOpacity: 0.75,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 0 },
-    elevation: 12,
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
   },
   plusTour: {
     borderColor: Colors.accent,

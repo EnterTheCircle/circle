@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -20,6 +21,7 @@ import {
   isGhostToSecond,
   personBridges,
 } from '@/constants/mockData';
+import { Ionicons } from '@expo/vector-icons';
 import { Colors, Fonts, Radii, Spacing, Typography } from '@/constants/theme';
 import { OrbitAvatar } from '@/components/OrbitAvatar';
 import { IntroByPicker } from '@/components/IntroByPicker';
@@ -27,10 +29,10 @@ import { IntroNoteSheet } from '@/components/IntroNoteSheet';
 import { ListSectionLabel, PersonListCard } from '@/components/PersonListCard';
 import { ExpandSearch, HoldToConfirm } from '@/components/motionPrimitives';
 import { SwipeActionRow } from '@/components/SwipeActionRow';
-import { Logo } from '@/components/Logo';
+import { TabHeader } from '@/components/TabHeader';
 import { rankDiscoverResults } from '@/lib/discoverRank';
 import { locationStateAbbr } from '@/lib/usLocations';
-import { orbitLayerTone } from '@/lib/orbitVisual';
+import { ORBIT_LAYER_RING, orbitLayerTone } from '@/lib/orbitVisual';
 import {
   allowsIntroRequests,
   allowsMakingIntros,
@@ -49,7 +51,7 @@ import { PremiumBackdrop } from '@/components/PremiumBackdrop';
 import { useIsNarrowWeb } from '@/lib/useWebLayout';
 
 const DISMISS_KEY = 'circle.discover.dismissed.v1';
-const FIRST_RUN_KEY = 'circle.discover.firstRunBanner.v1';
+const SWIPE_TIP_KEY = 'circle.discover.swipeTip.v3';
 
 export default function DiscoverScreen() {
   const narrowWeb = useIsNarrowWeb();
@@ -126,7 +128,8 @@ function DiscoverNative() {
   } = useApp();
   const [query, setQuery] = useState('');
   const [dismissed, setDismissed] = useState<string[]>([]);
-  const [showFirstRun, setShowFirstRun] = useState(false);
+  const [showSwipeTip, setShowSwipeTip] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -144,14 +147,14 @@ function DiscoverNative() {
         /* ignore */
       }
     });
-    void AsyncStorage.getItem(FIRST_RUN_KEY).then((raw) => {
-      if (raw !== '1') setShowFirstRun(true);
+    void AsyncStorage.getItem(SWIPE_TIP_KEY).then((raw) => {
+      if (raw !== '1') setShowSwipeTip(true);
     });
   }, []);
 
-  const dismissFirstRun = () => {
-    setShowFirstRun(false);
-    void AsyncStorage.setItem(FIRST_RUN_KEY, '1');
+  const dismissSwipeTip = () => {
+    setShowSwipeTip(false);
+    void AsyncStorage.setItem(SWIPE_TIP_KEY, '1');
   };
 
   const reach = useMemo(
@@ -403,17 +406,44 @@ function DiscoverNative() {
         keyboardVerticalOffset={8}
       >
         <PremiumBackdrop />
-        <View style={styles.header}>
-          <Logo size={28} markOnly />
-          <Text style={styles.title}>Discover</Text>
-        </View>
+        <TabHeader
+          title="Discover"
+          right={
+            <Pressable
+              style={styles.helpBtn}
+              onPress={() => {
+                dismissSwipeTip();
+                setHelpOpen(true);
+              }}
+              hitSlop={8}
+              accessibilityLabel="How Discover works"
+            >
+              <Text style={styles.helpMark}>?</Text>
+            </Pressable>
+          }
+        />
 
-        {showFirstRun && reach.length > 0 ? (
-          <Pressable style={styles.firstRun} onPress={dismissFirstRun}>
-            <Text style={styles.firstRunTxt}>
-              Swipe right to Message or Connect · swipe left to Ask for intro or Remove.
-            </Text>
-            <Text style={styles.firstRunDismiss}>Got it</Text>
+        {showSwipeTip && reach.length > 0 ? (
+          <Pressable
+            style={styles.swipeTip}
+            onPress={dismissSwipeTip}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss swipe tip"
+          >
+            <View style={styles.swipeTipVisual}>
+              <View style={styles.swipeTipLane}>
+                <Ionicons name="chevron-back" size={12} color={Colors.accent} />
+                <View style={styles.swipeTipBar} />
+                <Ionicons name="chevron-forward" size={12} color={Colors.accent} />
+              </View>
+            </View>
+            <View style={styles.swipeTipCopy}>
+              <Text style={styles.swipeTipTitle}>Swipe a row for actions</Text>
+              <Text style={styles.swipeTipBody}>
+                Right · Message or Connect{'\n'}Left · Ask intro or Remove
+              </Text>
+            </View>
+            <Text style={styles.swipeTipDismiss}>Got it</Text>
           </Pressable>
         ) : null}
 
@@ -430,59 +460,154 @@ function DiscoverNative() {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
         >
-          {empty ? (
-            <Text style={styles.empty}>
-              {q ? 'Try another name, place, or profession.' : 'No one in reach yet.'}
-            </Text>
+          {q && empty ? (
+            <Text style={styles.empty}>Try another name, place, or profession.</Text>
           ) : (
             <>
-              {circle.length ? (
-                <>
-                  <ListSectionLabel
-                    title="In Circle"
-                    count={circle.length}
-                    open={openSections.circle}
-                    onToggle={() => toggleSection('circle')}
-                  />
-                  {openSections.circle
-                    ? circle.map((p) => renderCard(p, 'circle'))
-                    : null}
-                </>
+              <ListSectionLabel
+                title="In Circle"
+                count={circle.length || undefined}
+                open={openSections.circle}
+                onToggle={() => toggleSection('circle')}
+              />
+              {openSections.circle ? (
+                circle.length ? (
+                  circle.map((p) => renderCard(p, 'circle'))
+                ) : (
+                  <View style={styles.emptyCard}>
+                    <View style={styles.emptyHead}>
+                      <View style={[styles.emptyIcon, styles.emptyIconCircle]}>
+                        <Ionicons name="people" size={18} color={ORBIT_LAYER_RING.circle} />
+                      </View>
+                      <View style={styles.emptyCopy}>
+                        <Text style={styles.emptyTitle}>Meet in person</Text>
+                        <Text style={styles.emptySub}>Both scan or share a live phrase.</Text>
+                      </View>
+                    </View>
+                    <View style={styles.emptySplit}>
+                      <Pressable
+                        style={({ pressed }) => [styles.emptySeg, pressed && styles.emptyPressed]}
+                        onPress={() => router.push('/connect-qr')}
+                        accessibilityRole="button"
+                        accessibilityLabel="Add with QR"
+                      >
+                        <Ionicons name="qr-code-outline" size={17} color={Colors.text} />
+                        <Text style={styles.emptySegTxt}>QR code</Text>
+                      </Pressable>
+                      <View style={styles.emptySegDivider} />
+                      <Pressable
+                        style={({ pressed }) => [styles.emptySeg, pressed && styles.emptyPressed]}
+                        onPress={() => router.push('/connect-phrase')}
+                        accessibilityRole="button"
+                        accessibilityLabel="Add with phrase"
+                      >
+                        <Ionicons name="chatbubble-ellipses-outline" size={17} color={Colors.text} />
+                        <Text style={styles.emptySegTxt}>Phrase</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                )
               ) : null}
-              {known.length ? (
-                <>
-                  <ListSectionLabel
-                    title="Known"
-                    count={known.length}
-                    open={openSections.known}
-                    onToggle={() => toggleSection('known')}
-                  />
-                  {openSections.known
-                    ? known.map((p) => renderCard(p, 'known'))
-                    : null}
-                </>
+
+              <ListSectionLabel
+                title="Known"
+                count={known.length || undefined}
+                open={openSections.known}
+                onToggle={() => toggleSection('known')}
+              />
+              {openSections.known ? (
+                known.length ? (
+                  known.map((p) => renderCard(p, 'known'))
+                ) : (
+                  <Pressable
+                    style={({ pressed }) => [styles.emptyCard, pressed && styles.emptyPressed]}
+                    onPress={() => router.push('/connect-contacts')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add from contacts"
+                  >
+                    <View style={styles.emptyHead}>
+                      <View style={[styles.emptyIcon, styles.emptyIconKnown]}>
+                        <Ionicons name="person-add" size={17} color={Colors.accent} />
+                      </View>
+                      <View style={styles.emptyCopy}>
+                        <Text style={styles.emptyTitle}>Add from contacts</Text>
+                        <Text style={styles.emptySub}>When you both add, you’re in Circle.</Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
+                    </View>
+                  </Pressable>
+                )
               ) : null}
-              {network.length ? (
-                <>
-                  <ListSectionLabel
-                    title="In Network"
-                    count={network.length}
-                    open={openSections.network}
-                    onToggle={() => toggleSection('network')}
-                  />
-                  {openSections.network
-                    ? network.map((p) => renderCard(p, 'network'))
-                    : null}
-                </>
+
+              <ListSectionLabel
+                title="In Network"
+                count={network.length || undefined}
+                open={openSections.network}
+                onToggle={() => toggleSection('network')}
+              />
+              {openSections.network ? (
+                network.length ? (
+                  network.map((p) => renderCard(p, 'network'))
+                ) : (
+                  <View style={[styles.emptyCard, styles.emptyCardQuiet]}>
+                    <View style={styles.emptyHead}>
+                      <View style={styles.ghostStack}>
+                        <View style={[styles.ghostDot, { left: 0 }]} />
+                        <View style={[styles.ghostDot, { left: 12 }]} />
+                        <View style={[styles.ghostDot, { left: 24 }]} />
+                      </View>
+                      <View style={styles.emptyCopy}>
+                        <Text style={styles.emptyTitle}>Friends of friends</Text>
+                        <Text style={styles.emptySub}>Shows up as your Circle grows.</Text>
+                      </View>
+                    </View>
+                  </View>
+                )
               ) : null}
             </>
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <Modal
+        visible={helpOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setHelpOpen(false)}
+      >
+        <View style={styles.helpBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setHelpOpen(false)} />
+          <View style={styles.helpCard}>
+            <Text style={styles.helpTitle}>Discover</Text>
+            <Text style={styles.helpItem}>
+              <Text style={styles.helpItemStrong}>In Circle</Text>
+              {'  '}People you’re mutual with.
+            </Text>
+            <Text style={styles.helpItem}>
+              <Text style={styles.helpItemStrong}>Known</Text>
+              {'  '}You both added each other.
+            </Text>
+            <Text style={styles.helpItem}>
+              <Text style={styles.helpItemStrong}>In Network</Text>
+              {'  '}Friends of your Circle.
+            </Text>
+            <View style={styles.helpSwipeRow}>
+              <Ionicons name="swap-horizontal" size={16} color={Colors.accent} />
+              <Text style={styles.helpSwipeTxt}>
+                Swipe right to message or connect. Swipe left to ask or remove.
+              </Text>
+            </View>
+            <Pressable style={styles.helpDone} onPress={() => setHelpOpen(false)}>
+              <Text style={styles.helpDoneTxt}>Got it</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
       <IntroNoteSheet
         visible={!!introAsk}
         title={`Get introduced to ${askName}`}
-        body="Optional short note for your bridge — or send without one."
+        body="Add a short note, or send without one."
         placeholder="Optional note"
         confirmLabel="Send with note"
         skipLabel="Send without a note"
@@ -501,31 +626,220 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.bg,
     paddingHorizontal: Spacing.lg,
   },
-  header: {
-    flexDirection: 'row',
+  helpBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.35)',
     alignItems: 'center',
-    gap: 10,
-    marginBottom: 14,
+    justifyContent: 'center',
+    backgroundColor: 'rgba(214,180,119,0.08)',
   },
-  title: {
-    ...Typography.title,
+  helpMark: {
+    color: Colors.accent,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 15,
   },
-  firstRun: {
+  swipeTip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingVertical: 10,
-    marginBottom: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    marginBottom: 10,
+    borderRadius: Radii.lg,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.28)',
+    backgroundColor: 'rgba(214,180,119,0.08)',
   },
-  firstRunTxt: {
-    flex: 1,
-    ...Typography.bodySm,
-    color: Colors.textSecondary,
+  swipeTipVisual: {
+    width: 44,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(214,180,119,0.12)',
   },
-  firstRunDismiss: {
-    color: Colors.accent,
+  swipeTipLane: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  swipeTipBar: {
+    width: 18,
+    height: 10,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.55)',
+    backgroundColor: 'rgba(214,180,119,0.2)',
+  },
+  swipeTipCopy: { flex: 1, minWidth: 0 },
+  swipeTipTitle: {
+    color: Colors.text,
     fontFamily: Fonts.sansSemi,
     fontSize: 13,
+  },
+  swipeTipBody: {
+    color: Colors.textSecondary,
+    fontFamily: Fonts.sans,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 2,
+  },
+  swipeTipDismiss: {
+    color: Colors.accent,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 12,
+  },
+  emptyCard: {
+    marginTop: 2,
+    marginBottom: 20,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(244,240,232,0.08)',
+    backgroundColor: 'rgba(22,20,17,0.72)',
+    overflow: 'hidden',
+  },
+  emptyCardQuiet: {
+    backgroundColor: 'rgba(22,20,17,0.4)',
+    borderStyle: 'dashed',
+    borderColor: 'rgba(244,240,232,0.1)',
+  },
+  emptyPressed: { opacity: 0.75 },
+  emptyHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+  },
+  emptyIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+  },
+  emptyIconCircle: {
+    backgroundColor: 'rgba(52,211,153,0.1)',
+    borderColor: 'rgba(52,211,153,0.35)',
+  },
+  emptyIconKnown: {
+    backgroundColor: 'rgba(214,180,119,0.1)',
+    borderColor: 'rgba(214,180,119,0.35)',
+  },
+  emptyCopy: { flex: 1, minWidth: 0, gap: 3 },
+  emptyTitle: {
+    color: Colors.text,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 15,
+    letterSpacing: -0.1,
+  },
+  emptySub: {
+    color: Colors.textMuted,
+    fontFamily: Fonts.sans,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  emptySplit: {
+    flexDirection: 'row',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(244,240,232,0.1)',
+  },
+  emptySeg: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 14,
+  },
+  emptySegDivider: {
+    width: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(244,240,232,0.1)',
+  },
+  emptySegTxt: {
+    color: Colors.text,
+    fontFamily: Fonts.sansMedium,
+    fontSize: 14,
+  },
+  ghostStack: {
+    width: 40,
+    height: 40,
+    justifyContent: 'center',
+  },
+  ghostDot: {
+    position: 'absolute',
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: ORBIT_LAYER_RING.known,
+    backgroundColor: Colors.bg,
+  },
+  helpBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.62)',
+    justifyContent: 'center',
+    paddingHorizontal: 28,
+  },
+  helpCard: {
+    backgroundColor: Colors.bgCard,
+    borderRadius: Radii.xl,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.28)',
+    paddingHorizontal: 20,
+    paddingVertical: 22,
+    gap: 10,
+  },
+  helpTitle: {
+    color: Colors.text,
+    fontFamily: Fonts.serifBold,
+    fontSize: 22,
+    letterSpacing: -0.3,
+    marginBottom: 4,
+  },
+  helpItem: {
+    color: Colors.textSecondary,
+    fontFamily: Fonts.sans,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  helpItemStrong: {
+    color: Colors.text,
+    fontFamily: Fonts.sansSemi,
+  },
+  helpSwipeRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    marginTop: 6,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(244,240,232,0.12)',
+  },
+  helpSwipeTxt: {
+    flex: 1,
+    color: Colors.textSecondary,
+    fontFamily: Fonts.sans,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  helpDone: {
+    marginTop: 10,
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    backgroundColor: Colors.accent,
+    borderRadius: Radii.full,
+    paddingVertical: 12,
+  },
+  helpDoneTxt: {
+    color: Colors.bg,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 14,
   },
   holdRemove: {
     minHeight: 44,

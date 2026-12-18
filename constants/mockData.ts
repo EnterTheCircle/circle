@@ -160,7 +160,7 @@ export type AppNotification = {
   time: string;
   personId?: string;
   unread: boolean;
-  action?: 'connect' | 'intro' | 'note' | 'invite_confirm';
+  action?: 'connect' | 'intro' | 'note' | 'invite_confirm' | 'pulse_link';
   askId?: string;
 };
 
@@ -232,7 +232,7 @@ export const ME: Person = {
   photo: defaultAvatar('circle-member'),
 };
 
-/** Everyone’s first connection — the Founder of the app. */
+/** Demo-only mock person. Live accounts never auto-add this seed. */
 export const FOUNDER: Person = {
   id: 'founder',
   name: 'Founder of the app',
@@ -302,7 +302,7 @@ export const PEOPLE: Person[] = [
     location: 'Brooklyn, NYC',
     interests: ['Design', 'Coffee', 'Film'],
     skills: ['Brand identity', 'Wordmarks', 'Startup kits'],
-    bio: 'Designs marks founders ship with — clear, memorable, fast.',
+    bio: 'Designs clear, memorable brands for founders.',
     degree: 1,
     color: '#A78BFA',
     initials: 'MV',
@@ -363,7 +363,7 @@ export const PEOPLE: Person[] = [
     location: 'Brooklyn, NYC',
     interests: ['Community', 'Music', 'Food'],
     skills: ['Meta ads', 'Creative testing', 'Growth sprints'],
-    bio: 'Small-team ad partner — creative, media, and honest readouts.',
+    bio: 'Ad partner for small teams. Creative, media, honest results.',
     degree: 1,
     color: '#FB7185',
     initials: 'NA',
@@ -464,7 +464,7 @@ export const PEOPLE: Person[] = [
     location: 'New York',
     interests: ['Law', 'Startups', 'Contracts'],
     skills: ['Incorporation', 'SAFE notes', 'IP basics'],
-    bio: 'Counsel for early companies. Reach her through a mutual — not a cold email.',
+    bio: 'Counsel for early companies. Best reached through a mutual.',
     degree: 2,
     via: 'A mutual',
     viaId: 'demo-mutual',
@@ -1004,7 +1004,7 @@ export const DEMO_KNOWN: Person[] = [
     profession: 'Barista',
     location: 'Brooklyn',
     interests: ['coffee', 'vinyl'],
-    bio: 'From your contacts — Known until you make it real.',
+    bio: 'From your contacts.',
     degree: 1,
     layer: 'known',
     source: 'contacts',
@@ -1021,7 +1021,7 @@ export const DEMO_KNOWN: Person[] = [
     profession: 'Photographer',
     location: 'Queens',
     interests: ['film', 'travel'],
-    bio: 'Someone you already know — soft add.',
+    bio: 'Someone you already know.',
     degree: 1,
     layer: 'known',
     source: 'contacts',
@@ -1038,7 +1038,7 @@ export const DEMO_KNOWN: Person[] = [
     profession: 'Yoga Instructor',
     location: 'Manhattan',
     interests: ['yoga', 'food'],
-    bio: 'Known from search — upgrade with a proof when you meet.',
+    bio: 'Found in search. Meet up to add to Circle.',
     degree: 1,
     layer: 'known',
     source: 'search',
@@ -1059,7 +1059,7 @@ export const KNOWN_SECOND: Person[] = [
     profession: 'Interior Designer',
     location: 'Brooklyn',
     interests: ['design', 'coffee'],
-    bio: 'Friend of Jamie — full profile on the path.',
+    bio: 'Friend of Jamie.',
     degree: 2,
     layer: 'circle',
     via: 'Jamie Ortiz',
@@ -1075,7 +1075,7 @@ export const KNOWN_SECOND: Person[] = [
     profession: 'Sound Engineer',
     location: 'Brooklyn',
     interests: ['music', 'nightlife'],
-    bio: 'In Sam’s circle — name, role, city, and path visible.',
+    bio: 'In Sam’s circle.',
     degree: 2,
     layer: 'circle',
     via: 'Sam Okonkwo',
@@ -1310,7 +1310,7 @@ export function buildBridgeIntroMessage(
   return (
     `Hi ${target.firstName},\n\nI'd love to introduce you to ${requesterName} from my MyCircle.` +
     why +
-    `\n\nHappy to connect you two if you're open to it.\n\n— ${bridgeName}`
+    `\n\nHappy to connect you two if you're open to it.\n\n${bridgeName}`
   );
 }
 
@@ -1319,7 +1319,7 @@ export function buildIntroMessage(from: string, mutual: string, target: Person, 
     reason?.trim() ||
     `Hi ${mutual.split(' ')[0]},\n\nWould you mind introducing me to ${target.name}? ` +
       `I found them through your circle on MyCircle` +
-      (target.showProfession !== false ? ` — they're a ${target.profession}` : '') +
+      (target.showProfession !== false ? `. They're a ${target.profession}` : '') +
       (target.showLocation !== false ? ` in ${target.location}` : '') +
       `.\n\nThanks!\n${from}`
   );

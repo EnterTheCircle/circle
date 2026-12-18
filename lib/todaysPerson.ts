@@ -40,7 +40,7 @@ export function pickTodaysPerson(
       : pick.days >= 14
         ? `${pick.days} days quiet`
         : pick.person.layer === 'known'
-          ? 'Known — make it real'
+          ? 'Known. Meet up to add'
           : 'Say hi';
 
   return { person: pick.person, reason, daysSince: pick.days };

@@ -65,6 +65,7 @@ export async function activateWithPeerPhrase(opts: {
       myPhrase: string;
       connected: true;
       peer: { id: string; name: string };
+      alreadyConnected?: boolean;
     }
   | { ok: false; error: string }
 > {
@@ -74,20 +75,17 @@ export async function activateWithPeerPhrase(opts: {
   }
 
   const myId = await getIdentityId();
-  const live = await claimLiveWord(myId);
-  const mine = normalizeWord(live.word);
-  if (their === mine) {
-    return { ok: false, error: 'That’s your phrase. Type theirs.' };
-  }
 
   if (apiEnabled) {
     const token = await getApiToken();
     if (!token) return { ok: false, error: 'Sign in to use running phrase.' };
-    const res = await api.phraseActivate(
-      { theirPhrase: their, myPhrase: mine, myName: opts.myName },
-      token
-    );
+    // The server freezes the live words on this screen; it also rejects typing your own.
+    const res = await api.phraseActivate({ theirPhrase: their, myName: opts.myName }, token);
     if (!res.ok) return { ok: false, error: res.error || 'Could not start phrase connect.' };
+    const frozen = res.pending
+      ? normalizeWord(String((res.pending as PhrasePending).activatorPhrase || ''))
+      : '';
+    const mine = frozen;
     // Mutual Known shortcut — server already linked.
     if (res.connected && res.peer) {
       return {
@@ -107,6 +105,7 @@ export async function activateWithPeerPhrase(opts: {
         myPhrase: mine,
         connected: true as const,
         peer: res.peer,
+        alreadyConnected: !!res.alreadyConnected,
       };
     }
     const pending = res.pending as PhrasePending;
@@ -114,6 +113,12 @@ export async function activateWithPeerPhrase(opts: {
     const all = await loadAll();
     await saveAll([pending, ...all.filter((p) => p.id !== pending.id)]);
     return { ok: true, pending, myPhrase: mine };
+  }
+
+  const live = await claimLiveWord(myId);
+  const mine = normalizeWord(live.word);
+  if (their === mine) {
+    return { ok: false, error: 'That’s your phrase. Type theirs.' };
   }
 
   // Local / sandbox: record pending keyed so peer can confirm with activatorPhrase.
@@ -151,9 +156,11 @@ export async function confirmWithActivatorPhrase(opts: {
   }
 
   const myId = await getIdentityId();
-  const live = await claimLiveWord(myId);
-  if (typed === normalizeWord(live.word)) {
-    return { ok: false, error: 'That’s your phrase. Type theirs.' };
+  if (!apiEnabled) {
+    const live = await claimLiveWord(myId);
+    if (typed === normalizeWord(live.word)) {
+      return { ok: false, error: 'That’s your phrase. Type theirs.' };
+    }
   }
 
   if (apiEnabled) {
@@ -208,7 +215,7 @@ export async function submitPeerPhrase(opts: {
   myName: string;
 }): Promise<
   | { ok: true; mode: 'activated'; myPhrase: string; expiresAt: number }
-  | { ok: true; mode: 'connected'; peerName: string; peerId?: string }
+  | { ok: true; mode: 'connected'; peerName: string; peerId?: string; alreadyConnected?: boolean }
   | { ok: false; error: string }
 > {
   const confirm = await confirmWithActivatorPhrase(opts);
@@ -232,6 +239,7 @@ export async function submitPeerPhrase(opts: {
       mode: 'connected',
       peerName: activate.peer.name,
       peerId: activate.peer.id,
+      alreadyConnected: activate.alreadyConnected,
     };
   }
   return {

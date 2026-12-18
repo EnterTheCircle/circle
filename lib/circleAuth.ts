@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, apiEnabled } from './api';
+import { passwordPolicyError } from './passwordPolicy';
 import { toE164 } from './phoneFormat';
 
 /**
@@ -110,7 +111,16 @@ async function saveUsers(users: CircleUser[]) {
 
 export async function getApiToken(): Promise<string | null> {
   try {
-    return (await AsyncStorage.getItem(TOKEN_KEY)) || null;
+    const stored = (await AsyncStorage.getItem(TOKEN_KEY)) || '';
+    if (stored) return stored;
+    // Older sessions kept the API token on the session record.
+    const raw = await AsyncStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const session = JSON.parse(raw) as CircleSession;
+    const legacy = typeof session?.token === 'string' ? session.token.trim() : '';
+    if (!legacy) return null;
+    await setApiToken(legacy);
+    return legacy;
   } catch {
     return null;
   }
@@ -248,7 +258,8 @@ export async function signUp(input: {
   if (!/^[a-z0-9._]{3,20}$/.test(username)) {
     username = `m${phoneDigits.slice(-8)}`.slice(0, 20);
   }
-  if (password.length < 6) return { ok: false, error: 'Password must be at least 6 characters.' };
+  const passwordError = passwordPolicyError(password);
+  if (passwordError) return { ok: false, error: passwordError };
   const credentialError = checkCredential(channel, credential);
   if (credentialError) return { ok: false, error: credentialError };
 
@@ -477,7 +488,8 @@ export async function resetPassword(input: {
   token: string;
   password: string;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (input.password.length < 6) return { ok: false, error: 'Password must be at least 6 characters.' };
+  const passwordError = passwordPolicyError(input.password);
+  if (passwordError) return { ok: false, error: passwordError };
 
   if (apiEnabled) {
     const res = await api.reset(input.token, input.password);

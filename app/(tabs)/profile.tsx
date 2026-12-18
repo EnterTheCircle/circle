@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Avatar } from '@/components/ui';
+import { HoldToConfirm } from '@/components/motionPrimitives';
 import { NETWORK_STATS, initialsFromName } from '@/constants/mockData';
 import { Colors, Fonts, Radii, Spacing, Typography } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
@@ -43,29 +44,16 @@ function ProfileNative() {
     router.replace('/signup');
   };
 
-  const confirmDelete = () => {
-    Alert.alert(
-      'Delete account?',
-      'This permanently removes your profile, Circle links, and Pulse. This can’t be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            void (async () => {
-              setDeleting(true);
-              try {
-                const ok = await deleteAccount();
-                if (ok) router.replace('/signup');
-              } finally {
-                setDeleting(false);
-              }
-            })();
-          },
-        },
-      ]
-    );
+  const runDelete = () => {
+    void (async () => {
+      setDeleting(true);
+      try {
+        const ok = await deleteAccount();
+        if (ok) router.replace('/signup');
+      } finally {
+        setDeleting(false);
+      }
+    })();
   };
 
   const changePhoto = async () => {
@@ -73,8 +61,8 @@ function ProfileNative() {
     if (!uri) return;
     const { toShareablePhoto } = await import('@/lib/avatars');
     const share = (await toShareablePhoto(uri)) || uri;
-    const ok = await updateProfile({ photo: share });
-    showToast(ok ? 'Photo updated' : 'Could not save photo');
+    const saved = await updateProfile({ photo: share });
+    showToast(saved.ok ? 'Photo updated' : saved.error || 'Could not save photo');
   };
 
   return (
@@ -143,6 +131,11 @@ function ProfileNative() {
         onPress={() => router.push('/notification-settings')}
       />
       <MenuItem
+        icon="sparkles-outline"
+        title="How Circle works"
+        onPress={() => router.push('/walkthrough')}
+      />
+      <MenuItem
         icon="bug-outline"
         title="Report a bug"
         onPress={() => router.push('/report-bug')}
@@ -165,13 +158,15 @@ function ProfileNative() {
         <Text style={styles.leaveBtnTxt}>{demoMode ? 'Leave demo' : 'Sign out'}</Text>
       </Pressable>
       {!demoMode ? (
-        <Pressable
-          onPress={confirmDelete}
+        <HoldToConfirm
+          label="Hold to delete account"
+          holdingLabel="Keep holding…"
+          doneLabel="Deleting…"
+          onConfirm={runDelete}
           disabled={deleting}
-          style={({ pressed }) => [styles.deleteBtn, pressed && { opacity: 0.85 }]}
-        >
-          <Text style={styles.deleteBtnTxt}>{deleting ? 'Deleting…' : 'Delete account'}</Text>
-        </Pressable>
+          durationMs={1400}
+          style={{ marginTop: 8 }}
+        />
       ) : null}
     </ScrollView>
     </View>

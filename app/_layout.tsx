@@ -42,7 +42,14 @@ SplashScreen.preventAutoHideAsync();
 function ToastHost() {
   const { toast } = useApp();
   if (!toast) return null;
-  return <Toast message={toast} />;
+  return (
+    <Toast
+      key={toast.key}
+      message={toast.message}
+      tone={toast.tone}
+      leaving={!!toast.leaving}
+    />
+  );
 }
 
 function SplashController({ fontsReady }: { fontsReady: boolean }) {
@@ -149,6 +156,10 @@ const AppStack = memo(function AppStack({
       <Stack.Screen name="how-to" options={{ headerShown: false }} />
       <Stack.Screen name="setup-profile" options={{ headerShown: false }} />
       <Stack.Screen name="layers-intro" options={{ headerShown: false }} />
+      <Stack.Screen
+        name="walkthrough"
+        options={{ headerShown: false, presentation: 'fullScreenModal', animation: 'fade' }}
+      />
       <Stack.Screen
         name="(tabs)"
         options={{ headerShown: false, title: 'Circle' }}

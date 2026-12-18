@@ -31,6 +31,7 @@ import { personWorkLine } from '@/lib/profileDisplay';
 import {
   allowsIntroRequests,
   allowsMakingIntros,
+  askIntroToMessageTip,
   canMessagePerson,
   canRequestIntroTo,
   eligibleIntroBridges,
@@ -207,7 +208,7 @@ export default function DiscoverWeb() {
             );
           })}
           {results.length === 0 ? (
-            <Text style={styles.empty}>No matches in your 1st–2nd circle.</Text>
+            <Text style={styles.empty}>No matches yet.</Text>
           ) : null}
         </ScrollView>
 
@@ -231,10 +232,16 @@ export default function DiscoverWeb() {
                 pendingIntroAskMessage(
                   pendingIntroAsk(detail.id, intros),
                   detail.firstName || detail.name
-                )
+                ),
+                { tone: 'warm' }
               )
             }
             onMessage={openNote}
+            onMessageBlocked={() =>
+              showToast(askIntroToMessageTip(detail.firstName || detail.name), {
+                tone: 'warm',
+              })
+            }
             onProfile={() => router.push(`/person/${detail.id}`)}
           />
         ) : null}
@@ -244,8 +251,8 @@ export default function DiscoverWeb() {
         title={`Get introduced to ${
           introAsk?.person.firstName || introAsk?.person.name?.split(/\s+/)[0] || 'them'
         }`}
-        body="Optional short note for your bridge — or send without one."
-        placeholder="e.g. Looking to learn about their work"
+        body="Add a short note, or send without one."
+        placeholder="Optional note"
         confirmLabel="Send with note"
         skipLabel="Send without a note"
         onClose={() => setIntroAsk(null)}
@@ -265,6 +272,7 @@ function PersonPane({
   onAsk,
   onAskPending,
   onMessage,
+  onMessageBlocked,
   onProfile,
 }: {
   person: Person;
@@ -275,6 +283,7 @@ function PersonPane({
   onAsk: (p: Person, bridge?: { id?: string; name?: string }) => void;
   onAskPending?: () => void;
   onMessage: (p: Person) => void;
+  onMessageBlocked?: () => void;
   onProfile: () => void;
 }) {
   const bridges = personBridges(person);
@@ -340,6 +349,8 @@ function PersonPane({
           <>
             {canMessage && !ghost ? (
               <PrimaryButton title="Message" onPress={() => onMessage(person)} />
+            ) : !ghost && (canAskIntro || askPending) && onMessageBlocked ? (
+              <PrimaryButton title="Message" muted onPress={onMessageBlocked} />
             ) : null}
             {(canAskIntro || askPending) ? (
               <IntroByPicker

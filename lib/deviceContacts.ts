@@ -296,9 +296,12 @@ export async function requestMoreContactsAccess(): Promise<DeviceContact[]> {
 
 export function contactToPerson(c: DeviceContact, matchedUserId?: string): Person {
   const id = matchedUserId || `contact:${c.id}`;
-  const pendingPhone = matchedUserId
-    ? undefined
-    : (c.phones.find((p) => String(p).replace(/\D/g, '').length >= 10) || '').replace(/\D/g, '');
+  // Keep the phone on the local Person so Known/Circle repeats can be blocked
+  // even after a contact id is replaced by a server user id.
+  const pendingPhone = (c.phones.find((p) => String(p).replace(/\D/g, '').length >= 10) || '').replace(
+    /\D/g,
+    ''
+  );
   return {
     id,
     name: c.name,
@@ -329,7 +332,7 @@ export async function loadFiveContactPreviews(): Promise<
     return {
       ok: false,
       reason: 'permission',
-      message: 'Allow contacts so we can show people you already know — no sample names.',
+      message: 'Allow contacts to see people you already know.',
     };
   }
   if (res.error && !res.contacts.length) {

@@ -19,6 +19,7 @@ import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Fonts, Radii, Spacing, Typography } from '@/constants/theme';
 import { avatarSource, hasRealPhoto } from '@/lib/avatars';
+import { SkeletonHandoffButton, SquashToggle } from '@/components/motionPrimitives';
 
 export function Screen({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
   return <View style={[styles.screen, style]}>{children}</View>;
@@ -100,27 +101,50 @@ export function PrimaryButton({
   variant = 'primary',
   style,
   disabled,
+  muted,
+  handoff,
+  icon,
 }: {
   title: string;
   onPress: () => void;
+  icon?: React.ComponentProps<typeof Ionicons>['name'];
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
   style?: StyleProp<ViewStyle>;
   disabled?: boolean;
+  /** Looks inactive but still receives presses (e.g. gated Message tip). */
+  muted?: boolean;
+  /** Skeleton-to-content handoff on press — use on lead CTAs. */
+  handoff?: boolean;
 }) {
-  const bg =
-    variant === 'primary'
+  if (handoff) {
+    return (
+      <SkeletonHandoffButton
+        title={title}
+        onPress={onPress}
+        variant={variant === 'secondary' ? 'outline' : variant}
+        disabled={disabled}
+        style={style}
+      />
+    );
+  }
+
+  const bg = muted
+    ? Colors.bgElevated
+    : variant === 'primary'
       ? Colors.accent
       : variant === 'danger'
         ? 'rgba(201,123,123,0.14)'
         : 'transparent';
-  const color =
-    variant === 'primary'
+  const color = muted
+    ? Colors.textMuted
+    : variant === 'primary'
       ? Colors.bg
       : variant === 'danger'
         ? Colors.danger
         : Colors.accent;
-  const border =
-    variant === 'primary'
+  const border = muted
+    ? Colors.borderStrong
+    : variant === 'primary'
       ? Colors.accent
       : variant === 'danger'
         ? 'rgba(201,123,123,0.4)'
@@ -130,13 +154,20 @@ export function PrimaryButton({
     <Pressable
       disabled={disabled}
       onPress={onPress}
+      accessibilityState={{ disabled: !!(disabled || muted) }}
       style={({ pressed }) => [
         styles.button,
-        { backgroundColor: bg, borderColor: border, opacity: pressed || disabled ? 0.7 : 1 },
+        {
+          backgroundColor: bg,
+          borderColor: border,
+          opacity: pressed ? (muted ? 0.85 : 0.7) : disabled ? 0.7 : 1,
+        },
+        icon ? styles.buttonWithIcon : null,
         style,
       ]}
     >
-      <Text style={[styles.buttonText, { color }]} numberOfLines={1}>
+      {icon ? <Ionicons name={icon} size={19} color={color} /> : null}
+      <Text style={[styles.buttonText, { color, letterSpacing: 0 }]} numberOfLines={1}>
         {title}
       </Text>
     </Pressable>
@@ -244,9 +275,7 @@ export function ToggleRow({
         <Text style={styles.toggleLabel}>{label}</Text>
         {description ? <Text style={styles.toggleDesc}>{description}</Text> : null}
       </View>
-      <View style={[styles.toggle, value && styles.toggleOn]}>
-        <View style={[styles.toggleKnob, value && styles.toggleKnobOn]} />
-      </View>
+      <SquashToggle value={value} onToggle={onToggle} />
     </Pressable>
   );
 }
@@ -260,35 +289,93 @@ export function Badge({ label, tone = 'accent' }: { label: string; tone?: 'accen
   );
 }
 
-export function Toast({ message }: { message: string }) {
+export type ToastTone = 'default' | 'warm' | 'error';
+
+export function Toast({
+  message,
+  tone = 'default',
+  leaving = false,
+}: {
+  message: string;
+  tone?: ToastTone;
+  leaving?: boolean;
+}) {
   const [opacity] = useState(() => new Animated.Value(0));
-  const [translateY] = useState(() => new Animated.Value(10));
+  const [translateY] = useState(() => new Animated.Value(12));
+  const [scale] = useState(() => new Animated.Value(0.96));
 
   useEffect(() => {
+    if (leaving) {
+      Animated.parallel([
+        Animated.timing(opacity, {
+          toValue: 0,
+          duration: 320,
+          useNativeDriver: true,
+        }),
+        Animated.timing(translateY, {
+          toValue: 8,
+          duration: 320,
+          useNativeDriver: true,
+        }),
+        Animated.timing(scale, {
+          toValue: 0.97,
+          duration: 320,
+          useNativeDriver: true,
+        }),
+      ]).start();
+      return;
+    }
     opacity.setValue(0);
-    translateY.setValue(10);
+    translateY.setValue(12);
+    scale.setValue(0.96);
     Animated.parallel([
       Animated.timing(opacity, {
         toValue: 1,
-        duration: 220,
+        duration: 280,
         useNativeDriver: true,
       }),
-      Animated.timing(translateY, {
+      Animated.spring(translateY, {
         toValue: 0,
-        duration: 220,
+        friction: 9,
+        tension: 80,
+        useNativeDriver: true,
+      }),
+      Animated.spring(scale, {
+        toValue: 1,
+        friction: 8,
+        tension: 90,
         useNativeDriver: true,
       }),
     ]).start();
-  }, [message, opacity, translateY]);
+  }, [message, leaving, opacity, translateY, scale]);
+
+  const toneStyle =
+    tone === 'warm'
+      ? styles.toastWarm
+      : tone === 'error'
+        ? styles.toastError
+        : null;
+  const textStyle =
+    tone === 'warm'
+      ? styles.toastTextWarm
+      : tone === 'error'
+        ? styles.toastTextError
+        : styles.toastText;
 
   return (
     <View style={styles.toastWrap} pointerEvents="none">
-      <Animated.View style={[styles.toastAnim, { opacity, transform: [{ translateY }] }]}>
-        <View style={styles.toast}>
+      <Animated.View
+        style={[styles.toastAnim, { opacity, transform: [{ translateY }, { scale }] }]}
+      >
+        <View style={[styles.toast, toneStyle]}>
           {Platform.OS === 'ios' ? (
-            <BlurView intensity={28} tint="dark" style={StyleSheet.absoluteFill} />
+            <BlurView
+              intensity={tone === 'warm' ? 36 : 28}
+              tint="dark"
+              style={StyleSheet.absoluteFill}
+            />
           ) : null}
-          <Text style={styles.toastText}>{message}</Text>
+          <Text style={textStyle}>{message}</Text>
         </View>
       </Animated.View>
     </View>
@@ -340,6 +427,7 @@ const styles = StyleSheet.create({
     minHeight: 46,
     justifyContent: 'center',
   },
+  buttonWithIcon: { flexDirection: 'row', gap: 8 },
   buttonText: {
     ...Typography.button,
   },
@@ -382,6 +470,7 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.sans,
     fontSize: 16,
     lineHeight: 22,
+    letterSpacing: 0,
   },
   toggleRow: {
     flexDirection: 'row',
@@ -401,30 +490,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
     marginTop: 3,
-  },
-  toggle: {
-    width: 48,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: Colors.bgElevated,
-    borderWidth: 1,
-    borderColor: Colors.borderStrong,
-    justifyContent: 'center',
-    paddingHorizontal: 3,
-  },
-  toggleOn: {
-    backgroundColor: Colors.accentSoft,
-    borderColor: Colors.accent,
-  },
-  toggleKnob: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: Colors.textMuted,
-  },
-  toggleKnobOn: {
-    alignSelf: 'flex-end',
-    backgroundColor: Colors.accent,
   },
   badge: {
     alignSelf: 'flex-start',
@@ -465,8 +530,34 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 8 },
     elevation: 8,
   },
+  toastWarm: {
+    backgroundColor: Platform.OS === 'ios' ? 'rgba(48,38,28,0.78)' : 'rgba(42,34,26,0.96)',
+    borderColor: 'rgba(214,180,119,0.42)',
+    shadowColor: '#D6B477',
+    shadowOpacity: 0.18,
+  },
+  toastError: {
+    backgroundColor: Platform.OS === 'ios' ? 'rgba(40,28,28,0.78)' : 'rgba(36,26,26,0.96)',
+    borderColor: 'rgba(201,123,123,0.45)',
+  },
   toastText: {
     color: Colors.textSecondary,
+    textAlign: 'center',
+    fontFamily: Fonts.sansMedium,
+    fontSize: 14,
+    lineHeight: 20,
+    letterSpacing: 0.1,
+  },
+  toastTextWarm: {
+    color: Colors.text,
+    textAlign: 'center',
+    fontFamily: Fonts.sansMedium,
+    fontSize: 14,
+    lineHeight: 21,
+    letterSpacing: 0.15,
+  },
+  toastTextError: {
+    color: '#E8C4C4',
     textAlign: 'center',
     fontFamily: Fonts.sansMedium,
     fontSize: 14,

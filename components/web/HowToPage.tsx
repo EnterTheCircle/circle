@@ -18,8 +18,8 @@ const STEPS = [
     icon: 'people-outline' as const,
     kicker: 'Known',
     title: 'Know them',
-    body: 'Save as Known anytime. Add to my Circle when you both confirm with link, QR, tap, or phrase.',
-    points: ['Know them is free', 'Send invite for off-app', 'Add to Circle needs mutual proof'],
+    body: 'Save as Known anytime. When you both add each other, you’re in Circle. You can also meet in person with QR or a phrase.',
+    points: ['Add contacts as Known', 'Both add each other → Circle', 'Or meet in person with QR or phrase'],
   },
   {
     icon: 'git-network-outline' as const,

@@ -1,10 +1,11 @@
 /**
  * Register for Expo remote push (Pulse / intros when the app is backgrounded).
- * Requires a production/dev build with APNs credentials — Expo Go is limited.
+ * Requires a production/dev build with APNs credentials — Expo Go cannot receive remote push on SDK 53+.
  */
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { api } from '@/lib/api';
+import { requestInboxPermission } from '@/lib/introNotifications';
 
 type NotificationsModule = typeof import('expo-notifications');
 
@@ -37,6 +38,9 @@ export async function registerAndUploadPushToken(authToken: string): Promise<str
   if (!N) return null;
 
   try {
+    const granted = await requestInboxPermission();
+    if (!granted) return null;
+
     if (Platform.OS === 'android') {
       await N.setNotificationChannelAsync('default', {
         name: 'Circle',
@@ -45,25 +49,6 @@ export async function registerAndUploadPushToken(authToken: string): Promise<str
       });
     }
 
-    const allowed = (settings: {
-      granted?: boolean;
-      ios?: { status?: number };
-    }) =>
-      Boolean(
-        settings.granted ||
-          settings.ios?.status === N.IosAuthorizationStatus.PROVISIONAL
-      );
-
-    const existing = await N.getPermissionsAsync();
-    let granted = allowed(existing);
-    if (!granted) {
-      const asked = await N.requestPermissionsAsync({
-        ios: { allowAlert: true, allowBadge: true, allowSound: true },
-      });
-      granted = allowed(asked);
-    }
-    if (!granted) return null;
-
     const pid = projectId();
     if (!pid) return null;
 
@@ -71,10 +56,14 @@ export async function registerAndUploadPushToken(authToken: string): Promise<str
     const token = push?.data;
     if (!token) return null;
 
-    await api.registerPushToken(authToken, {
+    const saved = await api.registerPushToken(authToken, {
       token,
       platform: Platform.OS,
     });
+    if (!saved.ok) {
+      console.warn('push token upload failed', saved.error);
+      return null;
+    }
     return token;
   } catch (err) {
     console.warn('push register failed', err);

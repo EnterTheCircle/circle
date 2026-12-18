@@ -5,7 +5,7 @@ import { CircleMark } from '@/components/Logo';
 import { Colors, Fonts, Radii, Spacing } from '@/constants/theme';
 
 const NOTE_RULES: { ok: boolean; text: string }[] = [
-  { ok: true, text: 'Warm intros — no cold email' },
+  { ok: true, text: 'Warm intros only' },
   { ok: true, text: 'No cold sales pitches' },
   { ok: true, text: 'Only on topics you’re open to' },
   { ok: true, text: 'You can share email or LinkedIn in Pulse' },

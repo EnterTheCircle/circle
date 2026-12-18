@@ -6,7 +6,7 @@ export const LIMITS = {
   orbitFirst: 9,
   initials: 3,
   password: 64,
-  passwordMin: 6,
+  passwordMin: 13,
   email: 80,
   phone: 16,
   profession: 40,

@@ -10,8 +10,8 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Avatar, PrimaryButton } from '@/components/ui';
+import { HoldToConfirm } from '@/components/motionPrimitives';
 import { ListCta } from '@/components/PersonListCard';
 import { IntroByPicker } from '@/components/IntroByPicker';
 import { IntroNoteSheet } from '@/components/IntroNoteSheet';
@@ -32,6 +32,7 @@ import { personWorkLine, profileRelationshipLabel, realProfession } from '@/lib/
 import {
   allowsIntroRequests,
   allowsMakingIntros,
+  askIntroToMessageTip,
   canMessagePerson,
   canRequestIntroTo,
   hasEligibleIntroBridge,
@@ -40,7 +41,7 @@ import {
   shouldShowAskIntro,
 } from '@/lib/introGate';
 
-type Panel = 'none' | 'ask_note' | 'introduce' | 'remove';
+type Panel = 'none' | 'ask_note' | 'introduce';
 
 function personFromIntro(id: string, intros: IntroRequest[]): Person | undefined {
   for (const i of intros) {
@@ -88,6 +89,7 @@ export default function PersonDetail() {
     askHerToIntroduce,
     introduceHerTo,
     removeFromCircle,
+    removeFromKnown,
     fetchPersonCircle,
     refreshNetwork,
     refreshNotes,
@@ -331,9 +333,6 @@ export default function PersonDetail() {
                     color={Colors.accent}
                     size={40}
                   />
-                  <View style={styles.youCrown}>
-                    <MaterialCommunityIcons name="crown" size={12} color={Colors.accent} />
-                  </View>
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.pickName}>You</Text>
@@ -403,7 +402,20 @@ export default function PersonDetail() {
         ) : null}
 
         <View style={styles.actions}>
-          {canNote ? <PrimaryButton title="Message" variant="secondary" onPress={openNote} /> : null}
+          {canNote ? (
+            <PrimaryButton title="Message" variant="secondary" onPress={openNote} />
+          ) : showAskIntro && second && !hidden ? (
+            <PrimaryButton
+              title="Message"
+              variant="secondary"
+              muted
+              onPress={() =>
+                showToast(askIntroToMessageTip(person.firstName || person.name), {
+                  tone: 'warm',
+                })
+              }
+            />
+          ) : null}
 
           {first && !hidden && !known && myCircle.length > 0 && allowsIntroRequests(person) ? (
             <PrimaryButton
@@ -434,10 +446,37 @@ export default function PersonDetail() {
           ) : null}
 
           {first && !known ? (
-            <PrimaryButton
-              title="Remove from Circle"
-              variant="ghost"
-              onPress={() => setPanel(panel === 'remove' ? 'none' : 'remove')}
+            <HoldToConfirm
+              label={`Hold to remove ${firstName}`}
+              holdingLabel="Keep holding…"
+              doneLabel="Removing…"
+              disabled={busy}
+              onConfirm={() => {
+                void (async () => {
+                  setBusy(true);
+                  const ok = await removeFromCircle(person.id);
+                  setBusy(false);
+                  if (ok) router.replace('/(tabs)');
+                })();
+              }}
+              style={{ marginTop: 4 }}
+            />
+          ) : null}
+          {known ? (
+            <HoldToConfirm
+              label={`Hold to remove ${firstName}`}
+              holdingLabel="Keep holding…"
+              doneLabel="Removing…"
+              disabled={busy}
+              onConfirm={() => {
+                void (async () => {
+                  setBusy(true);
+                  const ok = await removeFromKnown(person.id);
+                  setBusy(false);
+                  if (ok) router.replace('/(tabs)/discover');
+                })();
+              }}
+              style={{ marginTop: 4 }}
             />
           ) : null}
         </View>
@@ -450,8 +489,8 @@ export default function PersonDetail() {
             activeBridge?.name?.split(/\s+/)[0] ||
             person.via?.split(' ')[0] ||
             'your bridge'
-          } — or send without one.`}
-          placeholder="e.g. Looking to learn about their work"
+          }, or send without one.`}
+          placeholder="Optional note"
           confirmLabel="Send with note"
           skipLabel="Send without a note"
           requireNote
@@ -480,8 +519,8 @@ export default function PersonDetail() {
         <IntroNoteSheet
           visible={!!askTarget}
           title={`Get introduced to ${askTarget?.firstName || askTarget?.name || 'them'}`}
-          body={`Optional short note for ${person?.firstName || 'your bridge'} — or send without one.`}
-          placeholder="e.g. Looking to learn about their work"
+          body={`Optional short note for ${person?.firstName || 'your bridge'}, or send without one.`}
+          placeholder="Optional note"
           confirmLabel="Send with note"
           skipLabel="Send without a note"
           requireNote
@@ -497,32 +536,6 @@ export default function PersonDetail() {
             setAskTarget(null);
           }}
         />
-
-        {panel === 'remove' ? (
-          <View style={styles.panel}>
-            <Text style={styles.panelTitle}>Remove {firstName} from your Circle?</Text>
-            <Text style={styles.removeBody}>
-              They leave your orbit. Continue?
-            </Text>
-            <PrimaryButton
-              title={busy ? 'Removing…' : 'Continue'}
-              variant="danger"
-              disabled={busy}
-              onPress={() => {
-                void (async () => {
-                  setBusy(true);
-                  const ok = await removeFromCircle(person.id);
-                  setBusy(false);
-                  if (ok) {
-                    setPanel('none');
-                    router.replace('/(tabs)');
-                  }
-                })();
-              }}
-            />
-            <PrimaryButton title="Cancel" variant="ghost" onPress={() => setPanel('none')} />
-          </View>
-        ) : null}
 
         {panel === 'introduce' ? (
           <View style={styles.panel}>
@@ -634,15 +647,13 @@ const styles = StyleSheet.create({
     borderBottomColor: 'rgba(214,180,119,0.28)',
   },
   youAvatar: {
-    width: 40,
+    width: 48,
     height: 48,
+    borderRadius: 24,
     alignItems: 'center',
-    justifyContent: 'flex-end',
-  },
-  youCrown: {
-    position: 'absolute',
-    top: 0,
-    alignSelf: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: 'rgba(214,180,119,0.72)',
   },
   pickName: { color: Colors.text, fontWeight: '700', fontSize: 15 },
   pickMeta: { color: Colors.textMuted, fontSize: 12, marginTop: 2 },

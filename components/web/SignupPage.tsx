@@ -4,7 +4,6 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Logo } from '@/components/Logo';
 import { PrimaryButton } from '@/components/ui';
-import { ContactPreference } from '@/components/ContactPreference';
 import { Colors, Radii } from '@/constants/theme';
 import { AccountState, ContactsPermissionState, useApp } from '@/context/AppContext';
 import { PhoneField } from '@/components/PhoneField';
@@ -56,7 +55,7 @@ export default function SignupWeb() {
         <Text style={styles.headline}>The world is more{'\n'}connected than you know.</Text>
         <Text style={styles.lede}>
           Discover people through mutual connections. See the path. Ask for a trusted intro. Grow
-          your circle through real-world interactions — no feed, no follower counts.
+          your circle in real life. No feed, no followers.
         </Text>
         <View style={styles.pills}>
           {['Lawyer', 'Stylist', 'Designer', 'Founder', 'Painter'].map((p) => (
@@ -87,8 +86,6 @@ export default function SignupWeb() {
             <Text style={[styles.permBadgeText, { color: permColor }]}>{contactsPermission.toUpperCase()}</Text>
           </View>
         </Pressable>
-
-        <ContactPreference />
 
         <PrimaryButton
           title={busy ? 'Saving…' : 'Continue'}

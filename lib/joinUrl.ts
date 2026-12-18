@@ -40,6 +40,16 @@ export function isCircleInviteCode(code: string) {
   return /^c-[a-z0-9]+-[a-z0-9]+$/i.test(String(code || '').trim());
 }
 
+export function isPulseLinkCode(code: string) {
+  return /^pl-[a-f0-9]+$/i.test(String(code || '').trim());
+}
+
+/** Shareable Pulse link — message without Circle or an intro. */
+export function pulseLinkShareMessage(code: string) {
+  const deep = appJoinUrl(code);
+  return `Message me on Circle. No intro needed.\n\n${APP_STORE_URL}\n\nAlready have the app? Open:\n${deep}`;
+}
+
 /** Personal app invite — App Store + deep link so you land on their Known. */
 export function referralShareMessage(referralCode: string, inviteeFirstName?: string) {
   const who = inviteeFirstName ? `${inviteeFirstName}, j` : 'J';

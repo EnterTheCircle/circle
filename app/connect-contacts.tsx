@@ -27,7 +27,8 @@ import {
   type ContactsAccessPrivileges,
   type DeviceContact,
 } from '@/lib/deviceContacts';
-type MatchInfo = { userId: string; name: string; email?: string; phoneKey?: string };
+import { phoneKey10 } from '@/lib/heldPeople';
+type MatchInfo = { userId: string; name: string; email?: string; phoneKey?: string; addedYou?: boolean };
 
 /**
  * Contacts → multi-select Known (default).
@@ -36,7 +37,7 @@ type MatchInfo = { userId: string; name: string; email?: string; phoneKey?: stri
 export default function ConnectContactsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { confirmAddKnownPeople, isKnown, showToast, updateAccount } = useApp();
+  const { confirmAddKnownPeople, heldAs, showToast, updateAccount, account } = useApp();
 
   const [loading, setLoading] = useState(true);
   const [permission, setPermission] = useState<'granted' | 'denied' | 'undetermined'>('undetermined');
@@ -47,6 +48,7 @@ export default function ConnectContactsScreen() {
   const [matches, setMatches] = useState<Record<string, MatchInfo>>({});
   const [selected, setSelected] = useState<Record<string, true>>({});
   const [busy, setBusy] = useState(false);
+  const [addingBackId, setAddingBackId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
 
   const refresh = useCallback(async () => {
@@ -140,14 +142,34 @@ export default function ConnectContactsScreen() {
     });
   }, [contacts, query]);
 
-  const selectable = useMemo(
+  const heldFor = useCallback(
+    (c: DeviceContact) => {
+      const own = phoneKey10(account.phone);
+      if (own && c.phones.some((p) => phoneKey10(p) === own)) return 'self' as const;
+      const match = matches[c.id];
+      return heldAs(match?.userId || `contact:${c.id}`, c.phones);
+    },
+    [account.phone, heldAs, matches]
+  );
+
+  const addedYou = useMemo(
     () =>
       filtered.filter((c) => {
-        const match = matches[c.id];
-        if (match && isKnown(match.userId)) return false;
-        return true;
+        if (heldFor(c)) return false;
+        return !!matches[c.id]?.addedYou;
       }),
-    [filtered, matches, isKnown]
+    [filtered, heldFor, matches]
+  );
+  const addedYouIds = useMemo(() => new Set(addedYou.map((c) => c.id)), [addedYou]);
+
+  const mainList = useMemo(
+    () => filtered.filter((c) => !addedYouIds.has(c.id)),
+    [filtered, addedYouIds]
+  );
+
+  const selectable = useMemo(
+    () => mainList.filter((c) => !heldFor(c)),
+    [mainList, heldFor]
   );
 
   const selectedList = useMemo(
@@ -158,8 +180,7 @@ export default function ConnectContactsScreen() {
   const allSelected = selectable.length > 0 && selectedCount === selectable.length;
 
   const toggle = (c: DeviceContact) => {
-    const match = matches[c.id];
-    if (match && isKnown(match.userId)) return;
+    if (heldFor(c)) return;
     setSelected((prev) => {
       const next = { ...prev };
       if (next[c.id]) delete next[c.id];
@@ -184,6 +205,30 @@ export default function ConnectContactsScreen() {
       return contactToPerson(c, match?.userId);
     });
 
+  const onAddBack = async (c: DeviceContact) => {
+    if (busy || addingBackId) return;
+    const match = matches[c.id];
+    if (!match?.userId) return;
+    setAddingBackId(c.id);
+    setNotice('');
+    try {
+      const n = await confirmAddKnownPeople(peopleFromContacts([c]));
+      if (n > 0) {
+        setMatches((prev) => {
+          const current = prev[c.id];
+          if (!current) return prev;
+          return { ...prev, [c.id]: { ...current, addedYou: false } };
+        });
+        return;
+      }
+      const message = 'Could not add them back';
+      showToast(message);
+      setNotice(message);
+    } finally {
+      setAddingBackId(null);
+    }
+  };
+
   const onAddKnown = async () => {
     if (!selectedList.length || busy) return;
     const withPhoneOrMatch = selectedList.filter((c) => {
@@ -205,7 +250,7 @@ export default function ConnectContactsScreen() {
         router.dismissTo('/(tabs)');
         return;
       }
-      const message = 'Could not add to Known';
+      const message = 'Those contacts are already in Known or Circle';
       showToast(message);
       setNotice(message);
     } finally {
@@ -282,34 +327,73 @@ export default function ConnectContactsScreen() {
       ) : (
         <>
           <FlatList
-            data={filtered}
+            data={mainList}
             keyExtractor={(item) => item.id}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             contentContainerStyle={{ paddingBottom: insets.bottom + (selectedCount ? 108 : 40) }}
             ListHeaderComponent={
-              <Text style={styles.count}>
-                {filtered.length}
-                {onCircleCount ? ` · ${onCircleCount} on Circle` : ''}
-              </Text>
+              <View>
+                {addedYou.length ? (
+                  <View style={styles.addedBlock}>
+                    <Text style={styles.addedTitle}>Added you</Text>
+                    {addedYou.map((item) => {
+                      const saving = addingBackId === item.id;
+                      return (
+                        <View key={item.id} style={styles.addedRow}>
+                          <View style={styles.avatar}>
+                            <Text style={styles.avatarTxt}>
+                              {(item.firstName[0] || '?').toUpperCase()}
+                            </Text>
+                          </View>
+                          <Text style={styles.addedName} numberOfLines={1}>
+                            {item.name}
+                          </Text>
+                          <Pressable
+                            style={[styles.addBackBtn, (busy || !!addingBackId) && styles.addBackBtnOff]}
+                            onPress={() => void onAddBack(item)}
+                            disabled={busy || !!addingBackId}
+                          >
+                            <Text style={styles.addBackTxt}>{saving ? 'Adding…' : 'Add back'}</Text>
+                          </Pressable>
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+                <Text style={styles.count}>
+                  {filtered.length}
+                  {onCircleCount ? ` · ${onCircleCount} on Circle` : ''}
+                </Text>
+              </View>
             }
             renderItem={({ item }) => {
               const match = matches[item.id];
-              const already = match ? isKnown(match.userId) : false;
+              const held = heldFor(item);
               const onApp = Boolean(match);
               const isOn = !!selected[item.id];
+              const meta =
+                held === 'self'
+                  ? 'You'
+                  : held === 'circle'
+                    ? 'Circle'
+                    : held === 'known'
+                      ? 'Known'
+                      : onApp
+                        ? 'On Circle'
+                        : '';
               return (
                 <Pressable
-                  style={[styles.row, isOn && styles.rowOn]}
+                  style={[styles.row, isOn && styles.rowOn, held && styles.rowHeld]}
                   onPress={() => toggle(item)}
-                  disabled={already}
+                  disabled={!!held}
                 >
-                  <View style={[styles.check, isOn && styles.checkOn, already && styles.checkDone]}>
-                    {already || isOn ? (
+                  <View style={[styles.check, isOn && styles.checkOn, held && styles.checkDone]}>
+                    {held || isOn ? (
                       <Ionicons
                         name="checkmark"
                         size={14}
-                        color={already ? Colors.textMuted : Colors.bg}
+                        color={held ? Colors.textMuted : Colors.bg}
                       />
                     ) : null}
                   </View>
@@ -319,27 +403,27 @@ export default function ConnectContactsScreen() {
                     </Text>
                   </View>
                   <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.name} numberOfLines={1}>
+                    <Text style={[styles.name, held && styles.nameHeld]} numberOfLines={1}>
                       {item.name}
                     </Text>
-                    {already || onApp ? (
-                      <Text style={styles.meta}>{already ? 'Known' : 'On Circle'}</Text>
-                    ) : null}
+                    {meta ? <Text style={styles.meta}>{meta}</Text> : null}
                   </View>
                 </Pressable>
               );
             }}
             ListEmptyComponent={
-              <View style={styles.empty}>
-                <Text style={styles.emptyTitle}>
-                  {limitedEmpty ? 'Choose contacts to share' : 'No contacts found'}
-                </Text>
-                {limitedEmpty ? (
-                  <PrimaryButton title="Share contacts" onPress={() => void onShareMoreContacts()} />
-                ) : (
-                  <PrimaryButton title="Try again" onPress={() => void refresh()} />
-                )}
-              </View>
+              addedYou.length ? undefined : (
+                <View style={styles.empty}>
+                  <Text style={styles.emptyTitle}>
+                    {limitedEmpty ? 'Choose contacts to share' : 'No contacts found'}
+                  </Text>
+                  {limitedEmpty ? (
+                    <PrimaryButton title="Share contacts" onPress={() => void onShareMoreContacts()} />
+                  ) : (
+                    <PrimaryButton title="Try again" onPress={() => void refresh()} />
+                  )}
+                </View>
+              )
             }
           />
 
@@ -396,6 +480,30 @@ const styles = StyleSheet.create({
   },
   searchInput: { flex: 1, color: Colors.text, fontSize: 15 },
   count: { color: Colors.textMuted, fontSize: 12, marginBottom: 6, marginTop: 8 },
+  addedBlock: { marginTop: 10, marginBottom: 4 },
+  addedTitle: {
+    color: Colors.text,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 13,
+    marginBottom: 4,
+  },
+  addedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 11,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.border,
+  },
+  addedName: { flex: 1, minWidth: 0, color: Colors.text, fontSize: 15, fontFamily: Fonts.sansSemi },
+  addBackBtn: {
+    borderRadius: Radii.full,
+    backgroundColor: Colors.accent,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  addBackBtnOff: { opacity: 0.55 },
+  addBackTxt: { color: Colors.bg, fontFamily: Fonts.sansBold, fontSize: 13 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -406,6 +514,9 @@ const styles = StyleSheet.create({
   },
   rowOn: {
     backgroundColor: 'rgba(214,180,119,0.06)',
+  },
+  rowHeld: {
+    opacity: 0.55,
   },
   check: {
     width: 22,
@@ -434,6 +545,7 @@ const styles = StyleSheet.create({
   },
   avatarTxt: { color: Colors.accent, fontFamily: Fonts.sansBold, fontSize: 13 },
   name: { color: Colors.text, fontSize: 15, fontFamily: Fonts.sansSemi },
+  nameHeld: { color: Colors.textMuted },
   meta: { color: Colors.textMuted, fontSize: 11, marginTop: 1 },
   empty: { marginTop: 40, gap: 10, alignItems: 'center', paddingHorizontal: 12 },
   emptyTitle: { color: Colors.text, fontSize: 17, fontFamily: Fonts.sansSemi },

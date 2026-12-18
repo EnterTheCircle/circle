@@ -31,6 +31,7 @@ import { useApp } from '@/context/AppContext';
 import {
   allowsIntroRequests,
   allowsMakingIntros,
+  askIntroToMessageTip,
   canMessagePerson,
   canRequestIntroTo,
   eligibleIntroBridges,
@@ -50,7 +51,6 @@ export default function CircleWeb() {
     rememberPerson,
     requestIntro,
     profile,
-    startTour,
     demoMode,
     isAppFounder,
     networkFirst,
@@ -156,14 +156,8 @@ export default function CircleWeb() {
               <Text style={styles.tipBody}>
                 The center is you. The inner ring is people in your circle. The next ring is everyone you can meet through them. Use + and − to zoom.
               </Text>
-              <Pressable
-                onPress={() => {
-                  setHelpOpen(false);
-                  startTour();
-                }}
-                style={styles.tipBtn}
-              >
-                <Text style={styles.tipLink}>Walk through the app</Text>
+              <Pressable onPress={() => setHelpOpen(false)} style={styles.tipBtn}>
+                <Text style={styles.tipLink}>Got it</Text>
               </Pressable>
             </View>
           ) : null}
@@ -330,6 +324,22 @@ export default function CircleWeb() {
                           })
                         }
                       />
+                    ) : !isGhostToSecond(preview) &&
+                      preview.degree > 1 &&
+                      shouldShowAskIntro(preview.id, notes) &&
+                      allowsIntroRequests(preview) &&
+                      (eligibleIntroBridges(preview).length > 0 ||
+                        !!pendingIntroAsk(preview.id, intros)) ? (
+                      <PrimaryButton
+                        title="Message"
+                        muted
+                        onPress={() =>
+                          showToast(
+                            askIntroToMessageTip(preview.firstName || preview.name),
+                            { tone: 'warm' }
+                          )
+                        }
+                      />
                     ) : null}
                     {!isGhostToSecond(preview) ? (
                       <PrimaryButton
@@ -483,8 +493,8 @@ export default function CircleWeb() {
       <IntroNoteSheet
         visible={!!introAsk}
         title={`Get introduced to ${introAsk?.personName || 'them'}`}
-        body="Optional short note for your bridge — or send without one."
-        placeholder="e.g. Looking to learn about their work"
+        body="Add a short note, or send without one."
+        placeholder="Optional note"
         confirmLabel="Send with note"
         skipLabel="Send without a note"
         onClose={() => setIntroAsk(null)}
