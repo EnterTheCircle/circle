@@ -26,7 +26,7 @@ import { OPEN_TO_DEFAULT } from '@/lib/openTo';
 import { LIMITS, derivedInitials, nameNeedsInitials } from '@/lib/inputLimits';
 import { validateProfileFields } from '@/lib/profileFields';
 import { DobField } from '@/components/DobField';
-import { filterUsLocations, isKnownUsLocation } from '@/lib/usLocations';
+import { isKnownUsLocation, resolveUsCityLabel } from '@/lib/usLocations';
 import { validateDobIso } from '@/lib/dob';
 
 const INTEREST_CHIPS = [
@@ -65,22 +65,14 @@ function splitName(full: string) {
 
 function cityFromGeocode(places: Location.LocationGeocodedAddress[]): string | null {
   for (const p of places) {
-    const city = (p.city || p.subregion || '').trim();
-    const region = (p.region || '').trim();
-    if (city && region) {
-      const labeled = `${city}, ${region}`;
-      if (isKnownUsLocation(labeled)) return labeled;
-      const hit = filterUsLocations(labeled, 1)[0];
-      if (hit) return hit;
-    }
-    if (city) {
-      const hit = filterUsLocations(city, 1)[0];
-      if (hit) return hit;
-    }
-    if (region) {
-      const hit = filterUsLocations(region, 1)[0];
-      if (hit) return hit;
-    }
+    const hit = resolveUsCityLabel({
+      city: p.city,
+      subregion: p.subregion,
+      district: (p as { district?: string }).district,
+      region: p.region,
+      postalCode: p.postalCode,
+    });
+    if (hit) return hit;
   }
   return null;
 }
@@ -154,17 +146,31 @@ export default function SetupProfileScreen() {
     setLocBusy(true);
     setFormError('');
     try {
+      const services = await Location.hasServicesEnabledAsync().catch(() => true);
+      if (!services) {
+        setFormError('Location is off — turn it on, or type your city below.');
+        return;
+      }
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
         setFormError('Location permission denied — pick a city below.');
         return;
       }
-      const pos = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      });
+      let coords = (
+        await Location.getLastKnownPositionAsync({
+          maxAge: 1000 * 60 * 30,
+          requiredAccuracy: 5000,
+        })
+      )?.coords;
+      if (!coords) {
+        const pos = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+        coords = pos.coords;
+      }
       const places = await Location.reverseGeocodeAsync({
-        latitude: pos.coords.latitude,
-        longitude: pos.coords.longitude,
+        latitude: coords.latitude,
+        longitude: coords.longitude,
       });
       const matched = cityFromGeocode(places);
       if (!matched) {
@@ -173,8 +179,13 @@ export default function SetupProfileScreen() {
       }
       setLocation(matched);
       showToast(`Based in ${matched}`, { tone: 'warm' });
-    } catch {
-      setFormError('Couldn’t read location — type your city below.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/not available|unavailable|ExponentLocation/i.test(msg)) {
+        setFormError('Location needs a fresh app build — type your city below for now.');
+      } else {
+        setFormError('Couldn’t read location — type your city below.');
+      }
     } finally {
       setLocBusy(false);
     }

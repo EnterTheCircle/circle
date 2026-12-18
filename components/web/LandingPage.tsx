@@ -322,13 +322,13 @@ export default function LandingPage() {
         // Hydrate is best-effort; local profile stays as-is.
       }
     } else {
+      // Name + city only — profession/company wait for setup-profile so we
+      // never toast “Profession is required” right after OTP.
+      const cityTrim = city.trim();
       updateProfile({
         name: displayName,
         photo: photo || defaultAvatar(displayName),
-        location: city.trim(),
-        profession: profession.trim(),
-        company: company.trim(),
-        interests,
+        ...(cityTrim ? { location: cityTrim } : {}),
         languages: languages.length ? languages : ['English'],
       });
       await AsyncStorage.removeItem('circle.guide.v2');

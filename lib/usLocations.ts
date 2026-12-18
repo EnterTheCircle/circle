@@ -16,6 +16,59 @@ function norm(s: string) {
   return s.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+/** Map "New York" / "NY" / "New York State" → "NY". */
+export function usRegionToAbbr(region?: string | null): string | null {
+  if (!region?.trim()) return null;
+  const raw = region.trim();
+  if (/^[A-Z]{2}$/i.test(raw)) {
+    const abbr = raw.toUpperCase();
+    return STATES.some((s) => s.abbr === abbr) ? abbr : null;
+  }
+  const n = norm(raw.replace(/\s+state$/i, ''));
+  const hit = STATES.find(
+    (s) => s.abbr.toLowerCase() === n || norm(s.name) === n || norm(s.label) === n
+  );
+  return hit?.abbr || null;
+}
+
+/**
+ * Best US city label from reverse-geocode parts.
+ * Prefers exact catalog hits like "Brooklyn, NY".
+ */
+export function resolveUsCityLabel(parts: {
+  city?: string | null;
+  subregion?: string | null;
+  district?: string | null;
+  region?: string | null;
+  postalCode?: string | null;
+}): string | null {
+  const city = (parts.city || parts.subregion || parts.district || '').trim();
+  const abbr = usRegionToAbbr(parts.region);
+  if (city && abbr) {
+    const labeled = `${city}, ${abbr}`;
+    if (isKnownUsLocation(labeled)) return labeled;
+    const hits = filterUsLocations(`${city}, ${abbr}`, 5);
+    const preferred =
+      hits.find((h) => h.endsWith(`, ${abbr}`) && norm(h).includes(norm(city))) ||
+      hits.find((h) => h.endsWith(`, ${abbr}`)) ||
+      hits[0];
+    if (preferred) return preferred;
+  }
+  if (city) {
+    const hits = filterUsLocations(city, 5);
+    if (abbr) {
+      const withAbbr = hits.find((h) => h.endsWith(`, ${abbr}`));
+      if (withAbbr) return withAbbr;
+    }
+    if (hits[0]) return hits[0];
+  }
+  if (abbr) {
+    const state = STATES.find((s) => s.abbr === abbr);
+    if (state) return state.label;
+  }
+  return null;
+}
+
 /** Ranked typeahead matches for a query (US states + cities only). */
 export function filterUsLocations(query: string, limit = 12): string[] {
   const q = norm(query);

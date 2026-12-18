@@ -127,7 +127,21 @@ export function WelcomeOverlay({
         </View>
         <Text style={styles.eyebrow}>Welcome</Text>
         <Text style={styles.name}>{name}</Text>
-        <Text style={styles.lead}>Add five people you actually know. That’s the start.</Text>
+        <Text style={styles.lead}>Three ways people join your world</Text>
+        <View style={styles.welcomeWays}>
+          <View style={styles.welcomeWay}>
+            <Text style={styles.welcomeWayTitle}>Known</Text>
+            <Text style={styles.welcomeWayBody}>Both add → Circle</Text>
+          </View>
+          <View style={styles.welcomeWay}>
+            <Text style={styles.welcomeWayTitle}>Circle</Text>
+            <Text style={styles.welcomeWayBody}>QR · phrase in person</Text>
+          </View>
+          <View style={styles.welcomeWay}>
+            <Text style={styles.welcomeWayTitle}>Pulse</Text>
+            <Text style={styles.welcomeWayBody}>Message without intro</Text>
+          </View>
+        </View>
         <Pressable
           style={({ pressed }) => [styles.primary, pressed && { opacity: 0.88 }]}
           onPress={onSkip}
@@ -136,7 +150,7 @@ export function WelcomeOverlay({
           <Text style={styles.primaryTxt}>Got it</Text>
         </Pressable>
         <Pressable style={styles.ghost} onPress={onTour} hitSlop={10}>
-          <Text style={styles.ghostTxt}>Optional tips</Text>
+          <Text style={styles.ghostTxt}>See the orbit tips</Text>
         </Pressable>
       </Animated.View>
     </View>
@@ -284,8 +298,38 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     textAlign: 'center',
     marginTop: 8,
-    marginBottom: 18,
+    marginBottom: 14,
     maxWidth: 300,
+  },
+  welcomeWays: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 18,
+    alignSelf: 'stretch',
+  },
+  welcomeWay: {
+    flex: 1,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.35)',
+    backgroundColor: 'rgba(214,180,119,0.08)',
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+  },
+  welcomeWayTitle: {
+    color: Colors.accent,
+    fontFamily: Fonts.sansBold,
+    fontSize: 11,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    marginBottom: 4,
+  },
+  welcomeWayBody: {
+    color: Colors.textSecondary,
+    fontSize: 11,
+    lineHeight: 14,
+    textAlign: 'center',
   },
   primary: {
     backgroundColor: Colors.accentStrong,

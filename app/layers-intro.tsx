@@ -10,8 +10,7 @@ import { useApp } from '@/context/AppContext';
 import { ORBIT_LAYER_RING } from '@/lib/orbitVisual';
 
 /**
- * First screen after profile setup: Known vs Circle vs Pulse link,
- * then a short pre-orbit reveal before tabs.
+ * After profile setup: Known / Circle / Pulse, then pre-orbit reveal.
  */
 export default function LayersIntroScreen() {
   const insets = useSafeAreaInsets();
@@ -144,29 +143,26 @@ export default function LayersIntroScreen() {
       </View>
 
       <Text style={styles.title}>Three ways to add</Text>
-      <Text style={styles.lead}>
-        Add contacts as Known — when you both add each other, you’re in Circle. Or connect in
-        person. A Pulse link lets people message you without Circle or an intro.
-      </Text>
+      <Text style={styles.lead}>Known · Circle · Pulse — tap + anytime</Text>
 
       <View style={styles.list}>
         <Way
           color={Colors.accent}
           icon="people-outline"
           title="Known"
-          body="Add contacts you know. When they add you back, you’re both in Circle."
+          body="Both add → you’re in Circle"
         />
         <Way
           color={ORBIT_LAYER_RING.circle}
-          icon="planet-outline"
+          icon="qr-code-outline"
           title="Circle"
-          body="Not both in Known yet? Meet in person with phrase or QR."
+          body="Meet in person · QR or phrase"
         />
         <Way
           color={Colors.cyan}
           icon="link-outline"
           title="Pulse link"
-          body="Let people message you without Circle or an intro."
+          body="Message without Circle or intro"
         />
       </View>
 
@@ -177,7 +173,7 @@ export default function LayersIntroScreen() {
         disabled={busy}
       />
       <Pressable onPress={() => void startReveal()} disabled={busy} style={styles.skip} hitSlop={10}>
-        <Text style={styles.skipTxt}>Continue without adding anyone</Text>
+        <Text style={styles.skipTxt}>Skip for now</Text>
       </Pressable>
     </View>
   );
@@ -217,13 +213,12 @@ const styles = StyleSheet.create({
   title: {
     ...Typography.hero,
     fontSize: 28,
-    marginBottom: 8,
+    marginBottom: 6,
   },
   lead: {
     ...Typography.bodySm,
     color: Colors.textSecondary,
     marginBottom: 22,
-    maxWidth: 360,
   },
   list: {
     gap: 12,
@@ -236,7 +231,7 @@ const styles = StyleSheet.create({
   },
   way: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     gap: 12,
   },
   wayIcon: {
@@ -251,7 +246,7 @@ const styles = StyleSheet.create({
     color: Colors.text,
     fontFamily: Fonts.sansSemi,
     fontSize: 16,
-    marginBottom: 3,
+    marginBottom: 2,
   },
   wayBody: {
     color: Colors.textMuted,

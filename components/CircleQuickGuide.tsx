@@ -10,28 +10,22 @@ import {
 } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors, Fonts, Radii } from '@/constants/theme';
 import { ORBIT_LAYER_RING } from '@/lib/orbitVisual';
-import { useApp } from '@/context/AppContext';
 
 const NATIVE = Platform.OS !== 'web';
 
 /**
- * ? overlay on Orbit — keeps the constellation visible underneath.
- * Page 1: Circle / Known / You.
- * Page 2: How Known → Circle (visual).
- * Page 3: Discover / Intros / Profile / Add.
+ * ? walkthrough — visual orbit + Known/Circle/Pulse + tabs.
+ * Less copy, more pointing at what you see.
  */
 export function CircleQuickGuide({ onClose }: { onClose: () => void }) {
-  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const { firstMutualLanded, demoMode } = useApp();
-  const simple = !demoMode && !firstMutualLanded;
   const [page, setPage] = useState(0);
   const [fade] = useState(() => new Animated.Value(1));
   const cardW = Math.min(width - 28, 392);
-  const last = simple ? 1 : 2;
+  const last = 2;
+  const kickers = ['Orbit', 'Add', 'Go'] as const;
 
   const go = (next: number) => {
     Animated.timing(fade, { toValue: 0, duration: 100, useNativeDriver: NATIVE }).start(() => {
@@ -39,8 +33,6 @@ export function CircleQuickGuide({ onClose }: { onClose: () => void }) {
       Animated.timing(fade, { toValue: 1, duration: 140, useNativeDriver: NATIVE }).start();
     });
   };
-
-  const kickers = simple ? (['People', 'Orbit'] as const) : (['Orbit', 'Connect', 'Tabs'] as const);
 
   return (
     <View style={styles.layer} pointerEvents="box-none">
@@ -51,7 +43,7 @@ export function CircleQuickGuide({ onClose }: { onClose: () => void }) {
           styles.cardWrap,
           {
             width: cardW,
-            bottom: Math.max(insets.bottom, 10) + 96,
+            bottom: 110,
           },
         ]}
         pointerEvents="box-none"
@@ -62,7 +54,7 @@ export function CircleQuickGuide({ onClose }: { onClose: () => void }) {
             <View style={styles.top}>
               <Text style={styles.kicker}>{kickers[page]}</Text>
               <View style={styles.dots}>
-                {(simple ? [0, 1] : [0, 1, 2]).map((i) => (
+                {[0, 1, 2].map((i) => (
                   <Pressable key={i} onPress={() => go(i)} hitSlop={8}>
                     <View style={[styles.dot, page === i && styles.dotOn]} />
                   </Pressable>
@@ -74,11 +66,9 @@ export function CircleQuickGuide({ onClose }: { onClose: () => void }) {
             </View>
 
             <Animated.View style={{ opacity: fade }}>
-              {simple && page === 0 ? <FirstPeopleExplain /> : null}
-              {simple && page === 1 ? <FirstOrbitExplain /> : null}
-              {!simple && page === 0 ? <OrbitExplain /> : null}
-              {!simple && page === 1 ? <ConnectExplain /> : null}
-              {!simple && page === 2 ? <TabsExplain /> : null}
+              {page === 0 ? <OrbitExplain /> : null}
+              {page === 1 ? <ConnectExplain /> : null}
+              {page === 2 ? <TabsExplain /> : null}
             </Animated.View>
 
             <View style={styles.actions}>
@@ -105,35 +95,62 @@ export function CircleQuickGuide({ onClose }: { onClose: () => void }) {
   );
 }
 
-function FirstPeopleExplain() {
+/** Mini “full Circle” diagram with callouts — You / green Circle / dashed Known / glowing +. */
+function OrbitDiagram({ highlight }: { highlight?: 'you' | 'circle' | 'known' | 'plus' }) {
   return (
-    <View>
-      <Text style={styles.title}>Three ways to add</Text>
-      <Text style={styles.sub}>Tap + anytime — pick the path that fits.</Text>
-      <Row
-        ring="known"
-        title="Known"
-        body="Add contacts you know. When you both add each other, you’re in Circle."
-      />
-      <Row
-        ring="circle"
-        title="Circle"
-        body="Not both in Known yet? Connect in person with phrase or QR."
-      />
-      <Row
-        ring="you"
-        title="Pulse link"
-        body="Let people message you without Circle or an intro."
-      />
+    <View style={styles.diagram}>
+      <View style={styles.orbitStage}>
+        <View style={styles.orbitRing} />
+        <View style={[styles.orbitNode, styles.orbitYou, highlight === 'you' && styles.calloutOn]}>
+          <Text style={styles.orbitYouTxt}>You</Text>
+        </View>
+        <View style={[styles.orbitNode, styles.orbitCircle, styles.posNE, highlight === 'circle' && styles.calloutOn]} />
+        <View style={[styles.orbitNode, styles.orbitCircle, styles.posNW]} />
+        <View style={[styles.orbitNode, styles.orbitKnown, styles.posSE, highlight === 'known' && styles.calloutOn]} />
+        <View style={[styles.orbitNode, styles.orbitPlus, styles.posSW, highlight === 'plus' && styles.calloutOn]}>
+          <Text style={styles.orbitPlusTxt}>+</Text>
+        </View>
+        {highlight === 'you' ? <Callout style={styles.callYou} text="You" /> : null}
+        {highlight === 'circle' ? <Callout style={styles.callCircle} text="Circle" /> : null}
+        {highlight === 'known' ? <Callout style={styles.callKnown} text="Known" /> : null}
+        {highlight === 'plus' ? <Callout style={styles.callPlus} text="Add" /> : null}
+      </View>
+      <View style={styles.legendRow}>
+        <LegendDot color={ORBIT_LAYER_RING.circle} label="Circle" />
+        <LegendDot color={ORBIT_LAYER_RING.known} label="Known" dashed />
+        <LegendDot color={Colors.accent} label="You" />
+      </View>
     </View>
   );
 }
 
-function FirstOrbitExplain() {
+function Callout({ text, style }: { text: string; style?: object }) {
   return (
-    <View>
-      <Text style={styles.title}>See your orbit</Text>
-      <Text style={styles.sub}>People you add show up around you.</Text>
+    <View style={[styles.callout, style]}>
+      <Text style={styles.calloutTxt}>{text}</Text>
+    </View>
+  );
+}
+
+function LegendDot({
+  color,
+  label,
+  dashed,
+}: {
+  color: string;
+  label: string;
+  dashed?: boolean;
+}) {
+  return (
+    <View style={styles.legendItem}>
+      <View
+        style={[
+          styles.legendDot,
+          { borderColor: color },
+          dashed && { borderStyle: 'dashed' as const, borderWidth: 1.5 },
+        ]}
+      />
+      <Text style={styles.legendTxt}>{label}</Text>
     </View>
   );
 }
@@ -142,45 +159,33 @@ function OrbitExplain() {
   return (
     <View>
       <Text style={styles.title}>Your orbit</Text>
-      <Text style={styles.sub}>What the rings mean</Text>
-
-      <Row
-        ring="circle"
-        title="Circle"
-        body="People you’re both connected with. Solid green. Intros start here."
-      />
-      <Row
-        ring="known"
-        title="Known"
-        body="People you’ve added from contacts. Dimmer ring — not Circle yet."
-      />
-      <Row ring="you" title="You" body="Center of your orbit. Champagne gold." />
+      <Text style={styles.sub}>Tap anyone · empty + glows until you add</Text>
+      <OrbitDiagram highlight="plus" />
+      <View style={styles.pinRow}>
+        <Pin color={ORBIT_LAYER_RING.circle} title="Circle" line="Both connected" />
+        <Pin color={ORBIT_LAYER_RING.known} title="Known" line="Soft add · dashed" dashed />
+        <Pin color={Colors.accent} title="You" line="Center" />
+      </View>
     </View>
   );
 }
 
-/**
- * Visual: both in Known → Circle. In-person QR/phrase. Pulse for messaging.
- */
 function ConnectExplain() {
   return (
     <View>
-      <Text style={styles.title}>How adding works</Text>
-      <Text style={styles.sub}>Known · Circle · Pulse link</Text>
+      <Text style={styles.title}>Three ways to add</Text>
+      <Text style={styles.sub}>Known · Circle · Pulse</Text>
 
       <View style={[styles.scene, styles.sceneEasy]}>
         <View style={styles.sceneHead}>
           <View style={styles.easePillEasy}>
             <Text style={styles.easePillEasyTxt}>Known</Text>
           </View>
-          <Text style={styles.sceneLabel}>
-            You add them. They add you. You’re both in Circle.
-          </Text>
         </View>
         <View style={styles.sceneRow}>
           <MiniNode kind="known" label="You" />
           <View style={styles.sceneMid}>
-            <Ionicons name="swap-horizontal" size={15} color={Colors.accent} />
+            <Ionicons name="swap-horizontal" size={16} color={Colors.accent} />
             <Text style={styles.sceneChip}>Both add</Text>
             <Text style={styles.sceneHint}>→ Circle</Text>
           </View>
@@ -193,14 +198,11 @@ function ConnectExplain() {
           <View style={styles.easePillEasy}>
             <Text style={styles.easePillEasyTxt}>Circle</Text>
           </View>
-          <Text style={styles.sceneLabel}>
-            Haven’t both added each other in Known? Meet in person and scan QR.
-          </Text>
         </View>
         <View style={styles.sceneRow}>
           <MiniNode kind="alone" label="You" />
           <View style={styles.sceneMid}>
-            <Ionicons name="qr-code-outline" size={15} color={Colors.accent} />
+            <Ionicons name="qr-code-outline" size={16} color={Colors.accent} />
             <Text style={styles.sceneChip}>In person</Text>
             <Text style={styles.sceneHint}>QR · phrase</Text>
           </View>
@@ -213,9 +215,7 @@ function ConnectExplain() {
           <View style={styles.easePillEasy}>
             <Text style={styles.easePillEasyTxt}>Pulse link</Text>
           </View>
-          <Text style={styles.sceneLabel}>
-            Share so people can message you — no Circle or intro needed.
-          </Text>
+          <Text style={styles.sceneLabel}>Message without Circle or an intro</Text>
         </View>
       </View>
     </View>
@@ -225,30 +225,37 @@ function ConnectExplain() {
 function TabsExplain() {
   return (
     <View>
-      <Text style={styles.title}>Where to go</Text>
-      <Text style={styles.sub}>Bottom bar · plus to add</Text>
+      <Text style={styles.title}>Find your way</Text>
+      <Text style={styles.sub}>Swipe on Discover · + to add</Text>
+      <TabRow icon="compass-outline" title="Discover" body="Swipe right Message · left Ask" />
+      <TabRow icon="git-network-outline" title="Intros" body="Asks · Pulse · swipe to close" />
+      <TabRow icon="person-add-outline" title="Add +" body="Known · Circle · Pulse" accent />
+    </View>
+  );
+}
 
-      <TabRow
-        icon="compass-outline"
-        title="Discover"
-        body="Swipe right to Message or Connect · left to Ask for intro or Remove."
+function Pin({
+  color,
+  title,
+  line,
+  dashed,
+}: {
+  color: string;
+  title: string;
+  line: string;
+  dashed?: boolean;
+}) {
+  return (
+    <View style={styles.pin}>
+      <View
+        style={[
+          styles.pinDot,
+          { borderColor: color },
+          dashed && { borderStyle: 'dashed' as const, borderWidth: 1.5 },
+        ]}
       />
-      <TabRow
-        icon="git-network-outline"
-        title="Intros"
-        body="Asks and replies. Swipe Pulse chats left to close them."
-      />
-      <TabRow
-        icon="person-outline"
-        title="Profile"
-        body="Photo, Open to, privacy, settings."
-      />
-      <TabRow
-        icon="person-add-outline"
-        title="Add +"
-        body="Known from contacts · Circle via phrase or QR · Pulse link to message without Circle."
-        accent
-      />
+      <Text style={styles.pinTitle}>{title}</Text>
+      <Text style={styles.pinLine}>{line}</Text>
     </View>
   );
 }
@@ -271,33 +278,6 @@ function MiniNode({
         ]}
       />
       <Text style={styles.miniLabel}>{label}</Text>
-    </View>
-  );
-}
-
-function Row({
-  ring,
-  title,
-  body,
-}: {
-  ring: 'circle' | 'known' | 'you';
-  title: string;
-  body: string;
-}) {
-  return (
-    <View style={styles.row}>
-      <View
-        style={[
-          styles.ring,
-          ring === 'circle' && { borderColor: ORBIT_LAYER_RING.circle },
-          ring === 'known' && styles.ringKnown,
-          ring === 'you' && styles.ringYou,
-        ]}
-      />
-      <View style={styles.rowCopy}>
-        <Text style={styles.rowTitle}>{title}</Text>
-        <Text style={styles.rowBody}>{body}</Text>
-      </View>
     </View>
   );
 }
@@ -381,6 +361,136 @@ const styles = StyleSheet.create({
     marginTop: 2,
     marginBottom: 12,
   },
+  diagram: { marginBottom: 10 },
+  orbitStage: {
+    height: 148,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  orbitRing: {
+    position: 'absolute',
+    width: 118,
+    height: 118,
+    borderRadius: 59,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.22)',
+  },
+  orbitNode: {
+    position: 'absolute',
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  orbitYou: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderColor: Colors.accent,
+    backgroundColor: 'rgba(214,180,119,0.2)',
+  },
+  orbitYouTxt: {
+    color: Colors.accent,
+    fontFamily: Fonts.sansBold,
+    fontSize: 9,
+  },
+  orbitCircle: {
+    borderColor: ORBIT_LAYER_RING.circle,
+    backgroundColor: 'rgba(52,211,153,0.2)',
+  },
+  orbitKnown: {
+    borderColor: ORBIT_LAYER_RING.known,
+    borderStyle: 'dashed',
+    borderWidth: 1.5,
+    backgroundColor: 'transparent',
+  },
+  orbitPlus: {
+    borderColor: Colors.accent,
+    borderStyle: 'dashed',
+    borderWidth: 1.5,
+    backgroundColor: 'rgba(214,180,119,0.12)',
+  },
+  orbitPlusTxt: {
+    color: Colors.accent,
+    fontFamily: Fonts.sansBold,
+    fontSize: 14,
+    marginTop: -1,
+  },
+  posNE: { top: 18, right: 54 },
+  posNW: { top: 28, left: 48 },
+  posSE: { bottom: 22, right: 48 },
+  posSW: { bottom: 18, left: 52 },
+  calloutOn: {
+    shadowColor: Colors.accent,
+    shadowOpacity: 0.7,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 0 },
+    transform: [{ scale: 1.08 }],
+  },
+  callout: {
+    position: 'absolute',
+    backgroundColor: Colors.accent,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  calloutTxt: {
+    color: Colors.bg,
+    fontFamily: Fonts.sansBold,
+    fontSize: 10,
+    letterSpacing: 0.3,
+  },
+  callYou: { top: 52, right: 18 },
+  callCircle: { top: 8, right: 24 },
+  callKnown: { bottom: 8, right: 20 },
+  callPlus: { bottom: 6, left: 20 },
+  legendRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 14,
+  },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  legendDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 2,
+  },
+  legendTxt: {
+    color: Colors.textMuted,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 10,
+  },
+  pinRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  pin: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 3,
+    paddingVertical: 6,
+  },
+  pinDot: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 2,
+    marginBottom: 2,
+  },
+  pinTitle: {
+    color: Colors.text,
+    fontFamily: Fonts.sansSemi,
+    fontSize: 12,
+  },
+  pinLine: {
+    color: Colors.textMuted,
+    fontSize: 10,
+    textAlign: 'center',
+  },
   scene: {
     borderRadius: 16,
     borderWidth: 1,
@@ -388,7 +498,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.04)',
     paddingVertical: 10,
     paddingHorizontal: 12,
-    marginBottom: 10,
+    marginBottom: 8,
     alignItems: 'center',
   },
   sceneEasy: {
@@ -398,7 +508,7 @@ const styles = StyleSheet.create({
   sceneHead: {
     alignItems: 'center',
     gap: 4,
-    marginBottom: 8,
+    marginBottom: 6,
   },
   easePillEasy: {
     backgroundColor: Colors.accent,
@@ -417,7 +527,6 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     fontFamily: Fonts.sansSemi,
     fontSize: 11,
-    letterSpacing: 0.2,
     textAlign: 'center',
   },
   sceneRow: {
@@ -429,7 +538,7 @@ const styles = StyleSheet.create({
   sceneMid: {
     alignItems: 'center',
     gap: 3,
-    minWidth: 118,
+    minWidth: 100,
   },
   sceneChip: {
     color: Colors.accent,
@@ -476,26 +585,6 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingVertical: 8,
   },
-  ring: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 2.2,
-    marginTop: 2,
-    backgroundColor: 'transparent',
-  },
-  ringKnown: {
-    borderColor: ORBIT_LAYER_RING.known,
-    borderStyle: 'dashed',
-    borderWidth: 1.5,
-  },
-  ringYou: {
-    borderColor: Colors.accent,
-    shadowColor: Colors.accent,
-    shadowOpacity: 0.65,
-    shadowRadius: 5,
-    shadowOffset: { width: 0, height: 0 },
-  },
   tabIcon: {
     width: 28,
     height: 28,
@@ -503,7 +592,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: Colors.accentSoft,
-    marginTop: 0,
   },
   tabIconAccent: {
     backgroundColor: Colors.accent,
