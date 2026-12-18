@@ -644,18 +644,8 @@ app.delete('/me/circle/:personId', async (req, res) => {
     if (!personId || personId === user.id) {
       return res.status(400).json({ ok: false, error: 'Cannot remove that person.' });
     }
-    const wasLinked = await areConnected(user.id, personId);
+    // Removal is silent: the other person is never notified.
     await unlinkUsers(user.id, personId);
-    if (wasLinked) {
-      const myLabel = givenName(user.name) || 'Someone';
-      await insertNotification({
-        userId: personId,
-        title: 'Circle updated',
-        body: `${myLabel} removed the Circle connection.`,
-        personId: user.id,
-        action: 'connect',
-      }).catch(() => {});
-    }
     res.json({ ok: true });
   } catch (err) {
     console.error(err);
