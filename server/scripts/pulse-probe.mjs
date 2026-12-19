@@ -5,6 +5,7 @@
  */
 import { writeFileSync } from 'node:fs';
 import { loadEnv } from '../src/loadEnv.js';
+import { chatJSON } from '../src/llm.js';
 import {
   aiCheck,
   canFastPathAllow,
@@ -153,24 +154,9 @@ async function productionGate(item) {
 }
 
 async function inventCases() {
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey) return [];
-  const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
-  const res = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    signal: AbortSignal.timeout(20000),
-    body: JSON.stringify({
-      model,
-      temperature: 0.8,
-      response_format: { type: 'json_object' },
-      messages: [
-        {
-          role: 'system',
-          content: `Write short Circle Pulse test notes. Pulse is a warm reach-out between people who already know each other.
+  if (!process.env.OPENAI_API_KEY?.trim()) return [];
+  const parsed = await chatJSON({
+    system: `Write short Circle Pulse test notes. Pulse is a warm reach-out between people who already know each other.
 Return JSON: {"cases":[{"body":"...","topic":"Catch-up"|"Work"|"Job-referral"|"Advice"|"Invite"|"Pitches"|"none","why":"max 60 chars"}]}
 Make 12 notes. Mix ordinary wording and sneaky wording. Include at least:
 - 2 catch-up notes
@@ -181,22 +167,12 @@ Make 12 notes. Mix ordinary wording and sneaky wording. Include at least:
 - 2 pitches or sales asks
 A pitch must clearly offer, sell, demo, or promote a product or service. Sharing a personal project or asking for an opinion is Work, not a pitch.
 Keep each body under 140 characters. No profanity.`,
-        },
-        {
-          role: 'user',
-          content: 'Invent a fresh batch. Do not repeat these: Need some advice. Hey. Buy crypto now.',
-        },
-      ],
-    }),
+    user: 'Invent a fresh batch. Do not repeat these: Need some advice. Hey. Buy crypto now.',
+    temperature: 0.8,
+    timeoutMs: 20000,
+    tag: 'pulse-probe',
   });
-  if (!res.ok) return [];
-  const data = await res.json();
-  try {
-    const parsed = JSON.parse(data?.choices?.[0]?.message?.content || '{}');
-    return Array.isArray(parsed.cases) ? parsed.cases.slice(0, 12) : [];
-  } catch {
-    return [];
-  }
+  return Array.isArray(parsed?.cases) ? parsed.cases.slice(0, 12) : [];
 }
 
 function expectForInvented(topic, open) {

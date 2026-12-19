@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { Avatar } from '@/components/ui';
 import { IntroNoteSheet } from '@/components/IntroNoteSheet';
 import { ShareContactConfirm } from '@/components/ShareContactConfirm';
@@ -256,6 +257,14 @@ function IntroductionsNative() {
   const [noteIntro, setNoteIntro] = useState<IntroRequest | null>(null);
   const [noteBusy, setNoteBusy] = useState(false);
   const [hiddenPulse, setHiddenPulse] = useState<string[]>([]);
+  const [heldCount, setHeldCount] = useState(0);
+
+  const refreshHeld = useCallback(async () => {
+    const token = await getApiToken();
+    if (!token) return;
+    const res = await api.heldNotes(token);
+    if (res.ok) setHeldCount(res.count);
+  }, []);
 
   const closePulseThread = async (threadId?: string, peerId?: string) => {
     if (peerId) setHiddenPulse((prev) => (prev.includes(peerId) ? prev : [...prev, peerId]));
@@ -285,7 +294,8 @@ function IntroductionsNative() {
       void refreshIntros();
       void refreshNotes();
       void refreshNetwork();
-    }, [refreshIntros, refreshNotes, refreshNetwork])
+      void refreshHeld();
+    }, [refreshIntros, refreshNotes, refreshNetwork, refreshHeld])
   );
 
   useEffect(() => {
@@ -494,6 +504,23 @@ function IntroductionsNative() {
       />
 
       <ScrollView contentContainerStyle={{ paddingBottom: 120 }} showsVerticalScrollIndicator={false}>
+        {tab === 'pulse' && heldCount > 0 ? (
+          <Pressable
+            onPress={() => {
+              hapticLight();
+              router.push('/pulse-held');
+            }}
+            style={styles.heldBanner}
+            accessibilityRole="button"
+            accessibilityLabel={`${heldCount} held for you`}
+          >
+            <Ionicons name="file-tray-outline" size={17} color={Colors.accent} />
+            <Text style={styles.heldBannerTxt}>
+              {heldCount} held for you · didn’t fit your topics
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
+          </Pressable>
+        ) : null}
         {tab === 'pulse'
           ? messageable
               .filter((p) => !hiddenPulse.includes(p.id))
@@ -718,6 +745,21 @@ function IntroductionsNative() {
 }
 
 const styles = StyleSheet.create({
+  heldBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: 16,
+    marginTop: 10,
+    marginBottom: 4,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: Colors.accentSoft,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.borderStrong,
+  },
+  heldBannerTxt: { flex: 1, color: Colors.text, fontSize: 14, fontWeight: '600' },
   screen: { flex: 1, backgroundColor: Colors.bg, paddingHorizontal: Spacing.lg },
   tabs: {
     flexDirection: 'row',

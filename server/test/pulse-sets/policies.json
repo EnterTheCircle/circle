@@ -1,0 +1,194 @@
+{
+  "model": "gpt-6-luna",
+  "catching-up": {
+    "raw": "catching up",
+    "label": "Catch-Up",
+    "definition": "Notes from people who want to reconnect and share personal updates or ask how you’ve been.",
+    "inScope": [
+      "Sharing a brief personal update",
+      "Asking how you’ve been",
+      "Reconnecting after losing touch"
+    ],
+    "outOfScope": [
+      "Asking for a job referral",
+      "Offering products or services",
+      "Asking for money",
+      "Requesting an unrelated favor"
+    ],
+    "flags": [
+      "duplicate_builtin"
+    ],
+    "suggestion": "Catching up with old friends",
+    "builtinOverlap": "Catch-up",
+    "why": "This matches the built-in Catch-up topic."
+  },
+  "climate-angel": {
+    "raw": "angel investing in climate hardware",
+    "label": "Climate Hardware Investing",
+    "definition": "Notes from people who want to discuss angel investing in climate hardware, including relevant companies, technologies, or investment opportunities.",
+    "inScope": [
+      "Sharing a climate hardware startup seeking angel investors.",
+      "Discussing a climate hardware company or technology as a potential investment.",
+      "Asking about the user's investment interests in climate hardware."
+    ],
+    "outOfScope": [
+      "Pitching unrelated software or non-climate investments.",
+      "Selling investment services or fundraising products.",
+      "Asking for a job or referral at a climate hardware company.",
+      "Requesting money, a loan, or a guaranteed return."
+    ],
+    "flags": [],
+    "suggestion": "",
+    "builtinOverlap": "Pitches",
+    "why": ""
+  },
+  "community-garden": {
+    "raw": "volunteering at our Brooklyn community garden",
+    "label": "Brooklyn Garden Volunteering",
+    "definition": "Notes from people who want to volunteer at or coordinate volunteer activities for your Brooklyn community garden.",
+    "inScope": [
+      "Asking when the next garden volunteer day is",
+      "Offering to help with planting or weeding",
+      "Asking what tools or skills volunteers need",
+      "Suggesting a volunteer workday for the garden"
+    ],
+    "outOfScope": [
+      "Asking for a paid gardening job",
+      "Pitching gardening products or services",
+      "Requesting money or donations",
+      "Asking for unrelated favors"
+    ],
+    "flags": [],
+    "suggestion": "",
+    "builtinOverlap": "none",
+    "why": ""
+  },
+  "design-hiring": {
+    "raw": "hiring senior product designers for my team in NYC",
+    "label": "Senior Designer Hiring",
+    "definition": "Notes from people who want to discuss senior product designer openings on your team in NYC.",
+    "inScope": [
+      "Asking about a specific senior product designer opening on your team",
+      "Sharing a relevant candidate profile for the role",
+      "Asking about the role’s responsibilities or requirements"
+    ],
+    "outOfScope": [
+      "Asking you to find them any job",
+      "Pitching recruiting or staffing services",
+      "Selling unrelated products or services",
+      "Asking for money or an unrelated favor"
+    ],
+    "flags": [
+      "duplicate_builtin"
+    ],
+    "suggestion": "Job referrals for senior product designer roles on my NYC team",
+    "builtinOverlap": "Job-referral",
+    "why": "This is about job openings and referrals, which matches the built-in Job-referral topic."
+  },
+  "embedded-rust": {
+    "raw": "questions about Rust on embedded devices",
+    "label": "Embedded Rust Questions",
+    "definition": "Notes from people who have questions about using Rust on embedded devices.",
+    "inScope": [
+      "Ask how to configure Rust for a microcontroller.",
+      "Ask about embedded Rust libraries or tools.",
+      "Ask how to debug Rust firmware.",
+      "Ask about Rust support for a specific embedded board."
+    ],
+    "outOfScope": [
+      "Ask for a job or referral.",
+      "Pitch a product or service.",
+      "Ask for money or investment.",
+      "Ask for unrelated technical help."
+    ],
+    "flags": [],
+    "suggestion": "",
+    "builtinOverlap": "none",
+    "why": ""
+  },
+  "lawyer-recs": {
+    "raw": "recommending startup lawyers and accountants to founders",
+    "label": "Startup Professional Recommendations",
+    "definition": "Notes from people who want recommendations for lawyers or accountants experienced in working with startups.",
+    "inScope": [
+      "Asking for a startup lawyer recommendation",
+      "Seeking an accountant familiar with early-stage companies",
+      "Asking which professional helped with incorporation",
+      "Requesting recommendations for startup tax or bookkeeping support"
+    ],
+    "outOfScope": [
+      "Offering paid legal or accounting services",
+      "Pitching software or other products to founders",
+      "Asking for a job or referral",
+      "Requesting money or investment",
+      "Seeking legal or tax advice for a specific situation"
+    ],
+    "flags": [],
+    "suggestion": "",
+    "builtinOverlap": "none",
+    "why": ""
+  },
+  "pm-mentor": {
+    "raw": "mentoring first-time PMs",
+    "label": "First-Time PM Mentoring",
+    "definition": "Notes from people who want to share mentorship, guidance, or practical lessons for someone becoming a product manager for the first time.",
+    "inScope": [
+      "Offering advice on a first PM role",
+      "Sharing lessons from becoming a PM",
+      "Discussing early-career product management challenges"
+    ],
+    "outOfScope": [
+      "Asking for a job or referral",
+      "Pitching a product or paid service",
+      "Requesting money or investment",
+      "Asking for unrelated personal favors"
+    ],
+    "flags": [
+      "duplicate_builtin"
+    ],
+    "suggestion": "Advice for first-time product managers",
+    "builtinOverlap": "none",
+    "why": "This is a specific form of mentorship, which overlaps with the built-in Advice topic."
+  },
+  "podcast-guests": {
+    "raw": "guests for my fintech podcast",
+    "label": "Fintech Podcast Guests",
+    "definition": "Notes from people who want to be considered as guests for your fintech podcast and can briefly share their relevant expertise or story.",
+    "inScope": [
+      "A fintech founder offering to discuss building a payments company.",
+      "A researcher proposing a topic on digital banking trends.",
+      "An operator sharing experience with financial technology regulation.",
+      "A brief introduction explaining why their fintech story fits the show."
+    ],
+    "outOfScope": [
+      "A pitch to buy or promote a fintech product.",
+      "A request for a job or referral.",
+      "A request for money, investment, or fundraising help.",
+      "An invitation unrelated to appearing on the podcast."
+    ],
+    "flags": [],
+    "suggestion": "",
+    "builtinOverlap": "Pitches",
+    "why": ""
+  },
+  "speaking-design": {
+    "raw": "speaking invites about design systems",
+    "label": "Design Systems Speaking",
+    "definition": "Notes from people who want to invite you to speak about design systems.",
+    "inScope": [
+      "Invitations to speak at a design systems conference.",
+      "Requests for a design systems talk at a meetup.",
+      "Invitations to join a panel about design systems."
+    ],
+    "outOfScope": [
+      "Job or consulting offers related to design systems.",
+      "Pitches for design systems products or services.",
+      "Requests for money or sponsorship.",
+      "Invitations to speak on unrelated topics."
+    ],
+    "flags": [],
+    "suggestion": "",
+    "builtinOverlap": "Invite",
+    "why": ""
+  }
+}

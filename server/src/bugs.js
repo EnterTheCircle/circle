@@ -3,6 +3,7 @@
  */
 import { newId } from './auth.js';
 import { query } from './db.js';
+import { chatJSON } from './llm.js';
 
 export const BUG_BODY_MAX = 800;
 export const BUG_TITLE_MAX = 120;
@@ -124,9 +125,7 @@ export async function agentInvestigateBug(reportId) {
   let suggestedFix = '';
   let confidence = 0.4;
 
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (apiKey) {
-    const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
+  if (process.env.OPENAI_API_KEY?.trim()) {
     const system = `You triage bug reports for Circle (MyCircle), a warm intro + Pulse chat mobile app (Expo/React Native + Node API).
 Decide if this is a real product bug, not a bug (user confusion, expected behavior, feature request), or needs more info.
 Return ONLY JSON:
@@ -147,26 +146,8 @@ Device: ${JSON.stringify(report.device_meta || {})}
 Report:
 ${report.body}`;
     try {
-      const res = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        signal: AbortSignal.timeout(12000),
-        body: JSON.stringify({
-          model,
-          temperature: 0,
-          response_format: { type: 'json_object' },
-          messages: [
-            { role: 'system', content: system },
-            { role: 'user', content: user },
-          ],
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const parsed = JSON.parse(data?.choices?.[0]?.message?.content || '{}');
+      const parsed = await chatJSON({ system, user, timeoutMs: 12000, tag: 'bug-triage' });
+      if (parsed) {
         const v = String(parsed.verdict || '').toLowerCase();
         if (v === 'real_bug' || v === 'not_a_bug' || v === 'needs_info') verdict = v;
         reason = String(parsed.reason || '').slice(0, 180);

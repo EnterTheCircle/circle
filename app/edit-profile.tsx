@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -24,6 +24,8 @@ import {
   nameNeedsInitials,
 } from '@/lib/inputLimits';
 import { validateProfileFields } from '@/lib/profileFields';
+import { api, apiEnabled } from '@/lib/api';
+import { getApiToken } from '@/lib/circleAuth';
 import { canonicalPlace } from '@/lib/places';
 import { normalizeDobIso } from '@/lib/dob';
 
@@ -57,6 +59,26 @@ export default function EditProfile() {
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState('');
   const dobValue = dateOfBirth || normalizeDobIso(profile.dateOfBirth);
+  const [ownTopics, setOwnTopics] = useState<{ enabled: boolean; labels: string[] }>({
+    enabled: false,
+    labels: [],
+  });
+
+  useEffect(() => {
+    if (!apiEnabled) return;
+    let cancelled = false;
+    void (async () => {
+      const token = await getApiToken();
+      if (!token) return;
+      const res = await api.customTopics(token);
+      if (!cancelled && res.ok) {
+        setOwnTopics({ enabled: res.enabled, labels: res.topics.map((t) => t.label) });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const name = useMemo(
     () => [firstName, lastName].filter(Boolean).join(' '),
@@ -203,6 +225,24 @@ export default function EditProfile() {
             <View style={[styles.floorKnob, openFloor && styles.floorKnobOn]} />
           </View>
         </Pressable>
+        {ownTopics.enabled ? (
+          <Pressable
+            onPress={() => router.push('/open-to-topics')}
+            style={styles.floorRow}
+            accessibilityRole="button"
+            accessibilityLabel="Your own topics"
+          >
+            <View style={styles.floorCopy}>
+              <Text style={styles.floorTitle}>Your own topics</Text>
+              <Text style={styles.floorHint} numberOfLines={2}>
+                {ownTopics.labels.length
+                  ? ownTopics.labels.join(' · ')
+                  : 'Say in your own words what people can write about.'}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
+          </Pressable>
+        ) : null}
       </View>
       ) : null}
 

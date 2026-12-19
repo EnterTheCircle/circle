@@ -160,6 +160,9 @@ export default function NoteScreen() {
   const [gateCode, setGateCode] = useState('');
   const [gateBody, setGateBody] = useState('');
   const [reported, setReported] = useState(false);
+  /** One "Edit and resend" per blocked note; resets after a send goes through. */
+  const [rewriteUsed, setRewriteUsed] = useState(false);
+  const inputRef = useRef<React.ElementRef<typeof TextInput> | null>(null);
   const [busy, setBusy] = useState(false);
   const [prefsBusy, setPrefsBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -410,6 +413,7 @@ export default function NoteScreen() {
       }
       hapticSuccess();
       setDraft('');
+      setRewriteUsed(false);
       setThread(res.thread);
       void refreshNotes();
       void refreshNotifications();
@@ -673,6 +677,15 @@ export default function NoteScreen() {
     gateCode !== 'empty' &&
     gateCode !== 'too_long';
 
+  const showResend =
+    !!gate && !rewriteUsed && (gateCode === 'off_topic' || gateCode === 'pitch');
+
+  const editAndResend = () => {
+    hapticLight();
+    setRewriteUsed(true);
+    inputRef.current?.focus();
+  };
+
   const togglePrefs = () => {
     hapticLight();
     setPrefsOpen((v) => !v);
@@ -705,7 +718,10 @@ export default function NoteScreen() {
                 : theirOpenFloor
                   ? 'Open floor · anything goes'
                   : openTopics.length
-                    ? `Open to ${openTopics.map((o) => o.short).join(' · ')}`
+                    ? `Open to ${[
+                        ...openTopics.map((o) => o.short),
+                        ...(thread.peerTopics || []).map((t) => t.label),
+                      ].join(' · ')}`
                     : 'Pulse on Circle'}
             </Text>
           </View>
@@ -882,6 +898,28 @@ export default function NoteScreen() {
                     })}
                   </View>
                 )}
+                {!theirOpenFloor && (thread?.peerTopics || []).length ? (
+                  <View style={styles.peerTopics}>
+                    {(thread?.peerTopics || []).map((t) => (
+                      <View key={t.id} style={styles.peerTopic}>
+                        <Text style={styles.peerTopicLabel}>Open to: {t.label}</Text>
+                        <Text style={styles.peerTopicDef}>{t.definition}</Text>
+                        {t.inScope.length ? (
+                          <Text style={styles.peerTopicList}>
+                            <Text style={styles.peerTopicListHead}>Good notes · </Text>
+                            {t.inScope.join(' · ')}
+                          </Text>
+                        ) : null}
+                        {t.outOfScope.length ? (
+                          <Text style={styles.peerTopicList}>
+                            <Text style={styles.peerTopicListHead}>Not for · </Text>
+                            {t.outOfScope.join(' · ')}
+                          </Text>
+                        ) : null}
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
               </>
             ) : null}
           </View>
@@ -947,6 +985,17 @@ export default function NoteScreen() {
               <View style={styles.gateBox}>
                 <Text style={styles.gateLabel}>Not sent</Text>
                 <Text style={styles.gate}>{gate}</Text>
+                {showResend ? (
+                  <Pressable
+                    onPress={editAndResend}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel="Edit and resend"
+                    style={({ pressed }) => [styles.reportBtn, pressed && styles.reportBtnPressed]}
+                  >
+                    <Text style={styles.reportBtnTxt}>Edit and resend</Text>
+                  </Pressable>
+                ) : null}
                 {showReport ? (
                   <View style={styles.reportRow}>
                     <Pressable
@@ -1066,6 +1115,7 @@ export default function NoteScreen() {
             ) : (
               <View style={styles.row}>
                 <TextInput
+                  ref={inputRef}
                   value={draft}
                   onChangeText={(t) => {
                     setDraft(t.slice(0, MAX));
@@ -1343,6 +1393,19 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     fontFamily: Fonts.sansMedium,
   },
+  peerTopics: { gap: 8, marginTop: 8 },
+  peerTopic: {
+    gap: 3,
+    padding: 10,
+    borderRadius: Radii.sm,
+    backgroundColor: Colors.accentSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(214,180,119,0.22)',
+  },
+  peerTopicLabel: { color: Colors.accent, fontSize: 13, fontFamily: Fonts.sansSemi },
+  peerTopicDef: { color: Colors.text, fontSize: 12, lineHeight: 17, fontFamily: Fonts.sans },
+  peerTopicList: { color: Colors.textSecondary, fontSize: 11, lineHeight: 16, fontFamily: Fonts.sans },
+  peerTopicListHead: { color: Colors.textMuted, fontFamily: Fonts.sansSemi },
   theirChips: {
     flexDirection: 'row',
     flexWrap: 'wrap',

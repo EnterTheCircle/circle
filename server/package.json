@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "start": "node src/index.js",
-    "dev": "node --watch src/index.js"
+    "dev": "node --watch src/index.js",
+    "test:pulse-gate": "node src/notes.gate.test.mjs && node src/notes.flow.test.mjs && node scripts/pulse-practice.mjs",
+    "eval:pulse-gate:live": "node scripts/pulse-practice.mjs --live"
   },
   "engines": {
     "node": ">=20"

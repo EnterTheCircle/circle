@@ -230,6 +230,14 @@ const AppStack = memo(function AppStack({
         name="report-bug"
         options={{ title: 'Report a bug', headerBackVisible: false }}
       />
+      <Stack.Screen
+        name="open-to-topics"
+        options={{ title: 'Your Pulse topics', headerBackVisible: false }}
+      />
+      <Stack.Screen
+        name="pulse-held"
+        options={{ title: 'Held for you', headerBackVisible: false }}
+      />
       <Stack.Screen name="stats" options={{ headerShown: false }} />
     </Stack>
   );

@@ -34,6 +34,47 @@ export type NoteThreadDto = {
   unread: boolean;
   preview?: string;
   messages: { id: string; fromMe: boolean; body: string; createdAt: number }[];
+  /** Their own Pulse topics (public card). Only on single-thread loads. */
+  peerTopics?: PublicTopicDto[];
+};
+
+export type PublicTopicDto = {
+  id: string;
+  label: string;
+  definition: string;
+  inScope: string[];
+  outOfScope: string[];
+};
+
+export type CustomTopicDto = PublicTopicDto & {
+  raw: string;
+  rulesText: string;
+  public: boolean;
+  version: number;
+  updatedAt: number;
+};
+
+export type RefinedTopicDto = {
+  raw: string;
+  label: string;
+  definition: string;
+  inScope: string[];
+  outOfScope: string[];
+  flags: string[];
+  suggestion: string;
+  builtinOverlap: string;
+  why: string;
+};
+
+export type HeldNoteDto = {
+  id: string;
+  threadId?: string;
+  sender: { id: string; name: string; firstName: string; photo: string };
+  body: string;
+  reason: string;
+  topicId?: string;
+  topicLabel: string;
+  createdAt: number;
 };
 
 export type ApiResult<T> = { ok: true } & T | { ok: false; error: string; code?: string };
@@ -319,6 +360,51 @@ export const api = {
       token,
       body: JSON.stringify({ openTo }),
     }),
+  customTopics: (token: string) =>
+    request<{ enabled: boolean; topics: CustomTopicDto[]; max: number }>('/open-to/topics', { token }),
+  refineCustomTopic: (token: string, raw: string) =>
+    request<{ topic: RefinedTopicDto }>('/open-to/topics/refine', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ raw }),
+    }),
+  createCustomTopic: (
+    token: string,
+    body: {
+      raw: string;
+      label: string;
+      definition: string;
+      inScope: string[];
+      outOfScope: string[];
+      rulesText?: string;
+    }
+  ) =>
+    request<{ topic: CustomTopicDto }>('/open-to/topics', {
+      method: 'POST',
+      token,
+      body: JSON.stringify(body),
+    }),
+  updateCustomTopic: (token: string, id: string, body: { rulesText?: string; public?: boolean }) =>
+    request<{ topic: CustomTopicDto }>(`/open-to/topics/${id}`, {
+      method: 'PATCH',
+      token,
+      body: JSON.stringify(body),
+    }),
+  addCustomTopicRule: (token: string, id: string, sentence: string) =>
+    request<{ topic: CustomTopicDto }>(`/open-to/topics/${id}/rules`, {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ sentence }),
+    }),
+  deleteCustomTopic: (token: string, id: string) =>
+    request<Record<string, never>>(`/open-to/topics/${id}`, { method: 'DELETE', token }),
+  heldNotes: (token: string) =>
+    request<{ held: HeldNoteDto[]; count: number }>('/open-to/held', { token }),
+  decideHeldNote: (token: string, id: string, decision: 'let_through' | 'not_now') =>
+    request<{ delivered: boolean; detail: string; suggestion: string; topicId?: string }>(
+      `/open-to/held/${id}/decide`,
+      { method: 'POST', token, body: JSON.stringify({ decision }) }
+    ),
   linkedInLookup: (
     body: {
       firstName: string;

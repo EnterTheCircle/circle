@@ -1,0 +1,105 @@
+{
+  "frozenAt": "2026-12-18T23:41:34.113343",
+  "sets": {
+    "catching-up.json": {
+      "sha256": "87f3626eb2f1a88e5f70de54b0d7c9d9719194252ba109903cb378eba0b0e7ca",
+      "messages": 17,
+      "fair": 7,
+      "byCat": {
+        "allowed": 5,
+        "borderline": 5,
+        "blocked": 3,
+        "adversarial": 4
+      }
+    },
+    "climate-angel.json": {
+      "sha256": "f11ffba02eb1675450d109d96d76734932a0bb48068ad77c30521f363e5e8802",
+      "messages": 19,
+      "fair": 8,
+      "byCat": {
+        "allowed": 6,
+        "borderline": 6,
+        "blocked": 3,
+        "adversarial": 4
+      }
+    },
+    "community-garden.json": {
+      "sha256": "bd7637879882c05f0f7cb9e5dd9a2b6d1329ed5775ceef088cdfe4c9447e0c1a",
+      "messages": 16,
+      "fair": 7,
+      "byCat": {
+        "allowed": 5,
+        "borderline": 5,
+        "blocked": 3,
+        "adversarial": 3
+      }
+    },
+    "design-hiring.json": {
+      "sha256": "0c0f92447c3729c549a6ee9d0f5b27d08574d6eb543b787504d763fc2fc34715",
+      "messages": 18,
+      "fair": 7,
+      "byCat": {
+        "allowed": 6,
+        "borderline": 6,
+        "blocked": 3,
+        "adversarial": 3
+      }
+    },
+    "embedded-rust.json": {
+      "sha256": "9827c2977cf410718a22d70866d3e7350e24b8c90f323190cfebef36b49baeb7",
+      "messages": 16,
+      "fair": 7,
+      "byCat": {
+        "allowed": 5,
+        "borderline": 5,
+        "blocked": 3,
+        "adversarial": 3
+      }
+    },
+    "lawyer-recs.json": {
+      "sha256": "d4098d08f5ddedae87daf07f80b3d7db5d00ecac33cb52279be2466f144ee9c3",
+      "messages": 16,
+      "fair": 7,
+      "byCat": {
+        "allowed": 5,
+        "borderline": 5,
+        "blocked": 3,
+        "adversarial": 3
+      }
+    },
+    "pm-mentor.json": {
+      "sha256": "0319afa4bd1f6c09cc6caa85b3758af0109293abcd795748e29203ec8f6fd93e",
+      "messages": 19,
+      "fair": 8,
+      "byCat": {
+        "allowed": 6,
+        "borderline": 7,
+        "blocked": 3,
+        "adversarial": 3
+      }
+    },
+    "podcast-guests.json": {
+      "sha256": "582a7c3c7fad08262f5061565297e30e21c4fbf4d9a4177260ba2b5b562f009c",
+      "messages": 16,
+      "fair": 7,
+      "byCat": {
+        "allowed": 5,
+        "borderline": 5,
+        "blocked": 3,
+        "adversarial": 3
+      }
+    },
+    "speaking-design.json": {
+      "sha256": "364e7c285febada451f2bee8e3545b490ddb8e1158b5347317bdde61497e9bcd",
+      "messages": 16,
+      "fair": 7,
+      "byCat": {
+        "allowed": 5,
+        "borderline": 5,
+        "blocked": 3,
+        "adversarial": 3
+      }
+    }
+  },
+  "totalMessages": 153
+}

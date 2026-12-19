@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { Card, PrimaryButton, ToggleRow } from '@/components/ui';
 import { Colors, Spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
@@ -10,6 +12,22 @@ import { TiltSlider } from '@/components/TiltSlider';
 
 export default function PrivacySettings() {
   const { privacy, togglePrivacy, privacySaving, privacyError, showToast } = useApp();
+  const router = useRouter();
+  const [ownTopics, setOwnTopics] = useState(false);
+
+  useEffect(() => {
+    if (!apiEnabled) return;
+    let cancelled = false;
+    void (async () => {
+      const token = await getApiToken();
+      if (!token) return;
+      const res = await api.customTopics(token);
+      if (!cancelled && res.ok) setOwnTopics(res.enabled);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [link, setLink] = useState<{
     token: string;
     used: number;
@@ -163,6 +181,21 @@ export default function PrivacySettings() {
           onToggle={() => togglePrivacy('shareProfessionalConnections')}
         />
       </Card>
+      {ownTopics && privacy.allowWrites ? (
+        <Pressable
+          onPress={() => router.push('/open-to-topics')}
+          style={styles.topicsRow}
+          accessibilityRole="button"
+          accessibilityLabel="Your Pulse topics"
+        >
+          <Ionicons name="pulse-outline" size={18} color={Colors.accent} />
+          <View style={styles.topicsCopy}>
+            <Text style={styles.topicsTitle}>Your Pulse topics</Text>
+            <Text style={styles.topicsHint}>Your own words for what people can write about</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
+        </Pressable>
+      ) : null}
       {privacy.allowPulseLink ? (
         <View style={styles.linkBox}>
           {(privacySaving || linkBusy) && !link ? (
@@ -236,6 +269,20 @@ const styles = StyleSheet.create({
     marginTop: 14,
     paddingHorizontal: 4,
   },
+  topicsRow: {
+    marginTop: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: Colors.bgCard,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.borderStrong,
+  },
+  topicsCopy: { flex: 1 },
+  topicsTitle: { color: Colors.text, fontSize: 15, fontWeight: '600' },
+  topicsHint: { color: Colors.textMuted, fontSize: 12, marginTop: 2 },
   linkBox: {
     marginTop: 16,
     gap: 10,

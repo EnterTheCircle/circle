@@ -75,7 +75,22 @@ import {
   sendMessage,
   updateThreadOpenTo,
   normalizeOpenTo,
+  deliverAllowedGateReport,
 } from './notes.js';
+import {
+  appendRuleSentence,
+  createTopic,
+  customTopicsEnabledFor,
+  decideHeld,
+  deleteTopic,
+  ensureCustomTopicTables,
+  heldCount,
+  listHeld,
+  listMyTopics,
+  publicCard,
+  refineTopic,
+  updateTopic,
+} from './customTopics.js';
 import {
   ensurePulseLinkTables,
   openPulseLink,
@@ -2046,6 +2061,9 @@ async function boot() {
   await step('migrate', migrate);
   await step('connect tables', ensureConnectTables);
   await step('note tables', ensureNoteTables);
+  await step('custom topic tables', ensureCustomTopicTables).catch((err) =>
+    console.warn('custom topic tables', err)
+  );
   await step('pulse link tables', ensurePulseLinkTables);
   await step('push tables', ensurePushTables).catch((err) => console.warn('push tables', err));
   await step('bug tables', ensureBugTables).catch((err) => console.warn('bug tables', err));
@@ -2364,6 +2382,81 @@ app.post('/notes/:id/gate-report', async (req, res) => {
     res.status(500).json({ ok: false, error: 'Could not file report.' });
   }
 });
+
+/** Custom Open-to topics (behind PULSE_CUSTOM_TOPICS). */
+function customTopicRoute(handler, failMsg) {
+  return async (req, res) => {
+    try {
+      const user = await userFromAuth(req);
+      if (!user) return res.status(401).json({ ok: false, error: 'Unauthorized' });
+      const out = await handler(user, req);
+      if (!out.ok) return res.status(out.status || 400).json(out);
+      res.json(out);
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ ok: false, error: failMsg });
+    }
+  };
+}
+
+app.get('/open-to/topics', customTopicRoute((user) => listMyTopics(user), 'Could not load topics.'));
+app.post(
+  '/open-to/topics/refine',
+  customTopicRoute(async (user, req) => {
+    if (!customTopicsEnabledFor(user)) return { ok: false, error: 'Not available yet.' };
+    return refineTopic(req.body?.raw);
+  }, 'Could not tidy that topic.')
+);
+app.post(
+  '/open-to/topics',
+  customTopicRoute((user, req) => createTopic(user, req.body || {}), 'Could not save topic.')
+);
+app.patch(
+  '/open-to/topics/:id',
+  customTopicRoute((user, req) => updateTopic(user, req.params.id, req.body || {}), 'Could not save topic.')
+);
+app.post(
+  '/open-to/topics/:id/rules',
+  customTopicRoute(
+    (user, req) => appendRuleSentence(user, req.params.id, req.body?.sentence),
+    'Could not add that rule.'
+  )
+);
+app.delete(
+  '/open-to/topics/:id',
+  customTopicRoute((user, req) => deleteTopic(user, req.params.id), 'Could not remove topic.')
+);
+app.get(
+  '/open-to/card/:userId',
+  customTopicRoute(async (user, req) => {
+    const target = String(req.params.userId || '');
+    if (target !== user.id) {
+      const { rows } = await query(`SELECT 1 FROM note_threads WHERE pair_key = $1 LIMIT 1`, [
+        [user.id, target].sort().join('|'),
+      ]);
+      if (!rows.length) return { ok: false, status: 404, error: 'Not found' };
+    }
+    return { ok: true, topics: await publicCard(target) };
+  }, 'Could not load card.')
+);
+app.get(
+  '/open-to/held',
+  customTopicRoute(async (user) => {
+    const held = await listHeld(user.id);
+    return { ok: true, held, count: held.length };
+  }, 'Could not load held notes.')
+);
+app.get(
+  '/open-to/held/count',
+  customTopicRoute(async (user) => ({ ok: true, count: await heldCount(user.id) }), 'Could not load held notes.')
+);
+app.post(
+  '/open-to/held/:id/decide',
+  customTopicRoute(
+    (user, req) => decideHeld(user.id, req.params.id, req.body?.decision, deliverAllowedGateReport),
+    'Could not update that note.'
+  )
+);
 
 /** Founder: gate-report queue (mistakes + agent opinion). */
 app.get('/founder/gate-reports', async (req, res) => {

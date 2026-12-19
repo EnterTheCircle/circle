@@ -6,8 +6,9 @@
  * Web/unavatar evidence boosts rank but is not a hard reject when name+company match.
  */
 
+import { chatBody } from './llm.js';
+
 const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
-const MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini';
 const MAX_CANDIDATES = 8;
 
 const FAKE_SLUG =
@@ -315,15 +316,7 @@ Return ranked JSON candidates with name, headline, company/affiliation, and real
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      model: MODEL,
-      temperature: 0.2,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: user },
-      ],
-    }),
+    body: JSON.stringify(chatBody({ system, user, temperature: 0.2 })),
   });
 
   if (!res.ok) {
