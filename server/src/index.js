@@ -2383,7 +2383,7 @@ app.post('/notes/:id/gate-report', async (req, res) => {
   }
 });
 
-/** Custom Open-to topics (behind PULSE_CUSTOM_TOPICS). */
+/** Custom Open-to topics. */
 function customTopicRoute(handler, failMsg) {
   return async (req, res) => {
     try {

@@ -44,27 +44,9 @@ export async function ensureCustomTopicTables() {
   `).catch(() => {});
 }
 
-/**
- * Rollout flag. PULSE_CUSTOM_TOPICS = "all", or a comma list of usernames, user ids,
- * or phone numbers (last 10 digits). Founder accounts are always on.
- */
+/** Custom topics are on for every signed-in account. */
 export function customTopicsEnabledFor(user) {
-  if (!user) return false;
-  const raw = String(process.env.PULSE_CUSTOM_TOPICS || '').trim();
-  const username = String(user.username || '').toLowerCase();
-  if (username === 'suryakanna' || username === 'suryakhanna' || username === 'founder') return true;
-  if (!raw || /^(off|false|0|none)$/i.test(raw)) return false;
-  if (/^(all|on|true|1)$/i.test(raw)) return true;
-  const phone = String(user.phone || '').replace(/\D/g, '').slice(-10);
-  return raw
-    .split(',')
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean)
-    .some((entry) => {
-      if (entry === username || entry === String(user.id || '').toLowerCase()) return true;
-      const digits = entry.replace(/\D/g, '');
-      return digits.length >= 10 && phone && digits.slice(-10) === phone;
-    });
+  return !!user;
 }
 
 async function userRow(userId) {
